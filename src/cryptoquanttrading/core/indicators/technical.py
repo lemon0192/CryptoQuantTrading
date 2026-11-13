@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -137,6 +138,73 @@ def sma(
     return sum((c.close for c in window), start=_ZERO) / Decimal(n), status
 
 
+def _compute_donchian_series(
+    ordered: Sequence[Candle],
+    n: int,
+    *,
+    include_current: bool,
+) -> tuple[DonchianChannel | None, ...]:
+    """Compute O(N) Donchian bands on pre-validated ascending candles via monotonic deques."""
+    total = len(ordered)
+    if total == 0:
+        return ()
+
+    out: list[DonchianChannel | None] = []
+    max_dq: deque[tuple[int, Decimal]] = deque()
+    min_dq: deque[tuple[int, Decimal]] = deque()
+
+    if include_current:
+        for idx, c in enumerate(ordered):
+            h = c.high
+            while max_dq and max_dq[-1][1] <= h:
+                max_dq.pop()
+            max_dq.append((idx, h))
+            if max_dq[0][0] <= idx - n:
+                max_dq.popleft()
+
+            lo = c.low
+            while min_dq and min_dq[-1][1] >= lo:
+                min_dq.pop()
+            min_dq.append((idx, lo))
+            if min_dq[0][0] <= idx - n:
+                min_dq.popleft()
+
+            if idx < n - 1:
+                out.append(None)
+            else:
+                upper = max_dq[0][1]
+                lower = min_dq[0][1]
+                out.append(DonchianChannel(upper=upper, middle=(upper + lower) / _TWO, lower=lower))
+        return tuple(out)
+
+    # Prior window [idx - n, idx - 1]: push bar (idx - 1) before emitting idx.
+    out.append(None)
+    for idx in range(1, total):
+        prev_idx = idx - 1
+        prev_c = ordered[prev_idx]
+        h = prev_c.high
+        while max_dq and max_dq[-1][1] <= h:
+            max_dq.pop()
+        max_dq.append((prev_idx, h))
+        if max_dq[0][0] < idx - n:
+            max_dq.popleft()
+
+        lo = prev_c.low
+        while min_dq and min_dq[-1][1] >= lo:
+            min_dq.pop()
+        min_dq.append((prev_idx, lo))
+        if min_dq[0][0] < idx - n:
+            min_dq.popleft()
+
+        if idx < n:
+            out.append(None)
+        else:
+            upper = max_dq[0][1]
+            lower = min_dq[0][1]
+            out.append(DonchianChannel(upper=upper, middle=(upper + lower) / _TWO, lower=lower))
+    return tuple(out)
+
+
 def donchian_series(
     candles: Sequence[Candle],
     period: int,
@@ -147,26 +215,7 @@ def donchian_series(
     """Donchian high/low/middle bands; exclude current bar when testing breakouts."""
     n = _validate_period(period)
     ordered, _ = validate_indicator_candles(candles, gap_policy=gap_policy)
-    if not ordered:
-        return ()
-
-    out: list[DonchianChannel | None] = []
-    for idx in range(len(ordered)):
-        if include_current:
-            if idx < n - 1:
-                out.append(None)
-                continue
-            window = ordered[idx - n + 1 : idx + 1]
-        else:
-            if idx < n:
-                out.append(None)
-                continue
-            window = ordered[idx - n : idx]
-        upper = max(c.high for c in window)
-        lower = min(c.low for c in window)
-        middle = (upper + lower) / _TWO
-        out.append(DonchianChannel(upper=upper, middle=middle, lower=lower))
-    return tuple(out)
+    return _compute_donchian_series(ordered, n, include_current=include_current)
 
 
 def donchian(
@@ -200,6 +249,71 @@ def _rsi_from_avgs(avg_gain: Decimal, avg_loss: Decimal) -> Decimal:
     return _HUNDRED - (_HUNDRED / (_ONE + rs))
 
 
+def _wilder_seed(ordered: Sequence[Candle], n: int) -> tuple[Decimal, Decimal]:
+    """Compute initial Wilder average gain/loss over bars [1 .. n]."""
+    n_dec = Decimal(n)
+    gains_sum = _ZERO
+    losses_sum = _ZERO
+    for idx in range(1, n + 1):
+        delta = ordered[idx].close - ordered[idx - 1].close
+        if delta > _ZERO:
+            gains_sum += delta
+        elif delta < _ZERO:
+            losses_sum += -delta
+    return gains_sum / n_dec, losses_sum / n_dec
+
+
+def _wilder_step(
+    avg_gain: Decimal,
+    avg_loss: Decimal,
+    delta: Decimal,
+    n_dec: Decimal,
+    n_minus_1: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Advance Wilder smoothed averages by one bar."""
+    gain = delta if delta > _ZERO else _ZERO
+    loss = -delta if delta < _ZERO else _ZERO
+    return (
+        (avg_gain * n_minus_1 + gain) / n_dec,
+        (avg_loss * n_minus_1 + loss) / n_dec,
+    )
+
+
+def _compute_rsi_series(
+    ordered: Sequence[Candle],
+    n: int,
+) -> tuple[Decimal | None, ...]:
+    """Compute Wilder RSI series on pre-validated ascending candles."""
+    if not ordered:
+        return ()
+    if len(ordered) <= n:
+        return tuple([None] * len(ordered))
+
+    out: list[Decimal | None] = [None] * n
+    n_dec = Decimal(n)
+    n_minus_1 = Decimal(n - 1)
+    avg_gain, avg_loss = _wilder_seed(ordered, n)
+    out.append(_rsi_from_avgs(avg_gain, avg_loss))
+
+    for idx in range(n + 1, len(ordered)):
+        delta = ordered[idx].close - ordered[idx - 1].close
+        avg_gain, avg_loss = _wilder_step(avg_gain, avg_loss, delta, n_dec, n_minus_1)
+        out.append(_rsi_from_avgs(avg_gain, avg_loss))
+
+    return tuple(out)
+
+
+def _compute_latest_rsi(ordered: Sequence[Candle], n: int) -> Decimal:
+    """Single-pass Wilder RSI computing only the latest value without tuple allocation."""
+    n_dec = Decimal(n)
+    n_minus_1 = Decimal(n - 1)
+    avg_gain, avg_loss = _wilder_seed(ordered, n)
+    for idx in range(n + 1, len(ordered)):
+        delta = ordered[idx].close - ordered[idx - 1].close
+        avg_gain, avg_loss = _wilder_step(avg_gain, avg_loss, delta, n_dec, n_minus_1)
+    return _rsi_from_avgs(avg_gain, avg_loss)
+
+
 def rsi_series(
     candles: Sequence[Candle],
     period: int = 14,
@@ -209,40 +323,7 @@ def rsi_series(
     """Wilder's smoothed RSI series; requires `period + 1` bars for the first value."""
     n = _validate_period(period)
     ordered, _ = validate_indicator_candles(candles, gap_policy=gap_policy)
-    if not ordered:
-        return ()
-
-    out: list[Decimal | None] = [None]
-    if len(ordered) <= n:
-        return tuple([None] * len(ordered))
-
-    n_dec = Decimal(n)
-    n_minus_1 = Decimal(n - 1)
-    gains_sum = _ZERO
-    losses_sum = _ZERO
-
-    for idx in range(1, n + 1):
-        delta = ordered[idx].close - ordered[idx - 1].close
-        if delta > _ZERO:
-            gains_sum += delta
-        elif delta < _ZERO:
-            losses_sum += -delta
-        if idx < n:
-            out.append(None)
-
-    avg_gain = gains_sum / n_dec
-    avg_loss = losses_sum / n_dec
-    out.append(_rsi_from_avgs(avg_gain, avg_loss))
-
-    for idx in range(n + 1, len(ordered)):
-        delta = ordered[idx].close - ordered[idx - 1].close
-        gain = delta if delta > _ZERO else _ZERO
-        loss = -delta if delta < _ZERO else _ZERO
-        avg_gain = (avg_gain * n_minus_1 + gain) / n_dec
-        avg_loss = (avg_loss * n_minus_1 + loss) / n_dec
-        out.append(_rsi_from_avgs(avg_gain, avg_loss))
-
-    return tuple(out)
+    return _compute_rsi_series(ordered, n)
 
 
 def rsi(
@@ -257,5 +338,4 @@ def rsi(
     status = _status(n + 1, len(ordered), gaps)
     if not status.ready:
         return None, status
-    series = rsi_series(ordered, n, gap_policy=gap_policy)
-    return series[-1], status
+    return _compute_latest_rsi(ordered, n), status

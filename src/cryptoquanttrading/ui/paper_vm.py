@@ -68,6 +68,7 @@ class PaperRiskViewModel:
         self._risk_gate = RiskGate(policy)
         self._mode = CoordinatorMode.HYBRID
         self._restored_from_checkpoint = self._store.has_checkpoint(self._account_id)
+        existing_audits = self._store.list_audits(self._account_id)
         if self._restored_from_checkpoint:
             cp = self._store.load_checkpoint(self._account_id)
             self._engine = ForwardPaperEngine.restore(
@@ -79,7 +80,7 @@ class PaperRiskViewModel:
                 initial_cash,
                 *(
                     Decimal(str(a["equity_point"]["equity"]))
-                    for a in self._store.list_audits(self._account_id)
+                    for a in existing_audits
                     if isinstance(a.get("equity_point"), dict)
                 ),
             )
@@ -108,7 +109,7 @@ class PaperRiskViewModel:
                 "failure_category": FailureCategory.NONE.value,
                 "reason": str(a.get("reason", "")),
             }
-            for a in self._store.list_audits(self._account_id)
+            for a in existing_audits
         ]
         self._audit_records: list[dict[str, object]] = []
         self._exchange_feed_status = "OK"

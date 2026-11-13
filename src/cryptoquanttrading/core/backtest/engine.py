@@ -241,6 +241,8 @@ class VirtualExecutionSession:
         self._observed_map: dict[datetime, datetime] = {}
         self._available_observed: dict[datetime, datetime] = {}
         self._empty_observed_proxy: Mapping[datetime, datetime] = MappingProxyType({})
+        self._observed_proxy: Mapping[datetime, datetime] = MappingProxyType(self._available_observed)
+        self._strategy_cache: dict[object, object] = {}
         self._pending_order: OrderIntent | None = None
         self._signals: list[Signal] = []
         self._orders: list[OrderIntent] = []
@@ -412,11 +414,7 @@ class VirtualExecutionSession:
             self._available_history.append(bar)
             if observed_at is not None:
                 self._available_observed[bar.open_time] = observed_at
-            obs_proxy = (
-                MappingProxyType(dict(self._available_observed))
-                if self._available_observed
-                else self._empty_observed_proxy
-            )
+            obs_proxy = self._observed_proxy if self._available_observed else self._empty_observed_proxy
             obs = Observation._from_verified_sequence(
                 market=self._market,
                 timeframe=self._timeframe,
@@ -426,6 +424,7 @@ class VirtualExecutionSession:
                 observed_proxy=obs_proxy,
                 snapshot_id=self._snapshot_id,
                 prevalidated_gaps=self._available_gaps,
+                session_cache=self._strategy_cache,
             )
             step_signal = self._strategy.evaluate(obs)
             if step_signal.target_weight > self._strategy.config.max_weight:
@@ -514,6 +513,7 @@ class VirtualExecutionSession:
         if not self._history:
             raise SimulationError("cannot build backtest result without at least one bar")
         last_bar = self._history[-1]
+        self._wallet.verify_reconciliation(mark_price=last_bar.close, full_audit=True)
         final_point = self._equity_curve[-1]
         validate_chronological_events(self._events)
 

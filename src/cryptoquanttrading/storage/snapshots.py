@@ -243,16 +243,32 @@ def load_snapshot_candles(
     end = _from_ms(int(record["end_ms"]))
     raw_pages = catalog.list_raw_pages(market, timeframe, start, end)
     observed_by_open: dict[datetime, datetime] = {}
-    for candle in candles:
-        open_ms = _timestamp_ms(candle.open_time)
-        close_ms = _timestamp_ms(candle.close_time)
-        valid_obs = [
-            int(page["observed_ms"])
+    if raw_pages and candles:
+        intervals = sorted(
+            (int(page["start_ms"]), int(page["end_ms"]), int(page["observed_ms"]))
             for page in raw_pages
-            if int(page["start_ms"]) <= open_ms < int(page["end_ms"])
-            and int(page["observed_ms"]) >= close_ms
-        ]
-        if valid_obs:
-            observed_by_open[candle.open_time] = _from_ms(min(valid_obs))
+        )
+        p_idx = 0
+        total_pages = len(intervals)
+        active: list[tuple[int, int]] = []
+        # Candles from snapshot parquet are ascending; if not, preserve correctness via sorted iteration.
+        ordered_candles = (
+            candles
+            if all(candles[i].open_time <= candles[i + 1].open_time for i in range(len(candles) - 1))
+            else sorted(candles, key=lambda c: c.open_time)
+        )
+        for candle in ordered_candles:
+            open_ms = _timestamp_ms(candle.open_time)
+            close_ms = _timestamp_ms(candle.close_time)
+            while p_idx < total_pages and intervals[p_idx][0] <= open_ms:
+                _, end_ms, obs_ms = intervals[p_idx]
+                if end_ms > open_ms:
+                    active.append((end_ms, obs_ms))
+                p_idx += 1
+            if active:
+                active = [(end_ms, obs_ms) for end_ms, obs_ms in active if end_ms > open_ms]
+                min_obs = min((obs_ms for _, obs_ms in active if obs_ms >= close_ms), default=None)
+                if min_obs is not None:
+                    observed_by_open[candle.open_time] = _from_ms(min_obs)
 
     return record, candles, observed_by_open

@@ -137,6 +137,9 @@ class SpotWalletLedger:
         self._seen_order_ids: set[str] = set()
         self._seen_fill_ids: set[str] = set()
         self._fills: list[Fill] = []
+        self._entries_cash_sum = initial_cash
+        self._entries_qty_sum = _ZERO
+        self._entries_fee_sum = _ZERO
         self._entries: list[LedgerEntry] = [
             LedgerEntry(
                 sequence=0,
@@ -239,6 +242,9 @@ class SpotWalletLedger:
         self._seen_order_ids.add(fill.order_id)
         self._seen_fill_ids.add(fill.fill_id)
         self._fills.append(fill)
+        self._entries_cash_sum += cash_delta
+        self._entries_qty_sum += qty_delta
+        self._entries_fee_sum += fill.fee
         self._entries.append(
             LedgerEntry(
                 sequence=len(self._entries),
@@ -274,11 +280,21 @@ class SpotWalletLedger:
             total_fees=self._total_fees,
         )
 
-    def verify_reconciliation(self, mark_price: Decimal | None = None) -> None:
+    def verify_reconciliation(
+        self,
+        mark_price: Decimal | None = None,
+        *,
+        full_audit: bool = False,
+    ) -> None:
         """Verify ledger cash/asset/PnL accounting identities with tight decimal check."""
-        sum_cash = sum((e.cash_delta for e in self._entries), start=_ZERO)
-        sum_qty = sum((e.qty_delta for e in self._entries), start=_ZERO)
-        sum_fees = sum((e.fee for e in self._entries), start=_ZERO)
+        if full_audit:
+            sum_cash = sum((e.cash_delta for e in self._entries), start=_ZERO)
+            sum_qty = sum((e.qty_delta for e in self._entries), start=_ZERO)
+            sum_fees = sum((e.fee for e in self._entries), start=_ZERO)
+        else:
+            sum_cash = self._entries_cash_sum
+            sum_qty = self._entries_qty_sum
+            sum_fees = self._entries_fee_sum
         if self._cash < _ZERO:
             raise SimulationError("negative cash balance detected")
         if self._position.quantity < _ZERO:

@@ -92,6 +92,8 @@ class SQLiteCatalog:
                     relative_path TEXT NOT NULL, parquet_sha256 TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_raw_pages_lookup
+                    ON raw_pages(exchange, kind, symbol, timeframe, start_ms, end_ms);
                 """)
                 rows = con.execute("SELECT version FROM schema_meta").fetchall()
                 if not rows:
@@ -158,20 +160,59 @@ class SQLiteCatalog:
         try:
             with self._connect() as con:
                 inserted = 0
-                for row in rows:
-                    existing = con.execute("""
-                        SELECT open,high,low,close,volume,available_ms FROM candles
-                        WHERE exchange=? AND kind=? AND symbol=? AND timeframe=? AND open_ms=?
-                    """, row[:5]).fetchone()
-                    if existing is not None:
-                        if (Decimal(existing[0]), Decimal(existing[1]), Decimal(existing[2]),
-                                Decimal(existing[3]), Decimal(existing[4]), existing[5]) != (
-                                Decimal(row[5]), Decimal(row[6]), Decimal(row[7]),
-                                Decimal(row[8]), Decimal(row[9]), row[10]):
-                            raise DataIntegrityError("conflicting revision of existing OHLCV candle")
-                        continue
-                    con.execute("INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?,?,?)", row)
-                    inserted += 1
+                if rows:
+                    open_times = [int(r[4]) for r in rows]
+                    existing_rows = con.execute(
+                        """
+                        SELECT open_ms, open, high, low, close, volume, available_ms
+                        FROM candles
+                        WHERE exchange=? AND kind=? AND symbol=? AND timeframe=?
+                          AND open_ms>=? AND open_ms<=?
+                        """,
+                        (
+                            market.exchange.value,
+                            market.kind.value,
+                            market.symbol,
+                            timeframe.value,
+                            min(open_times),
+                            max(open_times),
+                        ),
+                    ).fetchall()
+                    existing_map: dict[int, tuple[object, ...]] = {
+                        int(ex[0]): (
+                            Decimal(ex[1]),
+                            Decimal(ex[2]),
+                            Decimal(ex[3]),
+                            Decimal(ex[4]),
+                            Decimal(ex[5]),
+                            ex[6],
+                        )
+                        for ex in existing_rows
+                    }
+                    to_insert: list[tuple[object, ...]] = []
+                    for row in rows:
+                        open_ms = int(row[4])
+                        new_vals = (
+                            Decimal(row[5]),
+                            Decimal(row[6]),
+                            Decimal(row[7]),
+                            Decimal(row[8]),
+                            Decimal(row[9]),
+                            row[10],
+                        )
+                        existing = existing_map.get(open_ms)
+                        if existing is not None:
+                            if existing != new_vals:
+                                raise DataIntegrityError("conflicting revision of existing OHLCV candle")
+                            continue
+                        existing_map[open_ms] = new_vals
+                        to_insert.append(row)
+                    if to_insert:
+                        con.executemany(
+                            "INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            to_insert,
+                        )
+                        inserted = len(to_insert)
                 con.executemany("INSERT OR IGNORE INTO raw_pages VALUES (?,?,?,?,?,?,?,?,?,?)", raw_entries)
             return inserted
         except sqlite3.Error as exc:

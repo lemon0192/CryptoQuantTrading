@@ -167,3 +167,31 @@ def test_builtin_parameter_and_gap_validation() -> None:
         .side
         is SignalSide.LONG
     )
+
+
+def test_incremental_backtest_strategies_match_standalone_bar_by_bar_parity() -> None:
+    from cryptoquanttrading.core.backtest import run_backtest
+
+    # Non-monotonic oscillating sequence exercising multiple entries, holds, exits, and ties
+    closes = [
+        str(100 + ((i * 17) % 29) - 14 + (3 if i % 7 == 0 else -2 if i % 5 == 0 else 0))
+        for i in range(120)
+    ]
+    candles = _candles(closes)
+    strategies: list[PureStrategy] = [
+        BuyAndHoldStrategy(),
+        SmaCrossStrategy(fast_period=3, slow_period=7),
+        DonchianBreakoutStrategy(entry_period=10, exit_period=5),
+        RsiMeanReversionStrategy(period=6, oversold=Decimal("35"), overbought=Decimal("65")),
+    ]
+    for strat in strategies:
+        standalone = _eval_series(strat, candles)
+        res = run_backtest(candles, strat, _BTC, _TF, initial_cash=Decimal("10000"))
+        assert len(res.signals) == len(standalone)
+        for sig_fast, sig_ref in zip(res.signals, standalone, strict=True):
+            assert sig_fast.side == sig_ref.side
+            assert sig_fast.target_weight == sig_ref.target_weight
+            assert sig_fast.reason == sig_ref.reason
+            assert sig_fast.metadata == sig_ref.metadata
+        assert res.final_cash >= Decimal("0")
+        assert res.final_position.quantity >= Decimal("0")
