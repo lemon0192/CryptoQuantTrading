@@ -1,7 +1,7 @@
 """Pure domain models are strictly validated, including point-in-time semantics."""
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -20,7 +20,7 @@ def candle(btc: Market) -> Candle:
     return Candle(
         market=btc,
         timeframe=Timeframe.HOUR_1,
-        open_time=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+        open_time=datetime(2026, 1, 1, 12, tzinfo=UTC),
         open=Decimal("101"),
         high=Decimal("105"),
         low=Decimal("98"),
@@ -53,7 +53,7 @@ def test_timeframe_duration() -> None:
 
 
 def test_candle_close_and_known_at(candle: Candle) -> None:
-    assert candle.close_time == datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
+    assert candle.close_time == datetime(2026, 1, 1, 13, tzinfo=UTC)
     assert candle.known_at == candle.close_time
 
 
