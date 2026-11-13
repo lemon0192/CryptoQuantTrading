@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SnapshotSummaryRow
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
     MAX_FONT_SCALE,
@@ -31,9 +32,11 @@ __all__ = [
     "BackgroundTaskRunner",
     "CancellationToken",
     "DEFAULT_KEYBOARD_SHORTCUTS",
+    "DataCatalogViewModel",
     "KeyboardShortcutSpec",
     "MAX_FONT_SCALE",
     "MIN_FONT_SCALE",
+    "SnapshotSummaryRow",
     "TaskCancelledError",
     "ThemeTokens",
     "ThemeVariant",

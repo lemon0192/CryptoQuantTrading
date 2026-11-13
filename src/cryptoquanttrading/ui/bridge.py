@@ -13,6 +13,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.errors import StorageError, ValidationError
+from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SourceFactory
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
     MAX_FONT_SCALE,
@@ -42,6 +43,133 @@ class _WorkerDispatcher(QObject):
     resultReceived = Signal(object, object, object)
 
 
+class DataCatalogController(QObject):
+    """QML controller bridging DataCatalogViewModel with async worker pool (P8-B)."""
+
+    catalogChanged = Signal()
+
+    def __init__(
+        self,
+        app_controller: ResearchAppController,
+        *,
+        vm: DataCatalogViewModel | None = None,
+        source_factory: SourceFactory | None = None,
+    ) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._vm = (
+            vm
+            if vm is not None
+            else DataCatalogViewModel(app_controller._config.data_dir, source_factory=source_factory)
+        )
+        self._snapshots: list[dict[str, object]] = self._vm.list_snapshots()
+        self._selected_snapshot_id = ""
+        self._quality_summary = "No inspection run yet."
+        self._preview_rows: list[dict[str, object]] = []
+
+    @Property("QVariantList", notify=catalogChanged)
+    def snapshots(self) -> list[dict[str, object]]:
+        return self._snapshots
+
+    @Property(str, notify=catalogChanged)
+    def selectedSnapshotId(self) -> str:
+        return self._selected_snapshot_id
+
+    @Property(str, notify=catalogChanged)
+    def qualitySummaryText(self) -> str:
+        return self._quality_summary
+
+    @Property("QVariantList", notify=catalogChanged)
+    def previewRows(self) -> list[dict[str, object]]:
+        return self._preview_rows
+
+    @Slot()
+    def refreshSnapshots(self) -> None:
+        self._snapshots = self._vm.list_snapshots()
+        self.catalogChanged.emit()
+
+    @Slot(str, str, str, str)
+    def inspectQuality(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_iso: str,
+        end_iso: str,
+    ) -> None:
+        def _run(token, report):
+            report(1, 1, "Inspecting catalog range quality")
+            return self._vm.inspect_quality(
+                symbol=symbol,
+                timeframe=timeframe,
+                start_iso=start_iso,
+                end_iso=end_iso,
+            )
+
+        def _done(payload: dict[str, object]) -> None:
+            self._quality_summary = (
+                f"complete={payload['complete']} · expected={payload['expected_count']} · "
+                f"actual={payload['actual_count']} · missing={payload['missing_count']}"
+            )
+            self.catalogChanged.emit()
+
+        self._app.run_async_task("Inspect Quality", _run, on_success=_done)
+
+    @Slot(str, str, str, str, bool)
+    def collectAndSnapshot(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_iso: str,
+        end_iso: str,
+        allow_gaps: bool,
+    ) -> None:
+        def _run(token, report):
+            return self._vm.collect_and_snapshot(
+                symbol=symbol,
+                timeframe=timeframe,
+                start_iso=start_iso,
+                end_iso=end_iso,
+                create_frozen_snapshot=True,
+                allow_gaps=allow_gaps,
+                token=token,
+                progress_cb=report,
+            )
+
+        def _done(payload: dict[str, object]) -> None:
+            q = payload["quality"]
+            snap_id = str(payload.get("snapshot_id", ""))
+            self._selected_snapshot_id = snap_id
+            self._quality_summary = (
+                f"snapshot={snap_id} · complete={q['complete']} · "
+                f"inserted={payload['inserted_candles']} · missing={q['missing_count']}"
+            )
+            self._snapshots = self._vm.list_snapshots()
+            if snap_id:
+                preview = self._vm.query_snapshot(snap_id, limit=20)
+                self._preview_rows = list(preview["rows"])
+            self.catalogChanged.emit()
+
+        self._app.run_async_task("Collect & Snapshot", _run, on_success=_done)
+
+    @Slot(str, int)
+    def inspectSnapshot(self, snapshot_id: str, limit: int = 20) -> None:
+        def _run(_token, report):
+            report(1, 1, f"Querying DuckDB snapshot {snapshot_id}")
+            return self._vm.query_snapshot(snapshot_id, limit=limit)
+
+        def _done(payload: dict[str, object]) -> None:
+            snap = payload["snapshot"]
+            self._selected_snapshot_id = str(snap["id"])
+            self._preview_rows = list(payload["rows"])
+            self._quality_summary = (
+                f"snapshot={snap['id']} · rows={snap['row_count']} · "
+                f"missing={snap['missing_count']} · sha256={str(snap['parquet_sha256'])[:16]}"
+            )
+            self.catalogChanged.emit()
+
+        self._app.run_async_task("Inspect Snapshot", _run, on_success=_done)
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -57,6 +185,7 @@ class ResearchAppController(QObject):
         config: AppConfig | None = None,
         settings_store: UISettingsStore | None = None,
         task_runner: BackgroundTaskRunner | None = None,
+        catalog_source_factory: SourceFactory | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -89,6 +218,11 @@ class ResearchAppController(QObject):
         self._dispatcher = _WorkerDispatcher(self)
         self._dispatcher.progressReceived.connect(self._on_worker_progress)
         self._dispatcher.resultReceived.connect(self._on_worker_result)
+        self._catalog_ctrl = DataCatalogController(self, source_factory=catalog_source_factory)
+
+    @Property(QObject, constant=True)
+    def catalog(self) -> DataCatalogController:
+        return self._catalog_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)

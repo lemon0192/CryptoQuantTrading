@@ -275,8 +275,13 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     currentIndex: appController.activeTabIndex
 
+                    DataCatalogView {
+                        objectName: "dataCatalogView"
+                        controller: appController
+                    }
+
                     Repeater {
-                        model: appController.workspaceTabs
+                        model: appController.workspaceTabs.slice(1)
 
                         Rectangle {
                             required property var modelData
