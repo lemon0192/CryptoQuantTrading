@@ -28,6 +28,13 @@ from cryptoquanttrading.core.paper.gate import (
     ObservationGate,
     ReplayClock,
 )
+from cryptoquanttrading.core.paper.risk_gate import (
+    PortfolioRiskState,
+    RiskDecision,
+    RiskGate,
+    RiskPolicyConfig,
+    RiskVerdictStatus,
+)
 from cryptoquanttrading.core.paper.wallet_runner import (
     PaperAccountConfig,
     PaperExecutionSession,
@@ -54,6 +61,11 @@ __all__ = [
     "PaperAccountConfig",
     "PaperExecutionSession",
     "PaperStepAudit",
+    "PortfolioRiskState",
     "ReplayClock",
     "RevealStepResult",
+    "RiskDecision",
+    "RiskGate",
+    "RiskPolicyConfig",
+    "RiskVerdictStatus",
 ]
