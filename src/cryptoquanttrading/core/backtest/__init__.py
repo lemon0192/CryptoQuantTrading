@@ -12,6 +12,7 @@ from cryptoquanttrading.core.backtest.contracts import (
     validate_chronological_events,
     validate_execution_timing,
 )
+from cryptoquanttrading.core.backtest.execution import execute_order_at_bar
 from cryptoquanttrading.core.backtest.ledger import (
     EquityPoint,
     LedgerEntry,
@@ -34,6 +35,7 @@ __all__ = [
     "SpotWalletLedger",
     "TimeEventKind",
     "TimelineEvent",
+    "execute_order_at_bar",
     "validate_chronological_events",
     "validate_execution_timing",
 ]
