@@ -14,20 +14,42 @@ from cryptoquanttrading.release.integrity_audit import (
     audit_codebase_invariants,
     run_end_to_end_pipeline_audit,
 )
+from cryptoquanttrading.release.migration import (
+    CURRENT_WORKSPACE_SCHEMA_VERSION,
+    OfflineBundleReport,
+    QmlResourceReport,
+    WorkspaceBackupReport,
+    WorkspaceMigrationReport,
+    backup_workspace,
+    export_offline_bundle,
+    import_offline_bundle,
+    migrate_workspace,
+    verify_packaged_qml_resources,
+)
 from cryptoquanttrading.release.recovery import (
     RecoveryAuditReport,
     recover_and_verify_workspace,
 )
 
 __all__ = [
+    "CURRENT_WORKSPACE_SCHEMA_VERSION",
     "BenchmarkStageResult",
     "CodebaseAuditFinding",
     "CodebaseAuditReport",
     "EndToEndAuditResult",
+    "OfflineBundleReport",
+    "QmlResourceReport",
     "RecoveryAuditReport",
     "ScaleBenchmarkReport",
+    "WorkspaceBackupReport",
+    "WorkspaceMigrationReport",
     "audit_codebase_invariants",
+    "backup_workspace",
+    "export_offline_bundle",
+    "import_offline_bundle",
+    "migrate_workspace",
     "recover_and_verify_workspace",
     "run_end_to_end_pipeline_audit",
     "run_scale_benchmark",
+    "verify_packaged_qml_resources",
 ]

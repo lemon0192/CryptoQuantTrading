@@ -31,7 +31,7 @@ cqt = "cryptoquanttrading.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"cryptoquanttrading.ui" = ["qml/*.qml", "qml/**/*.qml", "qml/qmldir"]
+"cryptoquanttrading.ui" = ["qml/*.qml", "qml/components/*.qml", "qml/**/*.qml", "qml/qmldir"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"
