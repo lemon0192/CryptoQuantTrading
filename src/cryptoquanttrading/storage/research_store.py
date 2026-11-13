@@ -51,6 +51,8 @@ class ResearchStore:
         con = sqlite3.connect(self.db_path, timeout=30)
         try:
             con.execute("PRAGMA busy_timeout=30000")
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=FULL")
             with con:
                 yield con
         finally:

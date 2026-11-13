@@ -184,8 +184,16 @@ class Observation:
     availability_mode: AvailabilityMode = AvailabilityMode.THEORETICAL_RECONSTRUCTION
     observed_at_by_open_time: Mapping[datetime, datetime] = field(default_factory=dict)
     snapshot_id: str | None = None
+    _prevalidated_gaps: int | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        kw_only=True,
+    )
 
     def __post_init__(self) -> None:
+        if self._prevalidated_gaps is not None:
+            raise ValidationError("_prevalidated_gaps is reserved for verified sequential replay")
         if not isinstance(self.market, Market):
             raise ValidationError("observation.market must be a Market")
         if not isinstance(self.timeframe, Timeframe):
@@ -264,6 +272,32 @@ class Observation:
             observed_at_by_open_time=relevant_observed,
             snapshot_id=snapshot_id,
         )
+
+    @classmethod
+    def _from_verified_sequence(
+        cls,
+        *,
+        market: Market,
+        timeframe: Timeframe,
+        as_of: datetime,
+        candles: tuple[Candle, ...],
+        availability_mode: AvailabilityMode,
+        observed_proxy: Mapping[datetime, datetime],
+        snapshot_id: str | None,
+        prevalidated_gaps: int,
+    ) -> Observation:
+        """Internal O(1) builder for sequences validated bar-by-bar by BacktestSession."""
+        _utc_aware(as_of, "as_of")
+        obj = object.__new__(cls)
+        object.__setattr__(obj, "market", market)
+        object.__setattr__(obj, "timeframe", timeframe)
+        object.__setattr__(obj, "as_of", as_of)
+        object.__setattr__(obj, "candles", candles)
+        object.__setattr__(obj, "availability_mode", availability_mode)
+        object.__setattr__(obj, "observed_at_by_open_time", observed_proxy)
+        object.__setattr__(obj, "snapshot_id", snapshot_id)
+        object.__setattr__(obj, "_prevalidated_gaps", prevalidated_gaps)
+        return obj
 
     @property
     def latest_candle(self) -> Candle | None:

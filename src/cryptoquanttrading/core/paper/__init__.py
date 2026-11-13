@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.core.paper.ai_audit import (
+    AISafetyAuditReport,
+    AISafetyVectorResult,
+    CitationVerificationReport,
+    ModelDriftMonitor,
+    ModelDriftPolicy,
+    ModelDriftReport,
+    run_ai_safety_audit_suite,
+    verify_forecast_citations,
+)
 from cryptoquanttrading.core.paper.benchmark import (
     BenchmarkArmSummary,
     ControlledReplayBenchmarkReport,
@@ -20,6 +30,12 @@ from cryptoquanttrading.core.paper.coordinator import (
     ApprovedStrategyCatalog,
     CoordinatorMode,
     DecisionProposal,
+)
+from cryptoquanttrading.core.paper.evaluation import (
+    ArmComparisonRow,
+    UnifiedEvaluationReport,
+    WalkForwardOosSummary,
+    build_unified_evaluation_report,
 )
 from cryptoquanttrading.core.paper.forward import (
     ForwardDecisionFn,
@@ -58,12 +74,16 @@ from cryptoquanttrading.core.paper.wallet_runner import (
 )
 
 __all__ = [
+    "AISafetyAuditReport",
+    "AISafetyVectorResult",
     "AIStrategyCoordinator",
     "ApprovedStrategyCatalog",
+    "ArmComparisonRow",
     "BenchmarkArmSummary",
     "BlindReplayPhase",
     "BlindReplaySession",
     "BlindTargetMask",
+    "CitationVerificationReport",
     "ControlledReplayBenchmarkReport",
     "CoordinatorMode",
     "DataOriginTrustTier",
@@ -78,6 +98,9 @@ __all__ = [
     "ForwardStalenessPolicy",
     "GateStepView",
     "LockedStepPrediction",
+    "ModelDriftMonitor",
+    "ModelDriftPolicy",
+    "ModelDriftReport",
     "ObservationGate",
     "PaperAccountConfig",
     "PaperExecutionSession",
@@ -92,8 +115,13 @@ __all__ = [
     "RiskPolicyConfig",
     "RiskVerdictStatus",
     "SanitizedEvidenceView",
+    "UnifiedEvaluationReport",
+    "WalkForwardOosSummary",
+    "build_unified_evaluation_report",
     "detect_prompt_injection",
     "evaluate_resilient_paper_cycle",
+    "run_ai_safety_audit_suite",
     "run_controlled_replay_comparison",
     "sanitize_evidence_view",
+    "verify_forecast_citations",
 ]
