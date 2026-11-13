@@ -83,7 +83,7 @@ class DataCatalogController(QObject):
         )
         self._snapshots: list[dict[str, object]] = self._vm.list_snapshots()
         self._selected_snapshot_id = ""
-        self._quality_summary = "No inspection run yet."
+        self._quality_summary = "아직 시세 품질 점검이나 스냅샷 조회를 실행하지 않았습니다."
         self._preview_rows: list[dict[str, object]] = []
 
     @Property("QVariantList", notify=catalogChanged)
@@ -116,7 +116,7 @@ class DataCatalogController(QObject):
         end_iso: str,
     ) -> None:
         def _run(token, report):
-            report(1, 1, "Inspecting catalog range quality")
+            report(1, 1, "시세 구간의 누락·품질 상태를 점검하는 중입니다")
             return self._vm.inspect_quality(
                 symbol=symbol,
                 timeframe=timeframe,
@@ -125,13 +125,14 @@ class DataCatalogController(QObject):
             )
 
         def _done(payload: dict[str, object]) -> None:
+            status_ko = "품질 통과" if payload["complete"] else "결측 봉 발견"
             self._quality_summary = (
-                f"complete={payload['complete']} · expected={payload['expected_count']} · "
-                f"actual={payload['actual_count']} · missing={payload['missing_count']}"
+                f"{status_ko} · 기대 {payload['expected_count']}봉 · "
+                f"실제 {payload['actual_count']}봉 · 결측 {payload['missing_count']}봉"
             )
             self.catalogChanged.emit()
 
-        self._app.run_async_task("Inspect Quality", _run, on_success=_done)
+        self._app.run_async_task("시세 품질 점검", _run, on_success=_done)
 
     @Slot(str, str, str, str, bool)
     def collectAndSnapshot(
@@ -158,9 +159,10 @@ class DataCatalogController(QObject):
             q = payload["quality"]
             snap_id = str(payload.get("snapshot_id", ""))
             self._selected_snapshot_id = snap_id
+            status_ko = "품질 통과" if q["complete"] else "결측 포함"
             self._quality_summary = (
-                f"snapshot={snap_id} · complete={q['complete']} · "
-                f"inserted={payload['inserted_candles']} · missing={q['missing_count']}"
+                f"스냅샷 {snap_id} · {status_ko} · "
+                f"신규 저장 {payload['inserted_candles']}봉 · 결측 {q['missing_count']}봉"
             )
             self._snapshots = self._vm.list_snapshots()
             if snap_id:
@@ -168,12 +170,12 @@ class DataCatalogController(QObject):
                 self._preview_rows = list(preview["rows"])
             self.catalogChanged.emit()
 
-        self._app.run_async_task("Collect & Snapshot", _run, on_success=_done)
+        self._app.run_async_task("시세 수집 · 스냅샷 생성", _run, on_success=_done)
 
     @Slot(str, int)
     def inspectSnapshot(self, snapshot_id: str, limit: int = 20) -> None:
         def _run(_token, report):
-            report(1, 1, f"Querying DuckDB snapshot {snapshot_id}")
+            report(1, 1, f"DuckDB에서 스냅샷({snapshot_id}) 미리보기를 불러오는 중입니다")
             return self._vm.query_snapshot(snapshot_id, limit=limit)
 
         def _done(payload: dict[str, object]) -> None:
@@ -181,12 +183,19 @@ class DataCatalogController(QObject):
             self._selected_snapshot_id = str(snap["id"])
             self._preview_rows = list(payload["rows"])
             self._quality_summary = (
-                f"snapshot={snap['id']} · rows={snap['row_count']} · "
-                f"missing={snap['missing_count']} · sha256={str(snap['parquet_sha256'])[:16]}"
+                f"스냅샷 {snap['id']} · 총 {snap['row_count']}봉 · "
+                f"결측 {snap['missing_count']}봉 · SHA256 {str(snap['parquet_sha256'])[:16]}"
             )
             self.catalogChanged.emit()
 
-        self._app.run_async_task("Inspect Snapshot", _run, on_success=_done)
+        self._app.run_async_task("스냅샷 미리보기 조회", _run, on_success=_done)
+
+    @Slot(str)
+    def selectSnapshot(self, snapshot_id: str) -> None:
+        clean_id = snapshot_id.strip()
+        if clean_id != self._selected_snapshot_id:
+            self._selected_snapshot_id = clean_id
+            self.catalogChanged.emit()
 
 
 class BacktestController(QObject):
@@ -254,7 +263,7 @@ class BacktestController(QObject):
                 include_stress=include_stress,
             )
         except ValidationError as exc:
-            self._app.reportError("Invalid backtest configuration", str(exc))
+            self._app.reportError("백테스트 설정 오류", str(exc))
             return
 
         def _run(token, report):
@@ -269,7 +278,7 @@ class BacktestController(QObject):
             self.backtestChanged.emit()
             self.runCompleted.emit(output)
 
-        self._app.run_async_task(f"Backtest ({cfg.strategy_id})", _run, on_success=_done)
+        self._app.run_async_task(f"백테스트 실행 ({cfg.strategy_id})", _run, on_success=_done)
 
     @Slot()
     def cancelBacktest(self) -> None:
@@ -440,7 +449,7 @@ class ResearchController(QObject):
         self._evidence_rows: list[dict[str, object]] = []
         self._scenario_rows: list[dict[str, object]] = []
         self._revision_rows: list[dict[str, object]] = []
-        self._analyst_status_text = "No thesis evaluation yet"
+        self._analyst_status_text = "아직 시나리오 분석을 실행하지 않았습니다"
         self._active_forecast_id = ""
         self._last_export_paths: dict[str, str] = {}
 
@@ -498,7 +507,7 @@ class ResearchController(QObject):
         try:
             detail = self._vm.get_experiment_detail(experiment_id)
         except StorageError as exc:
-            self._app.reportError("Experiment load failed", str(exc))
+            self._app.reportError("실험 불러오기 실패", str(exc))
             return
         self._active_experiment_id = experiment_id
         self._active_experiment_detail = detail
@@ -513,7 +522,10 @@ class ResearchController(QObject):
     ) -> None:
         latest = self._app.backtest.latest_output
         if latest is None:
-            self._app.reportError("No backtest output", "Execute a backtest before archiving experiment")
+            self._app.reportError(
+                "저장할 백테스트 없음",
+                "실험 기록을 남기려면 먼저 '전략 백테스트' 탭에서 백테스트를 1회 실행해 주세요.",
+            )
             return
         name_clean = experiment_name.strip() or f"exp-{latest.strategy_id}"
 
@@ -533,7 +545,7 @@ class ResearchController(QObject):
             self._experiments = self._vm.list_experiments()
             self.researchChanged.emit()
 
-        self._app.run_async_task(f"Archive ({name_clean})", _run, on_success=_done)
+        self._app.run_async_task(f"실험 저장 ({name_clean})", _run, on_success=_done)
 
     @Slot(str, str, str, str, str, str, str, str)
     def addEvidenceItem(
@@ -567,7 +579,7 @@ class ResearchController(QObject):
                 self._evidence_rows = [*adm, *exc]
             self.researchChanged.emit()
         except (ValueError, ValidationError) as exc:
-            self._app.reportError("Invalid evidence item", str(exc))
+            self._app.reportError("근거 항목 형식 오류", str(exc))
 
     @Slot(str, str, str, str)
     def runScenarioAnalysis(
@@ -578,7 +590,7 @@ class ResearchController(QObject):
         trend_direction: str = "bullish",
     ) -> None:
         if not forecast_id.strip():
-            self._app.reportError("Missing forecast ID", "Provide a non-empty forecast_id")
+            self._app.reportError("예측 ID 필요", "비어 있지 않은 예측 ID를 입력해 주세요.")
             return
 
         def _run(token, report):
@@ -594,18 +606,33 @@ class ResearchController(QObject):
         def _done(res: AnalysisRunResult) -> None:
             self._active_forecast_id = res.outcome.forecast.forecast_id
             status_val = res.outcome.status.value
+            status_labels = {
+                "accepted": "분석 수용됨",
+                "abstained_on_timeout": "시간 초과로 안전 보류(WAIT)",
+                "rejected_no_evidence": "검증 근거 부족으로 보류",
+            }
+            decision_val = res.outcome.forecast.decision.kind.value
+            decision_labels = {
+                "WAIT": "관망 대기(WAIT)",
+                "NO_TRADE": "매매 안 함(NO_TRADE)",
+                "BUY": "매수 검토",
+                "SELL": "매도 검토",
+                "SELECT_STRATEGY": "전략 선택",
+            }
+            status_ko = status_labels.get(status_val, status_val)
+            decision_ko = decision_labels.get(decision_val, decision_val)
             reason = res.outcome.rejection_reason
             self._analyst_status_text = (
-                f"{status_val} · decision={res.outcome.forecast.decision.kind.value}"
+                f"{status_ko} · 판단: {decision_ko}"
                 if not reason
-                else f"{status_val} ({reason}) · decision={res.outcome.forecast.decision.kind.value}"
+                else f"{status_ko} ({reason}) · 판단: {decision_ko}"
             )
             self._evidence_rows = [*res.admissible_rows, *res.excluded_rows]
             self._scenario_rows = list(res.scenario_rows)
             self._revision_rows = list(res.revision_rows)
             self.researchChanged.emit()
 
-        self._app.run_async_task(f"AI Thesis ({forecast_id})", _run, on_success=_done)
+        self._app.run_async_task(f"AI 시나리오 분석 ({forecast_id})", _run, on_success=_done)
 
     @Slot(str, str, str, str, str)
     def reviseActiveForecast(
@@ -617,7 +644,7 @@ class ResearchController(QObject):
         revised_at_iso: str,
     ) -> None:
         if not self._active_forecast_id:
-            self._app.reportError("No active forecast", "Run scenario analysis before revising")
+            self._app.reportError("선택된 예측 없음", "먼저 시나리오 분석을 실행한 뒤 예측을 수정해 주세요.")
             return
         try:
             rev_rows = self._vm.append_forecast_revision(
@@ -629,7 +656,7 @@ class ResearchController(QObject):
                 target_weight_text=weight_text,
             )
         except (ValueError, ValidationError, SimulationError) as exc:
-            self._app.reportError("Forecast revision rejected", str(exc))
+            self._app.reportError("예측 수정 거부됨", str(exc))
             return
         self._revision_rows = list(rev_rows)
         self.researchChanged.emit()
@@ -638,7 +665,10 @@ class ResearchController(QObject):
     def exportLatestReports(self, output_dir: str, prefix: str = "report") -> None:
         latest = self._app.backtest.latest_output
         if latest is None:
-            self._app.reportError("No backtest output", "Execute a backtest before exporting reports")
+            self._app.reportError(
+                "내보낼 백테스트 없음",
+                "보고서를 생성하려면 먼저 '전략 백테스트' 탭에서 백테스트를 1회 실행해 주세요.",
+            )
             return
         target_dir = Path(output_dir.strip()) if output_dir.strip() else (self._app._config.data_dir / "exports")
 
@@ -655,7 +685,7 @@ class ResearchController(QObject):
             self._last_export_paths = paths
             self.researchChanged.emit()
 
-        self._app.run_async_task("Export Reports", _run, on_success=_done)
+        self._app.run_async_task("분석 보고서 내보내기", _run, on_success=_done)
 
 
 class BlindReplayController(QObject):
@@ -732,12 +762,15 @@ class BlindReplayController(QObject):
         blind_label: str = "BLIND-ASSET-01",
     ) -> None:
         if not snapshot_id.strip():
-            self._app.reportError("Missing snapshot", "Select or enter a snapshot_id before starting blind replay")
+            self._app.reportError(
+                "스냅샷 미선택",
+                "블라인드 훈련을 시작하려면 먼저 스냅샷 ID를 선택하거나 입력해 주세요.",
+            )
             return
 
         def _run(token, report):
             token.raise_if_cancelled()
-            report(1, 1, f"Starting blind replay for {snapshot_id}...")
+            report(1, 1, f"블라인드 훈련 세션 초기화 중 ({snapshot_id})...")
             return self._vm.start_session(
                 snapshot_id=snapshot_id,
                 initial_revealed_bars=int(initial_bars),
@@ -746,7 +779,7 @@ class BlindReplayController(QObject):
                 require_prediction_before_reveal=True,
             )
 
-        self._app.run_async_task("Start Blind Replay", _run, on_success=self._apply_state)
+        self._app.run_async_task("블라인드 훈련 시작", _run, on_success=self._apply_state)
 
     @Slot(str, str, str, str, str, str)
     def lockPrediction(
@@ -768,7 +801,7 @@ class BlindReplayController(QObject):
                 rationale=rationale,
             )
         except (ValueError, ValidationError, SimulationError) as exc:
-            self._app.reportError("Forecast lock rejected", str(exc))
+            self._app.reportError("예측 잠금 거부됨", str(exc))
             return
         self._apply_state(state)
 
@@ -777,7 +810,7 @@ class BlindReplayController(QObject):
         try:
             state = self._vm.reveal_next_bar()
         except (ValidationError, SimulationError) as exc:
-            self._app.reportError("Reveal blocked until prediction lock", str(exc))
+            self._app.reportError("예측 잠금 전 다음 봉 공개 차단", str(exc))
             return
         self._apply_state(state)
 
@@ -829,16 +862,16 @@ class PaperRiskController(QObject):
         try:
             self._vm.set_coordinator_mode(mode_text)
         except ValidationError as exc:
-            self._app.reportError("Invalid Coordinator mode", str(exc))
+            self._app.reportError("잘못된 코디네이터 모드", str(exc))
             return
         self.paperChanged.emit()
 
     @Slot(str)
-    def triggerEmergencyStop(self, reason: str = "Operator manual emergency halt") -> None:
+    def triggerEmergencyStop(self, reason: str = "관리자 수동 비상 정지") -> None:
         try:
             self._vm.trigger_emergency_stop(reason)
         except ValidationError as exc:
-            self._app.reportError("Emergency stop error", str(exc))
+            self._app.reportError("비상 정지 오류", str(exc))
             return
         self.paperChanged.emit()
 
@@ -847,7 +880,7 @@ class PaperRiskController(QObject):
         try:
             self._vm.clear_emergency_stop(operator_id)
         except (ValidationError, SimulationError) as exc:
-            self._app.reportError("Cannot clear emergency stop", str(exc))
+            self._app.reportError("비상 정지 해제 거부됨", str(exc))
             return
         self.paperChanged.emit()
 
@@ -859,12 +892,12 @@ class PaperRiskController(QObject):
         simulated_lag_seconds: int = 0,
     ) -> None:
         if not snapshot_id.strip():
-            self._app.reportError("Missing snapshot", "Provide snapshot_id to step paper engine")
+            self._app.reportError("스냅샷 미선택", "모의투자를 진행하려면 먼저 스냅샷 ID를 선택하거나 입력해 주세요.")
             return
 
         def _run(token, report):
             token.raise_if_cancelled()
-            report(1, 1, f"Stepping paper wallet via RiskGate ({snapshot_id})...")
+            report(1, 1, f"위험 통제(RiskGate) 점검 및 모의 체결 중 ({snapshot_id})...")
             return self._vm.step_snapshot_cycles(
                 snapshot_id=snapshot_id,
                 max_steps=int(max_steps),
@@ -874,7 +907,7 @@ class PaperRiskController(QObject):
         def _done(_rows: list[dict[str, object]]) -> None:
             self.paperChanged.emit()
 
-        self._app.run_async_task("Step Paper RiskGate", _run, on_success=_done)
+        self._app.run_async_task("모의투자 1봉 진행", _run, on_success=_done)
 
     @Slot(str, str)
     def simulateOutage(self, source_name: str, reason: str) -> None:
@@ -973,7 +1006,7 @@ class ResearchAppController(QObject):
 
     @Property(str, constant=True)
     def simulationBannerText(self) -> str:
-        return "SIMULATION ONLY — READ-ONLY MARKET DATA · NO LIVE EXCHANGE ORDERS"
+        return "모의투자 전용 · 읽기 전용 시세 · 실거래 주문 차단"
 
     @Property(str, constant=True)
     def dataDirPath(self) -> str:
@@ -997,6 +1030,7 @@ class ResearchAppController(QObject):
                 "label": tab.label,
                 "shortcut": tab.shortcut,
                 "description": tab.description,
+                "iconName": tab.icon_name,
             }
             for tab in WorkspaceTab
         ]
@@ -1119,7 +1153,7 @@ class ResearchAppController(QObject):
         try:
             variant = ThemeVariant(variant_name)
         except ValueError as exc:
-            self._set_status(UIStatusState.error("Unsupported theme variant", detail=str(exc)))
+            self._set_status(UIStatusState.error("지원하지 않는 테마", detail=str(exc)))
             return
         self._update_settings(
             UISettings(
@@ -1161,7 +1195,7 @@ class ResearchAppController(QObject):
                 simulation_only=True,
             )
         except ValidationError as exc:
-            self._set_status(UIStatusState.error("Invalid font scale", detail=str(exc)))
+            self._set_status(UIStatusState.error("잘못된 글자 배율", detail=str(exc)))
             return
         self._update_settings(updated, persist=True)
 
@@ -1206,7 +1240,7 @@ class ResearchAppController(QObject):
     @Slot()
     def cancelActiveTask(self) -> None:
         if self._active_task_id is not None and self._runner.cancel(self._active_task_id):
-            self._set_status(UIStatusState.loading("Cancelling task cleanly...", detail=""))
+            self._set_status(UIStatusState.loading("작업을 안전하게 중단하는 중...", detail=""))
         elif self._status.kind is UIStatusKind.ERROR:
             self.clearStatus()
 
@@ -1261,7 +1295,7 @@ class ResearchAppController(QObject):
         self._active_task_label = ""
         if result.status is WorkerStatus.SUCCEEDED:
             self._progress_percent = 100
-            self._set_status(UIStatusState.ready(f"{result.label} completed"))
+            self._set_status(UIStatusState.ready(f"{result.label} 완료"))
             self.workerStateChanged.emit()
             if on_success is not None:
                 on_success(result.value)
@@ -1269,12 +1303,12 @@ class ResearchAppController(QObject):
 
         self._progress_percent = 0
         if result.status is WorkerStatus.CANCELLED:
-            self._set_status(UIStatusState.cancelled(f"{result.label} cancelled"))
+            self._set_status(UIStatusState.cancelled(f"{result.label} 취소됨"))
         else:
             self._set_status(
                 UIStatusState.error(
-                    f"{result.label} failed",
-                    detail=result.error_message or result.error_code or "unknown error",
+                    f"{result.label} 실패",
+                    detail=result.error_message or result.error_code or "알 수 없는 오류",
                 )
             )
         self.workerStateChanged.emit()

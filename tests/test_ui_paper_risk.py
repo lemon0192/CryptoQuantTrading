@@ -168,7 +168,7 @@ def test_qml_paper_risk_view_safety_mode_controls_and_outage_monitor(tmp_path: P
 
         assert ctrl.liveTradingEnabled is False
         assert ctrl.paper.liveOrderControlsPresent is False
-        assert "SIMULATION ONLY" in safety_badge.property("text")
+        assert "모의투자 전용" in safety_badge.property("text")
 
         # Step 2 closed bars under rule_only mode
         ctrl.paper.setCoordinatorMode("rule_only")
@@ -190,13 +190,13 @@ def test_qml_paper_risk_view_safety_mode_controls_and_outage_monitor(tmp_path: P
         ctrl.paper.simulateOutage("bybit_rest", "503 Service Unavailable")
         qcore.processEvents()
         assert ctrl.paper.health["exchange_feed_status"] == "OFFLINE"
-        assert "Feed=OFFLINE" in health_txt.property("text")
+        assert "시세 피드: 연결 끊김" in health_txt.property("text")
         assert len(ctrl.paper.decisionHistory) == 3
 
         # Emergency stop toggle & AI clear block vs human clear
         ctrl.paper.triggerEmergencyStop("QML operator test")
         qcore.processEvents()
-        assert "EMERGENCY STOP ACTIVE" in safety_badge.property("text")
+        assert "비상 정지 활성" in safety_badge.property("text")
         ctrl.paper.clearEmergencyStop("ai_bot")
         assert ctrl.statusKind == UIStatusKind.ERROR.value
         ctrl.clearStatus()

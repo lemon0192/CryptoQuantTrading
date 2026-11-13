@@ -44,9 +44,14 @@ def _require_qt() -> tuple[object, object, object]:
 
 def test_design_system_tokens_shortcuts_and_accessibility_bounds() -> None:
     dark = theme_for_variant(ThemeVariant.DARK_SLATE, font_scale=1.0)
+    light = theme_for_variant(ThemeVariant.LIGHT, font_scale=1.0)
     hc = theme_for_variant(ThemeVariant.HIGH_CONTRAST, font_scale=1.4)
 
     assert dark.text_primary != hc.text_primary
+    assert light.background == "#F8F9FA"
+    assert light.text_primary != dark.text_primary
+    assert "," not in dark.sans_font_family
+    assert "," not in dark.mono_font_family
     assert hc.background == "#000000"
     assert hc.base_font_px > dark.base_font_px
     assert validate_font_scale(1.234) == 1.23

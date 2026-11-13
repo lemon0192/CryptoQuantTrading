@@ -164,7 +164,7 @@ def test_qml_data_catalog_view_collects_and_queries_in_background(tmp_path: Path
         assert ctrl.statusKind == UIStatusKind.READY.value
         assert len(ctrl.catalog.snapshots) == 1
         assert len(ctrl.catalog.previewRows) == 3
-        assert "complete=True" in str(quality_txt.property("text"))
+        assert "품질 통과" in str(quality_txt.property("text"))
     finally:
         ctrl.shutdown()
         del engine

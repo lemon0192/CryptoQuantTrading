@@ -136,7 +136,7 @@ def test_blind_replay_qml_lock_before_reveal_and_post_reveal_seal(tmp_path: Path
         assert ctrl.blindReplay.predictions[0]["sealed"] is True
         assert ctrl.blindReplay.predictions[0]["realized_outcome"] == "up"
         assert ctrl.blindReplay.scorecard["evaluated_count"] == 1
-        assert "Evaluated=1" in score_txt.property("text")
+        assert "채점 완료 1건" in score_txt.property("text")
 
         # Attempting to re-lock or overwrite sealed prediction is rejected
         ctrl.blindReplay.lockPrediction(

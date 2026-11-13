@@ -221,7 +221,7 @@ def test_qml_charts_view_zoom_pan_run_switch_and_comparison(tmp_path: Path) -> N
         assert len(ctrl.charts.comparisonRows) == 2
         assert ctrl.charts.activeRunId != first_run_id
         assert warn_txt.property("visible") is True
-        assert "different initial capital" in warn_txt.property("text")
+        assert "초기 자본금" in warn_txt.property("text")
 
         # Switching back to first run updates ledger summary text deterministically
         ctrl.charts.selectRun(first_run_id)

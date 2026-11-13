@@ -45,7 +45,13 @@ class UISettings:
             self.high_contrast or self.theme_variant is ThemeVariant.HIGH_CONTRAST
         )
         effective_variant = (
-            ThemeVariant.HIGH_CONTRAST if effective_high_contrast else ThemeVariant.DARK_SLATE
+            ThemeVariant.HIGH_CONTRAST
+            if effective_high_contrast
+            else (
+                ThemeVariant.DARK_SLATE
+                if self.theme_variant is ThemeVariant.HIGH_CONTRAST
+                else self.theme_variant
+            )
         )
         object.__setattr__(self, "high_contrast", effective_high_contrast)
         object.__setattr__(self, "theme_variant", effective_variant)

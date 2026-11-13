@@ -222,7 +222,7 @@ def test_qml_research_view_archive_thesis_revision_and_export(tmp_path: Path) ->
         assert len(ctrl.research.evidenceRows) == 2
         badges = {r["evidence_id"]: r["status_badge"] for r in ctrl.research.evidenceRows}
         assert badges == {"ev-qml-fact": "ADMISSIBLE", "ev-qml-rumor": "EXCLUDED"}
-        assert "accepted" in status_txt.property("text")
+        assert "분석 수용됨" in status_txt.property("text")
 
         ctrl.research.reviseActiveForecast(
             "Adjust risk stance",
@@ -233,7 +233,7 @@ def test_qml_research_view_archive_thesis_revision_and_export(tmp_path: Path) ->
         )
         qcore.processEvents()
         assert len(ctrl.research.revisionHistoryRows) == 2
-        assert "2 revisions" in rev_header.property("text")
+        assert "총 2회 수정" in rev_header.property("text")
 
         export_dir = tmp_path / "qml_exports"
         ctrl.research.exportLatestReports(str(export_dir), "qml_audit")

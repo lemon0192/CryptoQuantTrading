@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "components" as Ui
 
 Rectangle {
     id: banner
@@ -9,18 +10,19 @@ Rectangle {
     readonly property string kind: controller.statusKind
 
     visible: kind !== "ready"
+    radius: theme.radius_px
     color: {
-        if (kind === "error") return "#3D1318"
-        if (kind === "cancelled") return "#2D2310"
+        if (kind === "error") return theme.danger_soft
+        if (kind === "cancelled") return theme.warning_soft
+        if (kind === "loading") return theme.accent_soft
         return theme.surface_elevated
     }
     border.width: 1
     border.color: {
         if (kind === "error") return theme.danger
         if (kind === "cancelled") return theme.warning
-        return theme.accent
+        return theme.accent_border
     }
-    radius: theme.radius_px
     implicitHeight: contentRow.implicitHeight + theme.spacing_sm * 2
 
     Accessible.role: Accessible.StatusBar
@@ -29,14 +31,21 @@ Rectangle {
     RowLayout {
         id: contentRow
         anchors.fill: parent
-        anchors.margins: theme.spacing_sm
+        anchors.leftMargin: theme.spacing_lg
+        anchors.rightMargin: theme.spacing_lg
+        anchors.topMargin: theme.spacing_sm
+        anchors.bottomMargin: theme.spacing_sm
         spacing: theme.spacing_md
 
         Rectangle {
             width: 10
             height: 10
             radius: 5
-            color: banner.border.color
+            color: {
+                if (banner.kind === "error") return theme.danger
+                if (banner.kind === "cancelled") return theme.warning
+                return theme.accent
+            }
         }
 
         ColumnLayout {
@@ -59,63 +68,53 @@ Rectangle {
                 text: controller.statusDetail
                 color: theme.text_secondary
                 font.family: theme.mono_font_family
-                font.pixelSize: theme.mono_font_px
+                font.pixelSize: theme.help_font_px
                 elide: Text.ElideRight
             }
         }
 
-        ProgressBar {
-            visible: kind === "loading"
-            from: 0
-            to: 100
-            value: controller.progressPercent
-            Layout.preferredWidth: 140
+        // Sleek pill progress track (avoids Qt Basic square gray progress bar)
+        Rectangle {
+            visible: banner.kind === "loading"
+            Layout.preferredWidth: 150
+            height: 8
+            radius: 4
+            color: theme.surface_sunken
+            border.color: theme.border_soft
+            border.width: 1
+
+            Rectangle {
+                height: parent.height
+                radius: 4
+                width: Math.max(10, parent.width * Math.min(1, Math.max(0, controller.progressPercent / 100.0)))
+                color: theme.accent
+                Behavior on width {
+                    enabled: !controller.reduceMotion
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
+            }
         }
 
-        Button {
-            visible: kind === "loading"
-            text: "Cancel (Esc)"
+        Ui.CqtButton {
+            visible: banner.kind === "loading"
+            theme: banner.theme
+            reduceMotion: controller.reduceMotion
+            variant: "danger"
+            controlHeight: 30
+            text: "취소 (Esc)"
+            helpText: "진행 중인 백그라운드 작업을 안전하게 중단합니다"
             onClicked: controller.cancelActiveTask()
-            Accessible.role: Accessible.Button
-            Accessible.name: "Cancel running background task"
-            background: Rectangle {
-                color: theme.surface
-                border.color: theme.warning
-                border.width: 1
-                radius: theme.radius_px
-            }
-            contentItem: Text {
-                text: parent.text
-                color: theme.text_primary
-                font.pixelSize: theme.mono_font_px
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: 8
-                rightPadding: 8
-            }
         }
 
-        Button {
-            visible: kind === "error" || kind === "cancelled" || kind === "empty"
-            text: "Dismiss"
+        Ui.CqtButton {
+            visible: banner.kind === "error" || banner.kind === "cancelled" || banner.kind === "empty"
+            theme: banner.theme
+            reduceMotion: controller.reduceMotion
+            variant: "standard"
+            controlHeight: 30
+            text: "닫기"
+            helpText: "알림 배너를 닫습니다"
             onClicked: controller.clearStatus()
-            Accessible.role: Accessible.Button
-            Accessible.name: "Dismiss status message"
-            background: Rectangle {
-                color: theme.surface
-                border.color: theme.border
-                border.width: 1
-                radius: theme.radius_px
-            }
-            contentItem: Text {
-                text: parent.text
-                color: theme.text_primary
-                font.pixelSize: theme.mono_font_px
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: 8
-                rightPadding: 8
-            }
         }
     }
 }
