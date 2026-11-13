@@ -8,6 +8,15 @@ from cryptoquanttrading.core.analytics.common import (
     decimal_pow,
     decimal_sqrt,
 )
+from cryptoquanttrading.core.analytics.forecasts import (
+    FORECAST_METRIC_DEFINITIONS,
+    BaselineComparison,
+    CalibrationBin,
+    ForecastEvaluationReport,
+    ForecastOutcome,
+    evaluate_forecasts,
+    resolve_forecast_outcome,
+)
 from cryptoquanttrading.core.analytics.ratios import (
     AnnualizationSpec,
     RiskAdjustedRatios,
@@ -41,12 +50,17 @@ from cryptoquanttrading.core.analytics.trades import (
 
 __all__ = [
     "AnnualizationSpec",
+    "BaselineComparison",
+    "CalibrationBin",
     "CostAttribution",
     "CostScenarioSpec",
     "CostStressScenarioResult",
     "DrawdownEpisode",
     "DrawdownPoint",
     "DrawdownSummary",
+    "FORECAST_METRIC_DEFINITIONS",
+    "ForecastEvaluationReport",
+    "ForecastOutcome",
     "METRIC_DEFINITIONS",
     "MetricStatus",
     "MetricValue",
@@ -65,5 +79,7 @@ __all__ = [
     "decimal_pow",
     "decimal_sqrt",
     "default_cost_stress_scenarios",
+    "evaluate_forecasts",
+    "resolve_forecast_outcome",
     "run_cost_stress_report",
 ]
