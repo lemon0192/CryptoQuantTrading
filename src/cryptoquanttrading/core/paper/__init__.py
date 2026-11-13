@@ -9,6 +9,14 @@ from cryptoquanttrading.core.paper.blind_replay import (
     LockedStepPrediction,
     RevealStepResult,
 )
+from cryptoquanttrading.core.paper.forward import (
+    ForwardDecisionFn,
+    ForwardDecisionRecord,
+    ForwardPaperCheckpoint,
+    ForwardPaperEngine,
+    ForwardPollResult,
+    ForwardStalenessPolicy,
+)
 from cryptoquanttrading.core.paper.gate import (
     GateStepView,
     ObservationGate,
@@ -24,6 +32,12 @@ __all__ = [
     "BlindReplayPhase",
     "BlindReplaySession",
     "BlindTargetMask",
+    "ForwardDecisionFn",
+    "ForwardDecisionRecord",
+    "ForwardPaperCheckpoint",
+    "ForwardPaperEngine",
+    "ForwardPollResult",
+    "ForwardStalenessPolicy",
     "GateStepView",
     "LockedStepPrediction",
     "ObservationGate",
