@@ -35,9 +35,10 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 7,
+        "phase": 8,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
+        "pyside6_available": importlib.util.find_spec("PySide6") is not None,
         "live_trading_enabled": False,
     }
 
