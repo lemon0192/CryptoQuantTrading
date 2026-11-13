@@ -6,7 +6,16 @@ from decimal import Decimal
 
 import pytest
 
-from cryptoquanttrading.domain import Candle, Exchange, Market, MarketKind, Timeframe
+from cryptoquanttrading.domain import (
+    AvailabilityMode,
+    Candle,
+    Exchange,
+    Market,
+    MarketKind,
+    Timeframe,
+    effective_available_at,
+    is_candle_available,
+)
 from cryptoquanttrading.errors import ValidationError
 
 
@@ -112,6 +121,94 @@ def test_non_utc_offset_rejected(candle: Candle, btc: Market) -> None:
         Candle(btc, Timeframe.HOUR_1, datetime(2026, 1, 1, 21,
                tzinfo=timezone(timedelta(hours=9))),
                candle.open, candle.high, candle.low, candle.close, candle.volume)
+
+
+def test_theoretical_availability_uses_close_time_or_explicit_available_at(btc: Market) -> None:
+    open_time = datetime(2025, 1, 1, tzinfo=UTC)
+    default_candle = Candle(
+        btc, Timeframe.HOUR_1, open_time,
+        Decimal("100"), Decimal("105"), Decimal("95"), Decimal("102"), Decimal("10"),
+    )
+    delayed_candle = Candle(
+        btc, Timeframe.HOUR_1, open_time,
+        Decimal("100"), Decimal("105"), Decimal("95"), Decimal("102"), Decimal("10"),
+        available_at=open_time + timedelta(hours=2),
+    )
+
+    assert effective_available_at(default_candle) == default_candle.close_time
+    assert is_candle_available(default_candle, default_candle.close_time - timedelta(seconds=1)) is False
+    assert is_candle_available(default_candle, default_candle.close_time) is True
+
+    assert effective_available_at(delayed_candle) == open_time + timedelta(hours=2)
+    assert is_candle_available(delayed_candle, default_candle.close_time) is False
+    assert is_candle_available(delayed_candle, open_time + timedelta(hours=2)) is True
+
+
+def test_strict_observed_mode_blocks_unobserved_early_and_backfilled_candles(candle: Candle) -> None:
+    assert effective_available_at(candle, mode=AvailabilityMode.STRICT_OBSERVED) is None
+    assert (
+        is_candle_available(
+            candle,
+            candle.close_time + timedelta(days=1),
+            mode=AvailabilityMode.STRICT_OBSERVED,
+        )
+        is False
+    )
+
+    too_early = candle.close_time - timedelta(seconds=1)
+    assert (
+        effective_available_at(
+            candle,
+            mode=AvailabilityMode.STRICT_OBSERVED,
+            observed_at=too_early,
+        )
+        is None
+    )
+    assert (
+        is_candle_available(
+            candle,
+            candle.close_time + timedelta(days=1),
+            mode=AvailabilityMode.STRICT_OBSERVED,
+            observed_at=too_early,
+        )
+        is False
+    )
+
+    observed = candle.close_time + timedelta(minutes=15)
+    assert (
+        effective_available_at(
+            candle,
+            mode=AvailabilityMode.STRICT_OBSERVED,
+            observed_at=observed,
+        )
+        == observed
+    )
+    assert (
+        is_candle_available(
+            candle,
+            candle.close_time + timedelta(minutes=10),
+            mode=AvailabilityMode.STRICT_OBSERVED,
+            observed_at=observed,
+        )
+        is False
+    )
+    assert (
+        is_candle_available(
+            candle,
+            observed,
+            mode=AvailabilityMode.STRICT_OBSERVED,
+            observed_at=observed,
+        )
+        is True
+    )
+
+
+def test_availability_checks_reject_naive_timestamps(candle: Candle) -> None:
+    naive = datetime(2025, 1, 1, 2, 0)
+    with pytest.raises(ValidationError):
+        is_candle_available(candle, naive)
+    with pytest.raises(ValidationError):
+        effective_available_at(candle, mode=AvailabilityMode.STRICT_OBSERVED, observed_at=naive)
 
 
 def test_unaligned_open_time_rejected(candle: Candle, btc: Market) -> None:

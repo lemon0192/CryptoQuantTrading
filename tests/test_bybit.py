@@ -103,6 +103,57 @@ def test_bybit_rejects_invalid_data(payload):
         source.fetch_candles(MARKET, TF, BASE, BASE + TF.duration)
 
 
+def test_bybit_filters_out_of_window_and_unclosed_candles():
+    import io
+    import json
+    from datetime import UTC, datetime
+
+    from cryptoquanttrading.adapters.exchanges.bybit import BybitKlineSource
+
+    t0 = BASE
+    t1 = BASE + TF.duration
+    t_future = BASE + TF.duration * 2
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+
+    def ms(dt: datetime) -> str:
+        return str((dt - epoch) // timedelta(milliseconds=1))
+
+    payload = {
+        "retCode": 0,
+        "result": {
+            "symbol": MARKET.symbol,
+            "category": "spot",
+            "list": [
+                [ms(t_future), "104", "108", "103", "107", "3"],
+                [ms(t1), "102", "106", "101", "105", "2"],
+                [ms(t0), "100", "105", "99", "102", "1"],
+                [ms(t0 - TF.duration), "98", "101", "97", "100", "1"],
+            ],
+        },
+    }
+    raw = json.dumps(payload).encode("utf-8")
+    clocks = iter([t_future, t1 + timedelta(minutes=30)])
+
+    source = BybitKlineSource(
+        opener=lambda _req, timeout=15.0: io.BytesIO(raw),
+        clock=lambda: next(clocks),
+    )
+    candles = source.fetch_candles(MARKET, TF, t0, t_future)
+    assert [c.open_time for c in candles] == [t0]
+
+
+def test_bybit_parse_candle_rejects_naive_observed_at():
+    from cryptoquanttrading.adapters.exchanges.bybit import _parse_candle
+
+    with pytest.raises(ValidationError):
+        _parse_candle(
+            ["1735689600000", "100", "105", "95", "102", "10"],
+            MARKET,
+            TF,
+            observed_at=BASE.replace(tzinfo=None),
+        )
+
+
 def test_bybit_incomplete_candle_is_excluded():
     source, _ = fake_source([bybit_response(0)])
     source.clock = lambda: BASE + timedelta(minutes=30)

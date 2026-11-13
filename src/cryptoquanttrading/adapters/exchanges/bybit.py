@@ -56,6 +56,7 @@ def _utc(value: datetime, label: str) -> None:
 def _parse_candle(
     row: object, market: Market, timeframe: Timeframe, *, observed_at: datetime
 ) -> Candle:
+    _utc(observed_at, "observed_at")
     if not isinstance(row, list) or len(row) < 6:
         raise DataSourceError("Bybit returned malformed kline row")
     try:

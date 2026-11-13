@@ -13,6 +13,11 @@ from cryptoquanttrading.errors import ValidationError
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{2,32}$")
 
 
+class AvailabilityMode(StrEnum):
+    THEORETICAL_RECONSTRUCTION = "theoretical_reconstruction"
+    STRICT_OBSERVED = "strict_observed"
+
+
 class Exchange(StrEnum):
     BYBIT = "bybit"
     BINANCE = "binance"
@@ -105,3 +110,36 @@ class Candle:
     def known_at(self) -> datetime:
         """Earliest point-in-time when a completed candle may be consumed."""
         return self.available_at or self.close_time
+
+
+def effective_available_at(
+    candle: Candle,
+    *,
+    mode: AvailabilityMode = AvailabilityMode.THEORETICAL_RECONSTRUCTION,
+    observed_at: datetime | None = None,
+) -> datetime | None:
+    """Return point-in-time usability timestamp under `mode`, or None if unverifiable."""
+    if not isinstance(candle, Candle):
+        raise ValidationError("candle must be a Candle")
+    if not isinstance(mode, AvailabilityMode):
+        raise ValidationError("mode must be an AvailabilityMode")
+    if observed_at is not None:
+        _utc_aware(observed_at, "observed_at")
+    if mode is AvailabilityMode.THEORETICAL_RECONSTRUCTION:
+        return candle.known_at
+    if observed_at is None or observed_at < candle.close_time:
+        return None
+    return max(candle.known_at, observed_at)
+
+
+def is_candle_available(
+    candle: Candle,
+    as_of: datetime,
+    *,
+    mode: AvailabilityMode = AvailabilityMode.THEORETICAL_RECONSTRUCTION,
+    observed_at: datetime | None = None,
+) -> bool:
+    """Return True only when `candle` is strictly known at or before `as_of`."""
+    _utc_aware(as_of, "as_of")
+    available = effective_available_at(candle, mode=mode, observed_at=observed_at)
+    return available is not None and available <= as_of

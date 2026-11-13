@@ -56,3 +56,12 @@ Phase 0: `Exchange` = `bybit`/`binance`, `MarketKind` = `spot`/`perpetual`. 새�
 - 누락 봉이 있으면 기본 스냅샷 생성 거부. `--allow-gaps` 선택 시 `missing_count`로 누락 사실 기록. 가격 채우기는 하지 않는다.
 - `available_at`이 없는 캔들은 완료 시각(`close_time`)을 이론적 최소 사용가능 시각으로 취급한다. 실제 외부 데이터 도착 지연 모델은 아직 미구현.
 - `schema_meta.version = 1`에서 임의 업그레이드는 허용하지 않는다. 향후 변경에는 마이그레이션이 필요하다.
+
+## 8. Phase 2 감사 보강: 시간 가용성 모드·스냅샷 근거·가격 정정 정책
+
+- 상세 아키텍처 결정은 [ADR-0003](./decisions/0003-time-semantics-and-availability-modes.md)을 따른다.
+- **가용성 모드(`AvailabilityMode`)**:
+  - `theoretical_reconstruction`: `candle.known_at` (`available_at or close_time`) 기준으로 가용 시각(`effective_available_at`)을 판정한다.
+  - `strict_observed`: `observed_at`이 없거나 `observed_at < close_time`이면 가용하지 않은 것으로 취급하며, `max(known_at, observed_at) <= as_of`일 때만 가용한 것으로 판정한다.
+- **스냅샷 원천 근거**: `SQLiteCatalog.list_raw_pages(market, timeframe, start, end)`로 `[start, end)` 구간과 겹치는 `raw_pages`의 `observed_ms`, `relative_path`, `payload_sha256`을 조회하여 `snapshots`의 `parquet_sha256`과 함께 재현성 증적으로 남긴다.
+- **가격 정정 및 미래 봉 정책**: 동일 `(exchange, kind, symbol, timeframe, open_ms)`에 대한 상이한 값 덮어쓰기는 `DataIntegrityError`로 거부한다. 어댑터는 `close_time > observed_at` 또는 `open_time >= window_end`인 미래/미완성 봉을 제외한다.
