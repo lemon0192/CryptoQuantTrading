@@ -1,5 +1,10 @@
 """Pure backtest and virtual execution core shared across replay and forward paper."""
 
+from cryptoquanttrading.core.backtest.clock import (
+    LiveMarketClock,
+    MarketClock,
+    SimulatedMarketClock,
+)
 from cryptoquanttrading.core.backtest.contracts import (
     ExecutionRule,
     Fill,
@@ -38,12 +43,15 @@ __all__ = [
     "Fill",
     "LedgerEntry",
     "LedgerEntryKind",
+    "LiveMarketClock",
+    "MarketClock",
     "OpenPositionValuation",
     "OrderIntent",
     "OrderSide",
     "OrderStatus",
     "Position",
     "RejectedOrder",
+    "SimulatedMarketClock",
     "SpotWalletLedger",
     "TimeEventKind",
     "TimelineEvent",

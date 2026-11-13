@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from cryptoquanttrading.core.backtest.clock import (
+    MarketClock,
+    SimulatedMarketClock,
+)
 from cryptoquanttrading.core.backtest.contracts import (
     ExecutionRule,
     Fill,
@@ -202,8 +206,11 @@ class VirtualExecutionSession:
         availability_mode: AvailabilityMode | None = None,
         snapshot_id: str | None = None,
         snapshot_sha256: str | None = None,
+        market_clock: MarketClock | None = None,
     ) -> None:
         _utc_aware(opened_at, "opened_at")
+        if market_clock is not None and not isinstance(market_clock, MarketClock):
+            raise ValidationError("market_clock must implement MarketClock")
         self._strategy = strategy
         self._market = market
         self._timeframe = timeframe
@@ -215,6 +222,9 @@ class VirtualExecutionSession:
         )
         self._snapshot_id = snapshot_id
         self._snapshot_sha256 = snapshot_sha256
+        self._clock: MarketClock = (
+            market_clock if market_clock is not None else SimulatedMarketClock(opened_at)
+        )
         self._wallet = SpotWalletLedger(
             market=market, initial_cash=initial_cash, opened_at=opened_at
         )
@@ -235,6 +245,22 @@ class VirtualExecutionSession:
 
         self._entry_started_at: datetime | None = None
         self._open_fee_pool = _ZERO
+
+    @property
+    def clock(self) -> MarketClock:
+        return self._clock
+
+    @property
+    def history_count(self) -> int:
+        return len(self._history)
+
+    @property
+    def cash(self) -> Decimal:
+        return self._wallet.cash
+
+    @property
+    def position(self) -> Position:
+        return self._wallet.position
 
     def _record_event(self, timestamp: datetime, kind: TimeEventKind, detail: dict[str, object]) -> None:
         self._events.append(
@@ -261,10 +287,19 @@ class VirtualExecutionSession:
             raise SimulationError("session bars must arrive in strictly ascending open_time order")
         if observed_at is not None:
             _utc_aware(observed_at, "observed_at")
+
+        avail = effective_available_at(bar, mode=self._mode, observed_at=observed_at)
+        target_eval_time = max(avail, bar.close_time) if avail is not None else bar.close_time
+        # Pre-check clock reachability before mutating wallet, history, or event log.
+        self._clock.ensure_reachable(bar.open_time)
+        self._clock.ensure_reachable(target_eval_time)
+
+        if observed_at is not None:
             self._observed_map[bar.open_time] = observed_at
 
         step_fill: Fill | None = None
         step_rejected: RejectedOrder | None = None
+        self._clock.advance_to(bar.open_time)
 
         # Phase 1: Execute any pending order scheduled from prior closed signal on T+1 open.
         if self._pending_order is not None and bar.open_time >= self._pending_order.signal_known_at:
@@ -347,15 +382,18 @@ class VirtualExecutionSession:
                 )
 
         # Phase 2: Incorporate current bar close into causal history and evaluate strategy.
+        self._clock.advance_to(bar.close_time)
         self._history.append(bar)
         self._record_event(bar.close_time, TimeEventKind.BAR_CLOSE, {"close": bar.close})
 
-        avail = effective_available_at(bar, mode=self._mode, observed_at=observed_at)
         step_signal: Signal | None = None
         queued_order: OrderIntent | None = None
+        valuation_time = bar.close_time
 
         if avail is not None:
-            as_of = max(avail, bar.close_time)
+            as_of = target_eval_time
+            self._clock.advance_to(as_of)
+            valuation_time = as_of
             obs = Observation.slice_available(
                 market=self._market,
                 timeframe=self._timeframe,
@@ -429,12 +467,12 @@ class VirtualExecutionSession:
                     },
                 )
 
-        # Phase 3: Mark-to-market valuation at bar close.
-        point = self._wallet.equity_point(bar.close_time, bar.close)
+        # Phase 3: Mark-to-market valuation at bar evaluation checkpoint.
+        point = self._wallet.equity_point(valuation_time, bar.close)
         self._equity_curve.append(point)
         self._wallet.verify_reconciliation(mark_price=bar.close)
         self._record_event(
-            bar.close_time,
+            valuation_time,
             TimeEventKind.MARK_TO_MARKET,
             {"equity": point.equity, "cash": point.cash},
         )
@@ -513,6 +551,7 @@ def run_backtest(
     observed_at_by_open_time: Mapping[datetime, datetime] | None = None,
     snapshot_id: str | None = None,
     snapshot_sha256: str | None = None,
+    market_clock: MarketClock | None = None,
 ) -> BacktestResult:
     """Run a deterministic historical backtest over `candles` via causal bar advancement."""
     ordered = tuple(sorted(candles, key=lambda c: c.open_time))
@@ -529,6 +568,7 @@ def run_backtest(
         availability_mode=availability_mode,
         snapshot_id=snapshot_id,
         snapshot_sha256=snapshot_sha256,
+        market_clock=market_clock,
     )
     for bar in ordered:
         obs_t = (
