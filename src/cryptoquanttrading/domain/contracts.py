@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from cryptoquanttrading.domain.models import Candle, Market, Timeframe
 
@@ -28,6 +28,7 @@ class CandleStore(Protocol):
     ) -> Sequence[Candle]: ...
 
 
+@runtime_checkable
 class TargetPosition(Protocol):
     """Strategy output: spot long exposure fraction 0..1 at a known UTC time."""
 
@@ -38,6 +39,7 @@ class TargetPosition(Protocol):
     def weight(self) -> Decimal: ...
 
 
+@runtime_checkable
 class Strategy(Protocol):
     """Pure strategy. Its implementation must not perform data fetching or order execution."""
 
