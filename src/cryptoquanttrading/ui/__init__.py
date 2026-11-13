@@ -34,6 +34,7 @@ from cryptoquanttrading.ui.design_system import (
     theme_for_variant,
     validate_font_scale,
 )
+from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
 from cryptoquanttrading.ui.workers import (
     BackgroundTaskRunner,
@@ -46,6 +47,7 @@ from cryptoquanttrading.ui.workers import (
 
 __all__ = [
     "AccessibilitySpec",
+    "AnalysisRunResult",
     "BacktestRunConfig",
     "BacktestRunOutput",
     "BacktestViewModel",
@@ -60,6 +62,7 @@ __all__ = [
     "RenderCandle",
     "RenderMarker",
     "RenderPoint",
+    "ResearchViewModel",
     "SnapshotSummaryRow",
     "TaskCancelledError",
     "ThemeTokens",

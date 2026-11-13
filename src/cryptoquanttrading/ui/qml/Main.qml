@@ -290,8 +290,13 @@ ApplicationWindow {
                         controller: appController
                     }
 
+                    ResearchView {
+                        objectName: "researchView"
+                        controller: appController
+                    }
+
                     Repeater {
-                        model: appController.workspaceTabs.slice(3)
+                        model: appController.workspaceTabs.slice(4)
 
                         Rectangle {
                             required property var modelData

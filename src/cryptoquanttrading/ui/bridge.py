@@ -12,13 +12,18 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from cryptoquanttrading.config import AppConfig
-from cryptoquanttrading.errors import StorageError, ValidationError
+from cryptoquanttrading.core.research import LedgerClaimCategory
+from cryptoquanttrading.errors import SimulationError, StorageError, ValidationError
 from cryptoquanttrading.ui.backtest_vm import (
     BacktestRunConfig,
     BacktestRunOutput,
     BacktestViewModel,
 )
-from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SourceFactory
+from cryptoquanttrading.ui.catalog_vm import (
+    DataCatalogViewModel,
+    SourceFactory,
+    parse_utc_timestamp,
+)
 from cryptoquanttrading.ui.chart_scenegraph import FinancialPlotItem, ensure_chart_qml_registered
 from cryptoquanttrading.ui.chart_viewport import (
     ChartFrame,
@@ -35,6 +40,7 @@ from cryptoquanttrading.ui.design_system import (
     WorkspaceTab,
     theme_for_variant,
 )
+from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
 from cryptoquanttrading.ui.workers import (
     BackgroundTaskRunner,
@@ -417,6 +423,239 @@ class ChartsController(QObject):
         self._rebuild_frame()
 
 
+class ResearchController(QObject):
+    """QML controller for experiments, evidence ledger, scenarios, revisions & export (P8-E)."""
+
+    researchChanged = Signal()
+
+    def __init__(self, app_controller: ResearchAppController) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._vm = ResearchViewModel(app_controller._config.data_dir)
+        self._experiments: list[dict[str, object]] = self._vm.list_experiments()
+        self._active_experiment_id = ""
+        self._active_experiment_detail: dict[str, object] = {}
+        self._evidence_rows: list[dict[str, object]] = []
+        self._scenario_rows: list[dict[str, object]] = []
+        self._revision_rows: list[dict[str, object]] = []
+        self._analyst_status_text = "No thesis evaluation yet"
+        self._active_forecast_id = ""
+        self._last_export_paths: dict[str, str] = {}
+
+    @property
+    def view_model(self) -> ResearchViewModel:
+        return self._vm
+
+    @Property("QVariantList", notify=researchChanged)
+    def experiments(self) -> list[dict[str, object]]:
+        return self._experiments
+
+    @Property(str, notify=researchChanged)
+    def activeExperimentId(self) -> str:
+        return self._active_experiment_id
+
+    @Property("QVariantMap", notify=researchChanged)
+    def activeExperimentDetail(self) -> dict[str, object]:
+        return self._active_experiment_detail
+
+    @Property("QVariantList", notify=researchChanged)
+    def evidenceRows(self) -> list[dict[str, object]]:
+        return self._evidence_rows
+
+    @Property("QVariantList", notify=researchChanged)
+    def scenarioTriadRows(self) -> list[dict[str, object]]:
+        return self._scenario_rows
+
+    @Property("QVariantList", notify=researchChanged)
+    def revisionHistoryRows(self) -> list[dict[str, object]]:
+        return self._revision_rows
+
+    @Property(str, notify=researchChanged)
+    def analystStatusText(self) -> str:
+        return self._analyst_status_text
+
+    @Property(str, notify=researchChanged)
+    def activeForecastId(self) -> str:
+        return self._active_forecast_id
+
+    @Property("QVariantMap", notify=researchChanged)
+    def lastExportPaths(self) -> dict[str, str]:
+        return self._last_export_paths
+
+    @Slot()
+    def refreshExperiments(self) -> None:
+        self._experiments = self._vm.list_experiments()
+        if self._experiments and not self._active_experiment_id:
+            first_id = str(self._experiments[0]["experiment_id"])
+            self._active_experiment_id = first_id
+            self._active_experiment_detail = self._vm.get_experiment_detail(first_id)
+        self.researchChanged.emit()
+
+    @Slot(str)
+    def selectExperiment(self, experiment_id: str) -> None:
+        try:
+            detail = self._vm.get_experiment_detail(experiment_id)
+        except StorageError as exc:
+            self._app.reportError("Experiment load failed", str(exc))
+            return
+        self._active_experiment_id = experiment_id
+        self._active_experiment_detail = detail
+        self.researchChanged.emit()
+
+    @Slot(str, str, str)
+    def archiveLatestBacktest(
+        self,
+        experiment_name: str,
+        model_version: str = "rule-v1",
+        prompt_version: str = "prompt-v1",
+    ) -> None:
+        latest = self._app.backtest.latest_output
+        if latest is None:
+            self._app.reportError("No backtest output", "Execute a backtest before archiving experiment")
+            return
+        name_clean = experiment_name.strip() or f"exp-{latest.strategy_id}"
+
+        def _run(token, report):
+            return self._vm.record_backtest_experiment(
+                latest,
+                experiment_name=name_clean,
+                model_version=model_version,
+                prompt_version=prompt_version,
+                token=token,
+                progress_cb=report,
+            )
+
+        def _done(detail: dict[str, object]) -> None:
+            self._active_experiment_id = str(detail["experiment_id"])
+            self._active_experiment_detail = detail
+            self._experiments = self._vm.list_experiments()
+            self.researchChanged.emit()
+
+        self._app.run_async_task(f"Archive ({name_clean})", _run, on_success=_done)
+
+    @Slot(str, str, str, str, str, str, str, str)
+    def addEvidenceItem(
+        self,
+        evidence_id: str,
+        category_str: str,
+        source_name: str,
+        summary: str,
+        source_url: str,
+        snapshot_id: str,
+        published_at_iso: str,
+        observed_at_iso: str,
+    ) -> None:
+        try:
+            category = LedgerClaimCategory(category_str.strip().lower())
+            pub_dt = parse_utc_timestamp(published_at_iso) if published_at_iso.strip() else None
+            obs_dt = parse_utc_timestamp(observed_at_iso) if observed_at_iso.strip() else None
+            self._vm.add_evidence_record(
+                evidence_id=evidence_id,
+                category=category,
+                source_name=source_name,
+                summary=summary,
+                source_url=source_url,
+                snapshot_id=snapshot_id,
+                published_at=pub_dt,
+                observed_at=obs_dt,
+            )
+            ref_as_of = obs_dt or pub_dt
+            if ref_as_of is not None:
+                adm, exc = self._vm.inspect_evidence(ref_as_of)
+                self._evidence_rows = [*adm, *exc]
+            self.researchChanged.emit()
+        except (ValueError, ValidationError) as exc:
+            self._app.reportError("Invalid evidence item", str(exc))
+
+    @Slot(str, str, str, str)
+    def runScenarioAnalysis(
+        self,
+        forecast_id: str,
+        as_of_iso: str,
+        symbol: str = "BTCUSDT",
+        trend_direction: str = "bullish",
+    ) -> None:
+        if not forecast_id.strip():
+            self._app.reportError("Missing forecast ID", "Provide a non-empty forecast_id")
+            return
+
+        def _run(token, report):
+            return self._vm.run_thesis_analysis(
+                forecast_id=forecast_id,
+                as_of_text=as_of_iso,
+                symbol=symbol,
+                trend_direction=trend_direction,
+                token=token,
+                progress_cb=report,
+            )
+
+        def _done(res: AnalysisRunResult) -> None:
+            self._active_forecast_id = res.outcome.forecast.forecast_id
+            status_val = res.outcome.status.value
+            reason = res.outcome.rejection_reason
+            self._analyst_status_text = (
+                f"{status_val} · decision={res.outcome.forecast.decision.kind.value}"
+                if not reason
+                else f"{status_val} ({reason}) · decision={res.outcome.forecast.decision.kind.value}"
+            )
+            self._evidence_rows = [*res.admissible_rows, *res.excluded_rows]
+            self._scenario_rows = list(res.scenario_rows)
+            self._revision_rows = list(res.revision_rows)
+            self.researchChanged.emit()
+
+        self._app.run_async_task(f"AI Thesis ({forecast_id})", _run, on_success=_done)
+
+    @Slot(str, str, str, str, str)
+    def reviseActiveForecast(
+        self,
+        reason: str,
+        decision_kind: str,
+        strategy_id: str,
+        weight_text: str,
+        revised_at_iso: str,
+    ) -> None:
+        if not self._active_forecast_id:
+            self._app.reportError("No active forecast", "Run scenario analysis before revising")
+            return
+        try:
+            rev_rows = self._vm.append_forecast_revision(
+                forecast_id=self._active_forecast_id,
+                reason=reason,
+                revised_at_text=revised_at_iso,
+                decision_kind_text=decision_kind,
+                selected_strategy_id=strategy_id,
+                target_weight_text=weight_text,
+            )
+        except (ValueError, ValidationError, SimulationError) as exc:
+            self._app.reportError("Forecast revision rejected", str(exc))
+            return
+        self._revision_rows = list(rev_rows)
+        self.researchChanged.emit()
+
+    @Slot(str, str)
+    def exportLatestReports(self, output_dir: str, prefix: str = "report") -> None:
+        latest = self._app.backtest.latest_output
+        if latest is None:
+            self._app.reportError("No backtest output", "Execute a backtest before exporting reports")
+            return
+        target_dir = Path(output_dir.strip()) if output_dir.strip() else (self._app._config.data_dir / "exports")
+
+        def _run(token, report):
+            return self._vm.export_output_reports(
+                latest,
+                target_dir,
+                prefix=prefix or "report",
+                token=token,
+                progress_cb=report,
+            )
+
+        def _done(paths: dict[str, str]) -> None:
+            self._last_export_paths = paths
+            self.researchChanged.emit()
+
+        self._app.run_async_task("Export Reports", _run, on_success=_done)
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -468,6 +707,7 @@ class ResearchAppController(QObject):
         self._catalog_ctrl = DataCatalogController(self, source_factory=catalog_source_factory)
         self._backtest_ctrl = BacktestController(self)
         self._charts_ctrl = ChartsController(self)
+        self._research_ctrl = ResearchController(self)
         self._backtest_ctrl.runCompleted.connect(self._charts_ctrl.register_run)
 
     @Property(QObject, constant=True)
@@ -481,6 +721,10 @@ class ResearchAppController(QObject):
     @Property(QObject, constant=True)
     def charts(self) -> ChartsController:
         return self._charts_ctrl
+
+    @Property(QObject, constant=True)
+    def research(self) -> ResearchController:
+        return self._research_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)
