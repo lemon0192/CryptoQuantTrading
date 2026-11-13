@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -167,7 +167,7 @@ def create_snapshot(
         "missing_count": quality.missing_count,
         "relative_path": relative,
         "parquet_sha256": digest,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
     catalog.register_snapshot(record)
     return record, quality
@@ -191,6 +191,9 @@ def query_snapshot(catalog: SQLiteCatalog, snapshot_id: str, *, limit: int = 20)
                 [str(path), limit],
             )
             columns = [col[0] for col in result.description]
-            return {"snapshot": record, "rows": [dict(zip(columns, row)) for row in result.fetchall()]}
+            return {
+                "snapshot": record,
+                "rows": [dict(zip(columns, row, strict=True)) for row in result.fetchall()],
+            }
     except Exception as exc:
         raise StorageError("failed to query snapshot with DuckDB") from exc

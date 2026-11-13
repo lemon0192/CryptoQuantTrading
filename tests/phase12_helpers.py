@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from cryptoquanttrading.adapters.exchanges.bybit import KlineBatch, RawPage
 from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 
-UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 MARKET = Market(Exchange.BYBIT, MarketKind.SPOT, "BTCUSDT")
 TF = Timeframe.HOUR_1

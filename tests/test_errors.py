@@ -1,6 +1,6 @@
 from cryptoquanttrading.errors import (
-    CQTError,
     ConfigError,
+    CQTError,
     DataIntegrityError,
     DataSourceError,
     SimulationError,

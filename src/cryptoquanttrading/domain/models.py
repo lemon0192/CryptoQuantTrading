@@ -6,24 +6,24 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from enum import Enum
+from enum import StrEnum
 
 from cryptoquanttrading.errors import ValidationError
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{2,32}$")
 
 
-class Exchange(str, Enum):
+class Exchange(StrEnum):
     BYBIT = "bybit"
     BINANCE = "binance"
 
 
-class MarketKind(str, Enum):
+class MarketKind(StrEnum):
     SPOT = "spot"
     PERPETUAL = "perpetual"
 
 
-class Timeframe(str, Enum):
+class Timeframe(StrEnum):
     MINUTE_1 = "1m"
     MINUTE_5 = "5m"
     MINUTE_15 = "15m"

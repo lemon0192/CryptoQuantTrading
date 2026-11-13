@@ -8,7 +8,7 @@ import json
 import platform
 import sys
 from collections.abc import Sequence
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from cryptoquanttrading import __version__
@@ -39,7 +39,7 @@ def _parse_utc(raw: str) -> datetime:
     """Date-only means UTC midnight; explicit datetime must include UTC TZ."""
     try:
         if len(raw) == 10:
-            return datetime.combine(date.fromisoformat(raw), datetime.min.time(), tzinfo=timezone.utc)
+            return datetime.combine(date.fromisoformat(raw), datetime.min.time(), tzinfo=UTC)
         result = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError as exc:
         raise argparse.ArgumentTypeError("use YYYY-MM-DD or ISO-8601 UTC timestamp") from exc

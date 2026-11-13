@@ -6,11 +6,10 @@ Only public GET /v5/market/kline is used. No order endpoint or API keys.
 from __future__ import annotations
 
 import json
-import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -61,7 +60,7 @@ def _parse_candle(
         stamp = int(row[0])
         if str(row[0]) != str(stamp):
             raise ValueError("not a millisecond timestamp")
-        opened = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+        opened = datetime.fromtimestamp(stamp / 1000, tz=UTC)
         prices = tuple(Decimal(x) for x in row[1:6])
         if any(not isinstance(x, str) for x in row[1:6]):
             raise ValueError("expected decimal strings")
@@ -93,7 +92,7 @@ class BybitKlineSource:
         self,
         *,
         opener: Callable[..., object] = urlopen,
-        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleeper: Callable[[float], None] = time.sleep,
         timeout: float = 15.0,
         max_retries: int = 3,
@@ -138,7 +137,7 @@ class BybitKlineSource:
                     self.sleeper(wait)
                     continue
                 raise DataSourceError(f"Bybit HTTP error {exc.code}") from exc
-            except (URLError, TimeoutError, socket.timeout, ConnectionError) as exc:
+            except (URLError, TimeoutError, ConnectionError) as exc:
                 if attempt < self.max_retries:
                     self.sleeper(min(2**attempt, 8))
                     continue
