@@ -65,7 +65,7 @@ def _range_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-7")
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-8")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
     doctor = actions.add_parser("doctor", help="Validate environment without creating files")

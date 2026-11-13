@@ -199,7 +199,32 @@ def test_qml_engine_loads_main_window_shortcuts_worker_and_cli_smoke(
         ctrl.shutdown()
         del engine
 
+    import cryptoquanttrading.ui.bridge as ui_bridge
+
+    seen_visibility: list[bool] = []
+    captured_windows: list[object] = []
+    orig_create = ui_bridge.create_qml_engine
+    orig_process = ui_bridge.QCoreApplication.processEvents
+
+    def _spy_create(**kwargs):
+        eng, ctrl_obj = orig_create(**kwargs)
+        captured_windows.append(eng.rootObjects()[0])
+        return eng, ctrl_obj
+
+    def _spy_process(*args, **kwargs):
+        res = orig_process(*args, **kwargs)
+        if captured_windows:
+            seen_visibility.append(bool(captured_windows[-1].property("visible")))
+        return res
+
+    monkeypatch.setattr(ui_bridge, "create_qml_engine", _spy_create)
+    monkeypatch.setattr(ui_bridge.QCoreApplication, "processEvents", _spy_process)
+
     monkeypatch.setenv("CQT_DATA_DIR", str(cfg.data_dir))
     monkeypatch.setenv("CQT_LOG_DIR", str(cfg.log_dir))
     assert launch_ui(cfg, smoke_test=True) == 0
+    assert seen_visibility[-1] is False
+    assert launch_ui(cfg, smoke_test=False) == 0
+    assert seen_visibility[-1] is True
     assert cli_main(["ui", "--smoke"]) == 0
+    assert seen_visibility[-1] is False

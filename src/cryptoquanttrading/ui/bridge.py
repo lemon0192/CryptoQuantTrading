@@ -1343,9 +1343,23 @@ def launch_ui(config: AppConfig | None = None, *, smoke_test: bool = False) -> i
         del engine
         return 0
 
+    root_window = engine.rootObjects()[0]
     try:
+        # Main.qml keeps visible=false so headless tests and smoke checks do not pop windows;
+        # reveal and focus the desktop window only for interactive runs.
+        if hasattr(root_window, "show"):
+            root_window.show()
+        root_window.setProperty("visible", True)
+        if hasattr(root_window, "raise_"):
+            root_window.raise_()
+        if hasattr(root_window, "requestActivate"):
+            root_window.requestActivate()
+        QCoreApplication.processEvents()
         if owns_app:
             return int(app.exec())
         return 0
     finally:
+        if hasattr(root_window, "close"):
+            root_window.close()
         ctrl.shutdown()
+        del engine
