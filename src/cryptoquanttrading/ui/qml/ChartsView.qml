@@ -14,6 +14,13 @@ Item {
     property var hoverInfo: ({"valid": false})
     property string equityHoverValue: ""
 
+    function fmtDec(val, digits) {
+        if (val === undefined || val === null || val === "" || val === "-")
+            return "-"
+        var n = Number(val)
+        return isFinite(n) ? n.toFixed(digits) : String(val)
+    }
+
     function translateWarning(msg) {
         var s = String(msg || "")
         if (s.indexOf("different snapshots") >= 0)
@@ -117,29 +124,29 @@ Item {
                         tone: "accent"
                         text: "표시 " + candlePlot.renderedBarCount + "봉"
                     }
+                }
 
-                    Rectangle {
-                        radius: height / 2
-                        color: theme.surface_sunken
-                        border.color: theme.border_soft
-                        border.width: 1
-                        implicitHeight: 28
-                        implicitWidth: Math.min(280, summaryBadgeTxt.implicitWidth + 20)
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: summaryBadgeTxt.implicitHeight + 12
+                    radius: theme.radius_control
+                    color: theme.surface_sunken
+                    border.color: theme.border_soft
+                    border.width: 1
 
-                        Text {
-                            id: summaryBadgeTxt
-                            objectName: "chartsLedgerSummaryText"
-                            anchors.centerIn: parent
-                            width: Math.min(256, implicitWidth)
-                            text: chartsCtrl.activeRunId.length > 0
-                                  ? ("최종 자산: " + chartsCtrl.latestEquityText + "  |  최대 낙폭: " + chartsCtrl.maxDrawdownText)
-                                  : "실행 결과 대기 중"
-                            color: theme.text_primary
-                            font.family: theme.mono_font_family
-                            font.pixelSize: theme.weak_font_px
-                            font.bold: true
-                            elide: Text.ElideRight
-                        }
+                    Text {
+                        id: summaryBadgeTxt
+                        objectName: "chartsLedgerSummaryText"
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        text: chartsCtrl.activeRunId.length > 0
+                              ? ("활성 실행 " + chartsCtrl.activeRunId + "  ·  최종 자산: " + chartsCtrl.latestEquityText + "  ·  최대 낙폭: " + chartsCtrl.maxDrawdownText)
+                              : "실행 결과 대기 중 — 백테스트를 1회 실행하면 차트가 표시됩니다"
+                        color: theme.text_primary
+                        font.family: theme.mono_font_family
+                        font.pixelSize: theme.weak_font_px
+                        font.bold: true
+                        elide: Text.ElideRight
                     }
                 }
             }
@@ -148,6 +155,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: 260
                 color: theme.surface_sunken
                 border.color: theme.border_soft
                 border.width: 1
@@ -232,7 +240,10 @@ Item {
             // Bottom GPU Equity & Drawdown Sub-Plots
             RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 168
+                Layout.fillHeight: false
+                Layout.preferredHeight: 176
+                Layout.minimumHeight: 150
+                Layout.maximumHeight: 196
                 spacing: theme.spacing_sm
 
                 Rectangle {
@@ -265,8 +276,8 @@ Item {
                             id: eqHdrTxt
                             anchors.centerIn: parent
                             text: chartsRoot.equityHoverValue
-                                  ? ("자산 곡선 (" + chartsRoot.equityHoverValue + ")")
-                                  : ("자산 곡선 (Equity) · 최종 " + chartsCtrl.latestEquityText)
+                                  ? ("자산 곡선 (" + chartsRoot.fmtDec(chartsRoot.equityHoverValue, 2) + ")")
+                                  : ("자산 곡선 (Equity) · 최종 " + chartsRoot.fmtDec(chartsCtrl.latestEquityText, 2))
                             color: theme.text_secondary
                             font.family: theme.sans_font_family
                             font.pixelSize: theme.weak_font_px
@@ -409,8 +420,8 @@ Item {
                             }
                             Ui.CqtTag {
                                 theme: chartsRoot.theme
-                                tone: Number(modelData.cumulative_return_pct) >= 0 ? "positive" : "negative"
-                                text: modelData.cumulative_return_pct + "%"
+                                tone: String(modelData.cumulative_return_pct || "").indexOf("-") === 0 ? "negative" : "positive"
+                                text: modelData.cumulative_return_pct || "-"
                             }
                         }
 
@@ -423,12 +434,38 @@ Item {
                             Layout.fillWidth: true
                         }
 
-                        RowLayout {
+                        GridLayout {
                             Layout.fillWidth: true
-                            spacing: theme.spacing_sm
-                            Text { text: "최종 " + modelData.final_equity; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; Layout.fillWidth: true }
-                            Text { text: "MDD " + modelData.max_drawdown_pct + "%"; color: theme.warning; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                            Text { text: "샤프 " + modelData.sharpe_ratio; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
+                            columns: 3
+                            columnSpacing: theme.spacing_sm
+                            rowSpacing: 2
+
+                            Text {
+                                text: "자산 " + chartsRoot.fmtDec(modelData.final_equity, 2)
+                                color: theme.text_primary
+                                font.family: theme.mono_font_family
+                                font.pixelSize: theme.weak_font_px
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: "MDD " + (modelData.max_drawdown_pct || "-")
+                                color: theme.warning
+                                font.family: theme.mono_font_family
+                                font.pixelSize: theme.weak_font_px
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: "샤프 " + chartsRoot.fmtDec(modelData.sharpe_ratio, 2)
+                                color: theme.text_secondary
+                                font.family: theme.mono_font_family
+                                font.pixelSize: theme.weak_font_px
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignRight
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }

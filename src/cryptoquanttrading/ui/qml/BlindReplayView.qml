@@ -41,6 +41,13 @@ Item {
         return isFinite(s) && Math.abs(s - 1.0) < 0.02
     }
 
+    function fmtReturnPct(val) {
+        var n = Number(val)
+        if (!isFinite(n))
+            return String(val || "-")
+        return (n * 100 >= 0 ? "+" : "") + (n * 100).toFixed(2) + "%"
+    }
+
     Component.onCompleted: replayCtrl.bindPlot(blindCandlePlot)
 
     Ui.CqtSplitPane {
@@ -69,7 +76,7 @@ Item {
 
                     Ui.CqtComboBox {
                         visible: catalogCtrl.snapshotChoices.length > 0
-                        Layout.preferredWidth: 230
+                        Layout.fillWidth: true
                         theme: blindRoot.theme
                         model: catalogCtrl.snapshotChoices
                         textRole: "display_label"
@@ -89,12 +96,17 @@ Item {
                     Ui.CqtTextField {
                         id: snapIdField
                         objectName: "blindSnapshotField"
-                        Layout.preferredWidth: 140
+                        Layout.preferredWidth: 196
                         theme: blindRoot.theme
                         text: catalogCtrl.selectedSnapshotId
                         placeholderText: "snap_..."
                         helpText: "훈련할 과거 시세 스냅샷 ID입니다"
                     }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: theme.spacing_sm
 
                     Ui.CqtCheckBox {
                         id: blindMaskBox
@@ -103,6 +115,8 @@ Item {
                         text: "종목·날짜 가리기"
                         helpText: "켜면 편향 방지를 위해 종목명과 실제 날짜를 숨깁니다"
                     }
+
+                    Item { Layout.fillWidth: true }
 
                     Ui.CqtButton {
                         objectName: "startBlindReplayButton"
@@ -114,8 +128,6 @@ Item {
                         helpText: "초기 4봉만 공개하고 미래 데이터를 완전히 잠근 세션을 시작합니다"
                         onClicked: replayCtrl.startReplay(snapIdField.text, 4, blindMaskBox.checked, "BLIND-ASSET-01")
                     }
-
-                    Item { Layout.fillWidth: true }
                 }
 
                 Rectangle {
@@ -359,7 +371,7 @@ Item {
                                       + " · " + modelData.cycle_index + "봉"
                                       + " · 기준 " + modelData.anchor_price
                                       + " → " + blindRoot.outcomeLabel(modelData.realized_outcome)
-                                      + " (" + modelData.realized_return + ")"
+                                      + " (" + blindRoot.fmtReturnPct(modelData.realized_return) + ")"
                                 color: theme.text_primary
                                 font.family: theme.mono_font_family
                                 font.pixelSize: theme.weak_font_px

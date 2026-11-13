@@ -58,10 +58,12 @@ Item {
             anchors.fill: parent
             theme: btRoot.theme
             title: "② 백테스트 조건 설정"
-            subtitle: "미래 정보 유출 없는 T+1 인과 규칙과 거래 비용으로 전략을 검증합니다."
+            subtitle: "T+1 인과 규칙과 거래 비용으로 전략을 검증합니다."
             badgeText: "실행 " + btCtrl.runHistory.length + "회"
             badgeBg: theme.accent_soft
             badgeFg: theme.accent
+            cardPadding: theme.spacing_md
+            headerSpacing: theme.spacing_sm
 
             Flickable {
                 Layout.fillWidth: true
@@ -73,7 +75,7 @@ Item {
                 ColumnLayout {
                     id: formCol
                     width: parent.width
-                    spacing: theme.spacing_sm
+                    spacing: 6
 
                     // 1. Snapshot Selector
                     Text {
@@ -344,9 +346,11 @@ Item {
                 title: "성과 요약 (Key Metrics)"
                 subtitle: "백테스트 완료 즉시 아래 지표가 갱신되며, '차트 · 비교' 탭에 자동 등록됩니다."
 
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: theme.spacing_md
+                    columns: 2
+                    columnSpacing: theme.spacing_md
+                    rowSpacing: theme.spacing_sm
 
                     Ui.CqtMetricTile {
                         Layout.fillWidth: true
@@ -360,10 +364,10 @@ Item {
                     Ui.CqtMetricTile {
                         Layout.fillWidth: true
                         theme: btRoot.theme
-                        label: "누적 수익률 (%)"
+                        label: "누적 수익률"
                         valueObjectName: "btCumReturnText"
                         valueText: btCtrl.summaryMetrics.cumulative_return_pct || "-"
-                        valueColor: theme.accent
+                        valueColor: (btCtrl.summaryMetrics.cumulative_return !== undefined && Number(btCtrl.summaryMetrics.cumulative_return) >= 0) ? theme.positive : theme.negative
                         helpText: "초기 자본 대비 총 수익률 백분율입니다"
                     }
 
@@ -379,8 +383,10 @@ Item {
                     Ui.CqtMetricTile {
                         Layout.fillWidth: true
                         theme: btRoot.theme
-                        label: "샤프 비율 · 승률"
-                        valueText: (btCtrl.summaryMetrics.sharpe_ratio || "-") + "  |  " + (btCtrl.summaryMetrics.win_rate || "-")
+                        label: "샤프 비율  |  승률"
+                        valueText: (btCtrl.summaryMetrics.sharpe_ratio !== undefined ? Number(btCtrl.summaryMetrics.sharpe_ratio).toFixed(2) : "-")
+                                   + "  |  "
+                                   + (btCtrl.summaryMetrics.win_rate || "-")
                         helpText: "변동성 대비 수익 효율(Sharpe)과 수익 거래 비율(Win Rate)입니다"
                     }
                 }
@@ -416,11 +422,11 @@ Item {
                         anchors.rightMargin: 10
                         spacing: 8
 
-                        Text { text: "거래 ID"; Layout.preferredWidth: 110; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "진입 가격"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "청산 가격"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "거래 수량"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "순손익 (수수료 차감 후)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "거래 ID"; Layout.preferredWidth: 96; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "진입 가격"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "청산 가격"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "수량"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "순손익"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
                     }
                 }
 
@@ -459,17 +465,19 @@ Item {
                             anchors.rightMargin: 10
                             spacing: 8
 
-                            Text { text: modelData.trade_id; Layout.preferredWidth: 110; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
-                            Text { text: modelData.entry_price; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                            Text { text: modelData.exit_price; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                            Text { text: modelData.quantity; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
+                            Text { text: modelData.trade_id; Layout.preferredWidth: 96; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: Number(modelData.avg_entry_price).toFixed(2); Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: Number(modelData.exit_price).toFixed(2); Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: Number(modelData.quantity).toFixed(4); Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
                             Text {
-                                text: modelData.net_pnl
-                                Layout.fillWidth: true
+                                text: Number(modelData.net_pnl).toFixed(2)
+                                Layout.preferredWidth: 1; Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignRight
                                 color: Number(modelData.net_pnl) >= 0 ? theme.positive : theme.negative
                                 font.family: theme.mono_font_family
                                 font.pixelSize: theme.weak_font_px
                                 font.bold: true
+                                elide: Text.ElideRight
                             }
                         }
                     }

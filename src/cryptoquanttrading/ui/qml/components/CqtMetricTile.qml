@@ -51,6 +51,8 @@ Rectangle {
             color: tileRoot.valueColor
             font.family: theme.mono_font_family
             font.pixelSize: theme.heading_font_px
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 12
             font.bold: true
             elide: Text.ElideRight
             Layout.fillWidth: true
