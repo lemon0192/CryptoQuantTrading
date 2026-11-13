@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.core.research.analyst import (
+    AIContextAnalyst,
+    AnalysisRequest,
+    AnalystOutcome,
+    AnalystOutcomeStatus,
+    ContextualThesisResponse,
+    FilteredAnalysisContext,
+    MockContextAnalyst,
+    RuleBasedContextAnalyst,
+    evaluate_context_safely,
+    parse_thesis_payload,
+)
 from cryptoquanttrading.core.research.comparison import (
     ComparisonMismatchWarning,
     StrategyComparisonReport,
@@ -48,22 +60,30 @@ from cryptoquanttrading.core.research.validation import (
 )
 
 __all__ = [
+    "AIContextAnalyst",
+    "AnalysisRequest",
+    "AnalystOutcome",
+    "AnalystOutcomeStatus",
     "CandidateStatus",
     "ComparisonMismatchWarning",
+    "ContextualThesisResponse",
     "EvidenceLedger",
     "EvidenceRecord",
     "ExcludedEvidenceRecord",
     "ExperimentRecord",
     "ExperimentSpec",
+    "FilteredAnalysisContext",
+    "ForecastRevisionLog",
     "GridCandidateRecord",
     "GridSearchBudget",
     "GridSearchReport",
     "InMemoryExperimentLedger",
     "LedgerClaimCategory",
+    "MockContextAnalyst",
     "RevisionEntry",
+    "RuleBasedContextAnalyst",
     "ScenarioPlanner",
     "ScenarioTriad",
-    "ForecastRevisionLog",
     "SensitivityCell",
     "SensitivityReport",
     "StrategyComparisonReport",
@@ -75,6 +95,8 @@ __all__ = [
     "compare_experiment_records",
     "compute_candles_digest",
     "compute_result_digest",
+    "evaluate_context_safely",
+    "parse_thesis_payload",
     "run_bounded_grid_search",
     "run_fair_strategy_comparison",
     "run_reproducible_experiment",
