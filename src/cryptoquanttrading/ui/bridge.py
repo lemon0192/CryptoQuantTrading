@@ -41,6 +41,7 @@ from cryptoquanttrading.ui.design_system import (
     WorkspaceTab,
     theme_for_variant,
 )
+from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
 from cryptoquanttrading.ui.workers import (
@@ -781,6 +782,110 @@ class BlindReplayController(QObject):
         self._apply_state(state)
 
 
+class PaperRiskController(QObject):
+    """QML controller for P8-G simulation paper wallet, Coordinator mode & RiskGate monitor."""
+
+    paperChanged = Signal()
+
+    def __init__(self, app_controller: ResearchAppController) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._vm = PaperRiskViewModel(app_controller._config.data_dir)
+
+    @property
+    def view_model(self) -> PaperRiskViewModel:
+        return self._vm
+
+    @Property("QVariantMap", notify=paperChanged)
+    def wallet(self) -> dict[str, object]:
+        return self._vm.wallet_snapshot()
+
+    @Property("QVariantMap", notify=paperChanged)
+    def health(self) -> dict[str, object]:
+        return self._vm.health_snapshot()
+
+    @Property("QVariantList", notify=paperChanged)
+    def decisionHistory(self) -> list[dict[str, object]]:
+        return self._vm.decision_history()
+
+    @Property("QVariantList", notify=paperChanged)
+    def auditRecords(self) -> list[dict[str, object]]:
+        return self._vm.risk_audit_rows()
+
+    @Property(str, notify=paperChanged)
+    def coordinatorMode(self) -> str:
+        return self._vm.coordinator_mode.value
+
+    @Property(bool, notify=paperChanged)
+    def emergencyStopActive(self) -> bool:
+        return self._vm.risk_gate.is_emergency_stop_active
+
+    @Property(bool, constant=True)
+    def liveOrderControlsPresent(self) -> bool:
+        return False
+
+    @Slot(str)
+    def setCoordinatorMode(self, mode_text: str) -> None:
+        try:
+            self._vm.set_coordinator_mode(mode_text)
+        except ValidationError as exc:
+            self._app.reportError("Invalid Coordinator mode", str(exc))
+            return
+        self.paperChanged.emit()
+
+    @Slot(str)
+    def triggerEmergencyStop(self, reason: str = "Operator manual emergency halt") -> None:
+        try:
+            self._vm.trigger_emergency_stop(reason)
+        except ValidationError as exc:
+            self._app.reportError("Emergency stop error", str(exc))
+            return
+        self.paperChanged.emit()
+
+    @Slot(str)
+    def clearEmergencyStop(self, operator_id: str = "human_risk_owner") -> None:
+        try:
+            self._vm.clear_emergency_stop(operator_id)
+        except (ValidationError, SimulationError) as exc:
+            self._app.reportError("Cannot clear emergency stop", str(exc))
+            return
+        self.paperChanged.emit()
+
+    @Slot(str, int, int)
+    def stepSnapshot(
+        self,
+        snapshot_id: str,
+        max_steps: int = 1,
+        simulated_lag_seconds: int = 0,
+    ) -> None:
+        if not snapshot_id.strip():
+            self._app.reportError("Missing snapshot", "Provide snapshot_id to step paper engine")
+            return
+
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, f"Stepping paper wallet via RiskGate ({snapshot_id})...")
+            return self._vm.step_snapshot_cycles(
+                snapshot_id=snapshot_id,
+                max_steps=int(max_steps),
+                simulated_data_lag_seconds=int(simulated_lag_seconds),
+            )
+
+        def _done(_rows: list[dict[str, object]]) -> None:
+            self.paperChanged.emit()
+
+        self._app.run_async_task("Step Paper RiskGate", _run, on_success=_done)
+
+    @Slot(str, str)
+    def simulateOutage(self, source_name: str, reason: str) -> None:
+        self._vm.record_outage_event(source_name=source_name, reason=reason)
+        self.paperChanged.emit()
+
+    @Slot()
+    def refreshState(self) -> None:
+        self.paperChanged.emit()
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -834,6 +939,7 @@ class ResearchAppController(QObject):
         self._charts_ctrl = ChartsController(self)
         self._research_ctrl = ResearchController(self)
         self._blind_replay_ctrl = BlindReplayController(self)
+        self._paper_ctrl = PaperRiskController(self)
         self._backtest_ctrl.runCompleted.connect(self._charts_ctrl.register_run)
 
     @Property(QObject, constant=True)
@@ -855,6 +961,10 @@ class ResearchAppController(QObject):
     @Property(QObject, constant=True)
     def blindReplay(self) -> BlindReplayController:
         return self._blind_replay_ctrl
+
+    @Property(QObject, constant=True)
+    def paper(self) -> PaperRiskController:
+        return self._paper_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)

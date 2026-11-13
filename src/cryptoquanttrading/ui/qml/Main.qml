@@ -300,58 +300,9 @@ ApplicationWindow {
                         controller: appController
                     }
 
-                    Repeater {
-                        model: appController.workspaceTabs.slice(5)
-
-                        Rectangle {
-                            required property var modelData
-                            color: theme.surface
-                            border.color: theme.border
-                            border.width: 1
-                            radius: theme.radius_px
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: theme.spacing_lg
-                                spacing: theme.spacing_md
-
-                                Text {
-                                    text: modelData.label
-                                    color: theme.text_primary
-                                    font.family: theme.sans_font_family
-                                    font.pixelSize: theme.heading_font_px
-                                    font.bold: true
-                                    Accessible.role: Accessible.Heading
-                                    Accessible.name: modelData.label
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.description
-                                    color: theme.text_secondary
-                                    font.family: theme.sans_font_family
-                                    font.pixelSize: theme.base_font_px
-                                    wrapMode: Text.WordWrap
-                                }
-
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    color: theme.background
-                                    border.color: theme.border
-                                    border.width: 1
-                                    radius: theme.radius_px
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "Workspace ready [" + modelData.id + "] · Non-blocking workers enabled"
-                                        color: theme.text_secondary
-                                        font.family: theme.mono_font_family
-                                        font.pixelSize: theme.mono_font_px
-                                    }
-                                }
-                            }
-                        }
+                    PaperRiskView {
+                        objectName: "paperRiskView"
+                        controller: appController
                     }
                 }
             }

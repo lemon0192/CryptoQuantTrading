@@ -35,6 +35,7 @@ from cryptoquanttrading.ui.design_system import (
     theme_for_variant,
     validate_font_scale,
 )
+from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
 from cryptoquanttrading.ui.workers import (
@@ -62,6 +63,7 @@ __all__ = [
     "KeyboardShortcutSpec",
     "MAX_FONT_SCALE",
     "MIN_FONT_SCALE",
+    "PaperRiskViewModel",
     "RenderCandle",
     "RenderMarker",
     "RenderPoint",
