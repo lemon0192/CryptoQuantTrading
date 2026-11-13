@@ -29,14 +29,14 @@ def invoke(args: list[str], tmp_path: Path, extra_env: dict[str, str] | None = N
 def test_version(tmp_path: Path) -> None:
     result = invoke(["version"], tmp_path)
     assert result.returncode == 0
-    assert result.stdout.strip() == "0.0.1"
+    assert result.stdout.strip() == "0.2.0"
 
 
 def test_doctor_does_not_write_files(tmp_path: Path) -> None:
     result = invoke(["doctor", "--json"], tmp_path)
     assert result.returncode == 0
     report = json.loads(result.stdout)
-    assert report["phase"] == 0
+    assert report["phase"] == 2
     assert report["live_trading_enabled"] is False
     assert report["python_supported"] is True
     assert not (tmp_path / "my_data").exists()

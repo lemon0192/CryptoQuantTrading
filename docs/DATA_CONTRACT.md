@@ -28,7 +28,7 @@ Phase 0: `Exchange` = `bybit`/`binance`, `MarketKind` = `spot`/`perpetual`. 새�
 
 발표 시각과 관측 시각을 혼동하지 않는다. 경제지표의 과거 개정값 또는 뉴스 정정값은 별도의 버전으로 기록해야 한다.
 
-## 4. 파이프라인 계약 (P1~P2 예정)
+## 4. 파이프라인 계약 (P1~P2 구현)
 
 1. Raw 원본 응답 보존(토큰/인증헤더 없음)
 2. 타입/시간 단위 확인 및 정규화
@@ -46,3 +46,13 @@ Phase 0: `Exchange` = `bybit`/`binance`, `MarketKind` = `spot`/`perpetual`. 새�
 ## 6. 전략 인터페이스와의 관계
 
 `Strategy.generate(available_candles)`는 미래 봉을 받으면 안 된다. Phase 3부터 데이터 슬라이싱 책임은 백테스트 실행기가 부담하며, 거래량·가격 등의 지표는 오직 확정되고 이용 가능한 봉에서 계산해야 한다.
+
+## 7. Phase 1–2 구체 계약
+
+- Bybit `/v5/market/kline`: 공개 GET; `spot`만 지원, 분봉 `1/5/15/60/240/D` 사용. `start` 밀리초 포함, `end` 경계 제외를 위해 `end_ms - 1` 요청. API 반환 역순을 오름차순으로 변환.
+- 수집 종료시각 이후의 봉과 로컬 클록 기준 아직 종료되지 않은 봉을 제외한다. 응답의 시각/가격이 무효면 실패한다.
+- `catalog.sqlite3`의 `candles`가 정규화 스테이징이며, `raw/bybit/*.json`은 요청·원본 응답의 보존용이다.
+- 스냅샷은 `snapshots/*.parquet`로 고정. 가격/수량 컬럼은 Decimal 문자열 UTF-8, 시간은 UTC epoch milliseconds int64. 범위 `[start,end)` 및 정규화된 전체 행의 해시로 스냅샷 ID 생성. 별도 Parquet 파일 SHA256 검증.
+- 누락 봉이 있으면 기본 스냅샷 생성 거부. `--allow-gaps` 선택 시 `missing_count`로 누락 사실 기록. 가격 채우기는 하지 않는다.
+- `available_at`이 없는 캔들은 완료 시각(`close_time`)을 이론적 최소 사용가능 시각으로 취급한다. 실제 외부 데이터 도착 지연 모델은 아직 미구현.
+- `schema_meta.version = 1`에서 임의 업그레이드는 허용하지 않는다. 향후 변경에는 마이그레이션이 필요하다.

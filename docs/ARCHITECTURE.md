@@ -4,9 +4,11 @@
 
 **모듈형 모놀리스** + **Ports/Adapters** 패턴. 로컬 연구 워크플로를 우선하고, 이후 분석 워커와 QML UI는 독립 프로세스로 분리할 수 있게 설계한다.
 
-Phase 0 범위: 실행 가능 패키지, CLI, 구성 관리, 로깅, 오류 체계, 불변 시장 데이터 계약, 기본 Protocol, 테스트, CI.
+Phase 0: 실행 가능 패키지, CLI, 구성 관리, 로깅, 오류 체계, 불변 시장 데이터 계약, 기본 Protocol, 테스트, CI.
 
-Phase 0 제외: 네트워크 I/O, 거래소 API, DB 연동, 백테스트 실행, 주문, GUI, API 자격증명.
+Phase 1–2: Bybit 공개 현물 OHLCV 수집과 제한적 재시도, 페이지 단위 이어받기, SQLite 정규화 스테이징, Raw JSON 아카이브, 데이터 품질 검증, 불변 Parquet 스냅샷 및 DuckDB 조회.
+
+현 버전 제외: 백테스트 실행, 주문, GUI, API 자격증명, 선물/파생 데이터, 뉴스·거시경제.
 
 ## 2. 예정 모듈과 책임
 
@@ -15,8 +17,8 @@ Phase 0 제외: 네트워크 I/O, 거래소 API, DB 연동, 백테스트 실행,
 | `domain` | Market/Candle/Timeframe 및 프로토콜 | API 호출, DB 드라이버 |
 | `config` | 환경 설정 검증, 기본 경로 | 암호/로그 업로드 |
 | `logging_config` | 구조화 로그, 로테이션 | 전략 성과 계산 |
-| `adapters/exchanges` (P1) | 거래소별 OHLCV 수집/정규화 | 전략 결정 |
-| `adapters/storage` (P2) | 원시 데이터, 스냅샷, 메타데이터 | 매매 신호 |
+| `adapters/exchanges` (P1 완료) | 거래소별 OHLCV 수집/정규화 | 전략 결정 |
+| `storage` (P2 구현) | 원시 데이터, 스냅샷, 메타데이터 | 매매 신호 |
 | `core/indicators` (P3) | 과거로만 계산 가능한 지표 | HTTP/주문 |
 | `core/strategies` (P3) | 목표 포지션 신호 | 실제 체결 |
 | `core/backtest` (P4) | 시간 순 이벤트, 원장, 비용 | 시세 수집 |
@@ -30,7 +32,7 @@ Domain에는 네트워크/GUI/데이터베이스 패키지를 import하지 않�
 
 ## 3. 실행 및 프로세스
 
-초기 CLI는 `cqt doctor`, `cqt init`, `cqt version`만 지원한다. GUI는 P7에서 추가하며 P4부터 무거운 연산은 별도 워커에서 수행할 수 있도록 실행/결과 직렬화 계약을 유지한다. CLI와 GUI는 동일한 Application Service를 호출해야 한다.
+현재 CLI는 `cqt doctor`, `cqt init`, `cqt version`, `cqt collect`, `cqt quality`, `cqt snapshots`, `cqt query-snapshot`을 지원한다. GUI는 P7에서 추가하며 P4부터 무거운 연산은 별도 워커에서 수행할 수 있도록 실행/결과 직렬화 계약을 유지한다. CLI와 GUI는 동일한 Application Service를 호출해야 한다.
 
 ## 4. 코드·테스트 정책
 

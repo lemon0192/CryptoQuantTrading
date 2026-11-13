@@ -1,17 +1,20 @@
-"""Minimal, reproducible command-line entry point for Phase 0."""
+"""Read-only quantitative research CLI: configuration, OHLCV collection, snapshots."""
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import platform
 import sys
+from collections.abc import Sequence
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Sequence
 
 from cryptoquanttrading import __version__
 from cryptoquanttrading.config import AppConfig
-from cryptoquanttrading.errors import CQTError
+from cryptoquanttrading.domain.models import Exchange, Market, MarketKind, Timeframe
+from cryptoquanttrading.errors import CQTError, ValidationError
 from cryptoquanttrading.logging_config import configure_logging
 
 
@@ -25,22 +28,70 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 0,
+        "phase": 2,
+        "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
+        "duckdb_available": importlib.util.find_spec("duckdb") is not None,
         "live_trading_enabled": False,
     }
 
 
+def _parse_utc(raw: str) -> datetime:
+    """Date-only means UTC midnight; explicit datetime must include UTC TZ."""
+    try:
+        if len(raw) == 10:
+            return datetime.combine(date.fromisoformat(raw), datetime.min.time(), tzinfo=timezone.utc)
+        result = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("use YYYY-MM-DD or ISO-8601 UTC timestamp") from exc
+    if result.tzinfo is None or result.utcoffset().total_seconds() != 0:
+        raise argparse.ArgumentTypeError("timestamps must explicitly use UTC: +00:00 or Z")
+    return result
+
+
+def _range_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--symbol", required=True, help="Uppercase symbol, e.g. BTCUSDT")
+    parser.add_argument("--timeframe", required=True, choices=[t.value for t in Timeframe])
+    parser.add_argument("--start", required=True, type=_parse_utc, help="UTC inclusive")
+    parser.add_argument("--end", required=True, type=_parse_utc, help="UTC exclusive")
+    parser.add_argument("--json", action="store_true", help="Machine-readable output")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="cqt", description="CryptoQuantTrading Phase 0 development tools"
-    )
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 1-2")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
-    doctor = actions.add_parser("doctor", help="Validate environment without modifying files")
-    doctor.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    doctor = actions.add_parser("doctor", help="Validate environment without creating files")
+    doctor.add_argument("--json", action="store_true")
     init = actions.add_parser("init", help="Create local data/log directories")
-    init.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    init.add_argument("--json", action="store_true")
+    collect_parser = actions.add_parser("collect", help="Download historical closed Bybit spot OHLCV")
+    _range_options(collect_parser)
+    collect_parser.add_argument("--allow-gaps", action="store_true", help="Explicitly allow incomplete snapshot")
+    collect_parser.add_argument("--no-snapshot", action="store_true", help="Stage candles without Parquet materialization")
+    quality = actions.add_parser("quality", help="Audit staged candle completeness")
+    _range_options(quality)
+    snaps = actions.add_parser("snapshots", help="List immutable snapshot metadata")
+    snaps.add_argument("--json", action="store_true")
+    query = actions.add_parser("query-snapshot", help="Verify snapshot SHA256 and read with DuckDB")
+    query.add_argument("snapshot_id")
+    query.add_argument("--limit", type=int, default=20)
+    query.add_argument("--json", action="store_true")
     return parser
+
+
+def _market(args: argparse.Namespace) -> tuple[Market, Timeframe]:
+    return Market(Exchange.BYBIT, MarketKind.SPOT, args.symbol), Timeframe(args.timeframe)
+
+
+def _format(payload: dict[str, object] | list[dict[str, object]], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    elif isinstance(payload, list):
+        for row in payload:
+            print(" ".join(f"{k}={v}" for k, v in row.items()))
+    else:
+        for key, value in payload.items():
+            print(f"{key}: {value}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -48,25 +99,59 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "version":
         print(__version__)
         return 0
-
     try:
         config = AppConfig.from_env()
-        report = _doctor_report(config)
-        if args.command == "init":
-            Path(config.data_dir).mkdir(parents=True, exist_ok=True)
-            logger = configure_logging(config, console=False)
-            logger.info("Phase 0 local workspace initialized")
-            report["initialized"] = True
+        if args.command in ("doctor", "init"):
+            report = _doctor_report(config)
+            if args.command == "init":
+                Path(config.data_dir).mkdir(parents=True, exist_ok=True)
+                logger = configure_logging(config, console=False)
+                logger.info("Local research workspace initialized")
+                report["initialized"] = True
+            _format(report, args.json)
+            return 0 if report["python_supported"] else 2
+
+        from cryptoquanttrading.storage.catalog import SQLiteCatalog
+
+        catalog = SQLiteCatalog(config.data_dir)
+        if args.command == "snapshots":
+            _format(catalog.list_snapshots(), args.json)
+            return 0
+        if args.command == "query-snapshot":
+            from cryptoquanttrading.storage.snapshots import query_snapshot
+
+            _format(query_snapshot(catalog, args.snapshot_id, limit=args.limit), args.json)
+            return 0
+        market, timeframe = _market(args)
+        from cryptoquanttrading.data.quality import inspect_candles, validate_range
+
+        validate_range(args.start, args.end, timeframe)
+        if args.command == "quality":
+            quality = inspect_candles(
+                market, timeframe, args.start, args.end,
+                catalog.get_candles(market, timeframe, args.start, args.end),
+            )
+            _format(quality.as_dict(), args.json)
+            return 0 if quality.complete else 3
+        if args.command == "collect":
+            from cryptoquanttrading.adapters.exchanges.bybit import BybitKlineSource
+            from cryptoquanttrading.data.ingest import collect
+            from cryptoquanttrading.storage.snapshots import create_snapshot
+
+            result = collect(BybitKlineSource(), catalog, market, timeframe, args.start, args.end)
+            payload = result.as_dict()
+            if not args.no_snapshot:
+                snapshot, _ = create_snapshot(
+                    catalog, market, timeframe, args.start, args.end,
+                    allow_gaps=args.allow_gaps,
+                )
+                payload["snapshot_id"] = snapshot["id"]
+            _format(payload, args.json)
+            return 0
+        raise ValidationError("unsupported command")
     except (CQTError, OSError) as exc:
         error = exc.as_dict() if isinstance(exc, CQTError) else {
             "code": "FILESYSTEM_ERROR", "message": str(exc)
         }
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 2
-
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        for key, value in report.items():
-            print(f"{key}: {value}")
-    return 0 if report["python_supported"] else 2
