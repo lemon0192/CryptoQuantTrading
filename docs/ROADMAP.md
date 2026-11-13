@@ -1,4 +1,4 @@
-# ROADMAP — 구현 상태 (Phase 0–5 완료 · v0.5.0)
+# ROADMAP — 구현 상태 (Phase 0–6 완료 · v0.6.0)
 
 | Phase | 범위 | Exit Gate |
 |---|---|---|
@@ -8,11 +8,11 @@
 | **3 (done; v0.3.0)** | `Observation`/`Signal`/`StrategyConfig`/`Forecast` 계약, SMA/RSI/Donchian 지표, 내장 전략 4종, Snapshot→Signal CLI | 미래 봉 변경 시 과거 신호 불변 · 수작업 검산 · DB/HTTP/GUI/주문 격리 |
 | **4 (done; v0.4.0)** | T+1 시가 체결, 현물 Long/Flat 원장, 수수료/슬리피지/로트, `cqt backtest` CLI, 주입형 `MarketClock` & `advance_one_bar` | 수작업 Golden 검산 · 장부 대사 불일치 0 · 증분/배치 동등성 |
 | **5 (done; v0.5.0)** | 누적/연환산 수익률, MDD·회복기간, Sharpe/Sortino/Calmar, 거래통계·비용 전/후 성과, JSON/CSV 스트레스 보고서(`cqt report`), 예측 Brier/보정/기권율·기준선 평가 | 수작업 검산 일치 · N/A+사유 표기 · 원장 대사 일치 · 미래 평가 레이블 차단 |
-| 6 | 연구 실험실·맥락 추론 AI (실험 ID, Grid Search, Walk-Forward/OOS, EvidenceLedger, ScenarioPlanner, AIContextAnalyst) | 동일 입력 재현 · OOS/홀드아웃 보존 · 엄격 리플레이 출처 검증 |
+| **6 (done; v0.6.0)** | 연구 실험실·맥락 추론 AI (`ExperimentSpec`/Append-Only 원장, 공정 비교, Grid Search, Walk-Forward/홀드아웃, `EvidenceLedger`, `ScenarioPlanner`/Revision, `AIContextAnalyst`/선택형 로컬 LLM, 격리된 `HypothesisRegistry`) | 동일 입력 재현 · OOS/홀드아웃 보존 · 엄격 리플레이 출처 검증 · 오류/충돌 시 `WAIT` 기권 · 수동 승인 전 후보 격리 |
 | 7 | 과거 리플레이·AI 자율 가상매매 (ReplayClock, Forward Paper, AIStrategyCoordinator, RiskGate) | 미래 정보 누출 0 · 실주문 경로 0 |
 | 8 | PySide6/QML UI, 워커/취소/에러 상태 | UI 종료·취소 중 데이터 손상 없음 |
 | 9 | 회귀/부하/배포 검수, Windows 패키지 | 깨끗한 환경에서 설치·재현 |
 
 **MVP에서는 실주문을 제출하지 않는다.**
 
-Phase 5(`P5-A` ~ `P5-E`, `v0.5.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE5_ACCEPTANCE.md](./PHASE5_ACCEPTANCE.md) 및 [ADR-0006](./decisions/0006-phase5-analytics-risk-and-forecast-scoring.md)를 참고하십시오. 다음 단계는 Phase 6(`P6-A` ~ `P6-H` — 연구 실험실·맥락 추론 AI)입니다.
+Phase 6(`P6-A` ~ `P6-H`, `v0.6.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE6_ACCEPTANCE.md](./PHASE6_ACCEPTANCE.md) 및 [ADR-0007](./decisions/0007-phase6-research-lab-and-ai-context.md)를 참고하십시오. 다음 단계는 Phase 7(`P7-A` ~ `P7-E` — 과거 리플레이·AI 자율 가상매매, 자율성 Level 2)입니다.
