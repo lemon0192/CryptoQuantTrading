@@ -14,6 +14,11 @@ from cryptoquanttrading.core.paper.gate import (
     ObservationGate,
     ReplayClock,
 )
+from cryptoquanttrading.core.paper.wallet_runner import (
+    PaperAccountConfig,
+    PaperExecutionSession,
+    PaperStepAudit,
+)
 
 __all__ = [
     "BlindReplayPhase",
@@ -22,6 +27,9 @@ __all__ = [
     "GateStepView",
     "LockedStepPrediction",
     "ObservationGate",
+    "PaperAccountConfig",
+    "PaperExecutionSession",
+    "PaperStepAudit",
     "ReplayClock",
     "RevealStepResult",
 ]
