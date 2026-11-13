@@ -15,6 +15,13 @@ from cryptoquanttrading.core.strategies.contracts import (
     TargetPosition,
     generate_from_candles,
 )
+from cryptoquanttrading.core.strategies.registry import (
+    SignalSeriesReport,
+    StrategyDescriptor,
+    StrategyRegistry,
+    default_strategy_registry,
+    evaluate_snapshot_signals,
+)
 
 __all__ = [
     "BuyAndHoldStrategy",
@@ -23,9 +30,14 @@ __all__ = [
     "PureStrategy",
     "RsiMeanReversionStrategy",
     "Signal",
+    "SignalSeriesReport",
     "SignalSide",
     "SmaCrossStrategy",
     "StrategyConfig",
+    "StrategyDescriptor",
+    "StrategyRegistry",
     "TargetPosition",
+    "default_strategy_registry",
+    "evaluate_snapshot_signals",
     "generate_from_candles",
 ]
