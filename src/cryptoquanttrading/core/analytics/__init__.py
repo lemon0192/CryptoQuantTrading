@@ -24,9 +24,15 @@ from cryptoquanttrading.core.analytics.returns import (
     compute_drawdown_summary,
     compute_return_metrics,
 )
+from cryptoquanttrading.core.analytics.trades import (
+    CostAttribution,
+    TradeStatistics,
+    analyze_trades,
+)
 
 __all__ = [
     "AnnualizationSpec",
+    "CostAttribution",
     "DrawdownEpisode",
     "DrawdownPoint",
     "DrawdownSummary",
@@ -34,9 +40,11 @@ __all__ = [
     "MetricValue",
     "ReturnMetrics",
     "RiskAdjustedRatios",
+    "TradeStatistics",
     "analyze_drawdowns",
     "analyze_returns",
     "analyze_risk_adjusted_ratios",
+    "analyze_trades",
     "compute_drawdown_summary",
     "compute_return_metrics",
     "compute_risk_adjusted_ratios",
