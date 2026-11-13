@@ -280,8 +280,13 @@ ApplicationWindow {
                         controller: appController
                     }
 
+                    BacktestView {
+                        objectName: "backtestView"
+                        controller: appController
+                    }
+
                     Repeater {
-                        model: appController.workspaceTabs.slice(1)
+                        model: appController.workspaceTabs.slice(2)
 
                         Rectangle {
                             required property var modelData

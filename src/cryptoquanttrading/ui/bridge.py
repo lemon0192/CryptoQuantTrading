@@ -13,6 +13,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.errors import StorageError, ValidationError
+from cryptoquanttrading.ui.backtest_vm import BacktestRunConfig, BacktestRunOutput, BacktestViewModel
 from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SourceFactory
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
@@ -170,6 +171,93 @@ class DataCatalogController(QObject):
         self._app.run_async_task("Inspect Snapshot", _run, on_success=_done)
 
 
+class BacktestController(QObject):
+    """QML controller running non-blocking snapshot backtests cleanly (P8-C)."""
+
+    backtestChanged = Signal()
+    runCompleted = Signal(object)
+
+    def __init__(
+        self,
+        app_controller: ResearchAppController,
+        *,
+        vm: BacktestViewModel | None = None,
+    ) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._vm = vm if vm is not None else BacktestViewModel(app_controller._config.data_dir)
+        self._strategies = self._vm.list_strategies()
+        self._summary_metrics: dict[str, object] = {}
+        self._trades_rows: list[dict[str, object]] = []
+        self._run_history: list[dict[str, object]] = []
+        self._latest_output: BacktestRunOutput | None = None
+
+    @Property("QVariantList", constant=True)
+    def strategies(self) -> list[dict[str, object]]:
+        return self._strategies
+
+    @Property("QVariantMap", notify=backtestChanged)
+    def summaryMetrics(self) -> dict[str, object]:
+        return self._summary_metrics
+
+    @Property("QVariantList", notify=backtestChanged)
+    def tradesRows(self) -> list[dict[str, object]]:
+        return self._trades_rows
+
+    @Property("QVariantList", notify=backtestChanged)
+    def runHistory(self) -> list[dict[str, object]]:
+        return self._run_history
+
+    @property
+    def latest_output(self) -> BacktestRunOutput | None:
+        return self._latest_output
+
+    @Slot(str, str, str, str, str, str, str, bool)
+    def executeBacktest(
+        self,
+        snapshot_id: str,
+        strategy_id: str,
+        parameters_text: str,
+        max_weight: str,
+        initial_cash: str,
+        fee_bps: str,
+        slippage_bps: str,
+        include_stress: bool,
+    ) -> None:
+        try:
+            cfg = BacktestRunConfig.from_strings(
+                snapshot_id=snapshot_id,
+                strategy_id=strategy_id,
+                parameters_text=parameters_text,
+                max_weight=max_weight,
+                initial_cash=initial_cash,
+                fee_bps=fee_bps,
+                slippage_bps=slippage_bps,
+                include_stress=include_stress,
+            )
+        except ValidationError as exc:
+            self._app.reportError("Invalid backtest configuration", str(exc))
+            return
+
+        def _run(token, report):
+            return self._vm.run_backtest(cfg, token=token, progress_cb=report)
+
+        def _done(output: BacktestRunOutput) -> None:
+            self._latest_output = output
+            summary = output.summary_dict()
+            self._summary_metrics = summary
+            self._trades_rows = output.trades_rows()
+            self._run_history = [*self._run_history, summary]
+            self.backtestChanged.emit()
+            self.runCompleted.emit(output)
+
+        self._app.run_async_task(f"Backtest ({cfg.strategy_id})", _run, on_success=_done)
+
+    @Slot()
+    def cancelBacktest(self) -> None:
+        self._app.cancelActiveTask()
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -219,10 +307,15 @@ class ResearchAppController(QObject):
         self._dispatcher.progressReceived.connect(self._on_worker_progress)
         self._dispatcher.resultReceived.connect(self._on_worker_result)
         self._catalog_ctrl = DataCatalogController(self, source_factory=catalog_source_factory)
+        self._backtest_ctrl = BacktestController(self)
 
     @Property(QObject, constant=True)
     def catalog(self) -> DataCatalogController:
         return self._catalog_ctrl
+
+    @Property(QObject, constant=True)
+    def backtest(self) -> BacktestController:
+        return self._backtest_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)

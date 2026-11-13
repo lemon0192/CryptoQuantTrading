@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.ui.backtest_vm import (
+    BacktestRunConfig,
+    BacktestRunOutput,
+    BacktestViewModel,
+    parse_parameter_text,
+)
 from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SnapshotSummaryRow
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
@@ -29,6 +35,9 @@ from cryptoquanttrading.ui.workers import (
 
 __all__ = [
     "AccessibilitySpec",
+    "BacktestRunConfig",
+    "BacktestRunOutput",
+    "BacktestViewModel",
     "BackgroundTaskRunner",
     "CancellationToken",
     "DEFAULT_KEYBOARD_SHORTCUTS",
@@ -48,6 +57,7 @@ __all__ = [
     "WorkerResult",
     "WorkerStatus",
     "WorkspaceTab",
+    "parse_parameter_text",
     "theme_for_variant",
     "validate_font_scale",
 ]
