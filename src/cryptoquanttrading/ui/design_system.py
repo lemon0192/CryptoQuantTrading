@@ -14,6 +14,7 @@ class ThemeVariant(StrEnum):
 
     DARK_SLATE = "dark_slate"
     LIGHT = "light"
+    BEIGE = "beige"
     HIGH_CONTRAST = "high_contrast"
 
 
@@ -256,12 +257,14 @@ class ThemeTokens:
     radius_control: int
     radius_button: int
     radius_dialog: int
+    radius_quick_action: int
     font_scale: float
 
     def as_dict(self) -> dict[str, object]:
         return {
             "variant": self.variant.value,
-            "is_light": self.variant is ThemeVariant.LIGHT,
+            "is_light": self.variant in {ThemeVariant.LIGHT, ThemeVariant.BEIGE},
+            "is_beige": self.variant is ThemeVariant.BEIGE,
             "is_high_contrast": self.variant is ThemeVariant.HIGH_CONTRAST,
             "background": self.background,
             "surface": self.surface,
@@ -317,6 +320,7 @@ class ThemeTokens:
             "radius_control": self.radius_control,
             "radius_button": self.radius_button,
             "radius_dialog": self.radius_dialog,
+            "radius_quick_action": self.radius_quick_action,
             "font_scale": self.font_scale,
         }
 
@@ -326,7 +330,7 @@ def theme_for_variant(
     *,
     font_scale: float = 1.0,
 ) -> ThemeTokens:
-    """Return Malbit-aligned design tokens for dark, clean white, or AAA high-contrast theme."""
+    """Return Malbit-aligned design tokens for dark, beige, white, or AAA high-contrast theme."""
     scale = validate_font_scale(font_scale)
     page_title_px = max(18, round(22 * scale))
     section_title_px = max(14, round(16 * scale))
@@ -396,9 +400,71 @@ def theme_for_variant(
             spacing_lg=16,
             spacing_xl=20,
             radius_px=16,
-            radius_control=12,
+            radius_control=16,
             radius_button=30,
             radius_dialog=18,
+            radius_quick_action=24,
+            font_scale=scale,
+        )
+
+    if variant is ThemeVariant.BEIGE:
+        return ThemeTokens(
+            variant=variant,
+            background="#EFE7DA",
+            surface="#F5EADB",
+            surface_elevated="#FFFAF2",
+            panel_soft="#FFFAF2",
+            surface_raised="#FFFDF8",
+            surface_sunken="#E7DACA",
+            surface_hover="#EADCC8",
+            selected_panel="#D9EEE8",
+            selected_panel_strong="#B9DDD8",
+            field_bg="#FFFDF8",
+            field_bg_alt="#F7EEE2",
+            disabled_bg="#D7CAB8",
+            border="#D2BEA4",
+            border_soft="#EADFCE",
+            focus_ring="#2F6F73",
+            text_primary="#252018",
+            text_secondary="#6D6257",
+            text_muted="#948575",
+            text_on_accent="#FFFFFF",
+            accent="#2F6F73",
+            accent_hover="#3D8588",
+            accent_soft="#D9EEE8",
+            accent_border="#7CA8A8",
+            positive="#4F7F52",
+            positive_soft="#DCEBD9",
+            negative="#B94A48",
+            negative_soft="#F1D6D3",
+            warning="#A66A2C",
+            warning_soft="#F2DFC2",
+            wait_badge="#2F6F73",
+            danger="#B94A48",
+            danger_soft="#F1D6D3",
+            material_tint="#FFFAF2",
+            material_rim="#D2BEA4",
+            mono_font_family=mono_font,
+            sans_font_family=sans_font,
+            page_title_px=page_title_px,
+            section_title_px=section_title_px,
+            panel_title_px=panel_title_px,
+            heading_font_px=heading_px,
+            base_font_px=base_px,
+            description_font_px=description_px,
+            help_font_px=help_px,
+            weak_font_px=weak_px,
+            mono_font_px=mono_px,
+            spacing_xs=4,
+            spacing_sm=8,
+            spacing_md=12,
+            spacing_lg=16,
+            spacing_xl=20,
+            radius_px=16,
+            radius_control=16,
+            radius_button=30,
+            radius_dialog=18,
+            radius_quick_action=24,
             font_scale=scale,
         )
 
@@ -456,9 +522,10 @@ def theme_for_variant(
             spacing_lg=16,
             spacing_xl=20,
             radius_px=16,
-            radius_control=12,
+            radius_control=16,
             radius_button=30,
             radius_dialog=18,
+            radius_quick_action=24,
             font_scale=scale,
         )
 
@@ -515,9 +582,10 @@ def theme_for_variant(
         spacing_lg=16,
         spacing_xl=20,
         radius_px=16,
-        radius_control=12,
+        radius_control=16,
         radius_button=30,
         radius_dialog=18,
+        radius_quick_action=24,
         font_scale=scale,
     )
 
