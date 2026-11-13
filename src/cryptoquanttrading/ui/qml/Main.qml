@@ -295,8 +295,13 @@ ApplicationWindow {
                         controller: appController
                     }
 
+                    BlindReplayView {
+                        objectName: "blindReplayView"
+                        controller: appController
+                    }
+
                     Repeater {
-                        model: appController.workspaceTabs.slice(4)
+                        model: appController.workspaceTabs.slice(5)
 
                         Rectangle {
                             required property var modelData

@@ -19,6 +19,7 @@ from cryptoquanttrading.ui.backtest_vm import (
     BacktestRunOutput,
     BacktestViewModel,
 )
+from cryptoquanttrading.ui.blind_replay_vm import BlindReplayFrameState, BlindReplayViewModel
 from cryptoquanttrading.ui.catalog_vm import (
     DataCatalogViewModel,
     SourceFactory,
@@ -656,6 +657,130 @@ class ResearchController(QObject):
         self._app.run_async_task("Export Reports", _run, on_success=_done)
 
 
+class BlindReplayController(QObject):
+    """QML controller for P8-F blind replay with isolated causal GPU plot bounds."""
+
+    replayChanged = Signal()
+
+    def __init__(self, app_controller: ResearchAppController) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._vm = BlindReplayViewModel(app_controller._config.data_dir)
+        self._state: BlindReplayFrameState | None = None
+        self._plot: FinancialPlotItem | None = None
+
+    @property
+    def current_state(self) -> BlindReplayFrameState | None:
+        return self._state
+
+    @Property(str, notify=replayChanged)
+    def phase(self) -> str:
+        return self._state.phase if self._state is not None else "initial"
+
+    @Property("QVariantMap", notify=replayChanged)
+    def maskedDisplay(self) -> dict[str, object]:
+        return dict(self._state.masked_display) if self._state is not None else {}
+
+    @Property(str, notify=replayChanged)
+    def smaFastText(self) -> str:
+        return self._state.sma_fast_text if self._state is not None else "n/a"
+
+    @Property(str, notify=replayChanged)
+    def smaSlowText(self) -> str:
+        return self._state.sma_slow_text if self._state is not None else "n/a"
+
+    @Property("QVariantList", notify=replayChanged)
+    def predictions(self) -> list[dict[str, object]]:
+        if self._state is None:
+            return []
+        out: list[dict[str, object]] = []
+        for p in self._state.predictions:
+            row = dict(p)
+            rev = p.get("revealed_outcome")
+            if isinstance(rev, dict):
+                row["realized_outcome"] = str(rev.get("realized_outcome", ""))
+                row["realized_return"] = str(rev.get("realized_return", ""))
+            else:
+                row["realized_outcome"] = "PENDING"
+                row["realized_return"] = "-"
+            out.append(row)
+        return out
+
+    @Property("QVariantMap", notify=replayChanged)
+    def scorecard(self) -> dict[str, object]:
+        return dict(self._state.scorecard) if self._state is not None else {}
+
+    @Slot(QObject)
+    def bindPlot(self, plot_item: QObject | None) -> None:
+        self._plot = plot_item if isinstance(plot_item, FinancialPlotItem) else None
+        if self._plot is not None:
+            self._plot.set_frame(self._state.chart_frame if self._state is not None else None)
+
+    def _apply_state(self, state: BlindReplayFrameState) -> None:
+        self._state = state
+        if self._plot is not None:
+            self._plot.set_frame(state.chart_frame)
+        self.replayChanged.emit()
+
+    @Slot(str, int, bool, str)
+    def startReplay(
+        self,
+        snapshot_id: str,
+        initial_bars: int = 4,
+        blind_mode: bool = True,
+        blind_label: str = "BLIND-ASSET-01",
+    ) -> None:
+        if not snapshot_id.strip():
+            self._app.reportError("Missing snapshot", "Select or enter a snapshot_id before starting blind replay")
+            return
+
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, f"Starting blind replay for {snapshot_id}...")
+            return self._vm.start_session(
+                snapshot_id=snapshot_id,
+                initial_revealed_bars=int(initial_bars),
+                blind_mode=bool(blind_mode),
+                blind_label=blind_label,
+                require_prediction_before_reveal=True,
+            )
+
+        self._app.run_async_task("Start Blind Replay", _run, on_success=self._apply_state)
+
+    @Slot(str, str, str, str, str, str)
+    def lockPrediction(
+        self,
+        forecast_id: str,
+        up_prob: str,
+        down_prob: str,
+        flat_prob: str,
+        invalidation: str,
+        rationale: str,
+    ) -> None:
+        try:
+            state = self._vm.lock_prediction(
+                forecast_id=forecast_id,
+                up_prob_text=up_prob,
+                down_prob_text=down_prob,
+                flat_prob_text=flat_prob,
+                invalidation=invalidation,
+                rationale=rationale,
+            )
+        except (ValueError, ValidationError, SimulationError) as exc:
+            self._app.reportError("Forecast lock rejected", str(exc))
+            return
+        self._apply_state(state)
+
+    @Slot()
+    def revealNextBar(self) -> None:
+        try:
+            state = self._vm.reveal_next_bar()
+        except (ValidationError, SimulationError) as exc:
+            self._app.reportError("Reveal blocked until prediction lock", str(exc))
+            return
+        self._apply_state(state)
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -708,6 +833,7 @@ class ResearchAppController(QObject):
         self._backtest_ctrl = BacktestController(self)
         self._charts_ctrl = ChartsController(self)
         self._research_ctrl = ResearchController(self)
+        self._blind_replay_ctrl = BlindReplayController(self)
         self._backtest_ctrl.runCompleted.connect(self._charts_ctrl.register_run)
 
     @Property(QObject, constant=True)
@@ -725,6 +851,10 @@ class ResearchAppController(QObject):
     @Property(QObject, constant=True)
     def research(self) -> ResearchController:
         return self._research_ctrl
+
+    @Property(QObject, constant=True)
+    def blindReplay(self) -> BlindReplayController:
+        return self._blind_replay_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)

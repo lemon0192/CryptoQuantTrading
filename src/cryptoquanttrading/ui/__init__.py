@@ -8,6 +8,7 @@ from cryptoquanttrading.ui.backtest_vm import (
     BacktestViewModel,
     parse_parameter_text,
 )
+from cryptoquanttrading.ui.blind_replay_vm import BlindReplayFrameState, BlindReplayViewModel
 from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SnapshotSummaryRow
 from cryptoquanttrading.ui.chart_viewport import (
     ChartFrame,
@@ -51,6 +52,8 @@ __all__ = [
     "BacktestRunConfig",
     "BacktestRunOutput",
     "BacktestViewModel",
+    "BlindReplayFrameState",
+    "BlindReplayViewModel",
     "BackgroundTaskRunner",
     "CancellationToken",
     "ChartFrame",
