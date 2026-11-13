@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.core.paper.benchmark import (
+    BenchmarkArmSummary,
+    ControlledReplayBenchmarkReport,
+    DataOriginTrustTier,
+    run_controlled_replay_comparison,
+)
 from cryptoquanttrading.core.paper.blind_replay import (
     BlindReplayPhase,
     BlindReplaySession,
@@ -44,10 +50,13 @@ from cryptoquanttrading.core.paper.wallet_runner import (
 __all__ = [
     "AIStrategyCoordinator",
     "ApprovedStrategyCatalog",
+    "BenchmarkArmSummary",
     "BlindReplayPhase",
     "BlindReplaySession",
     "BlindTargetMask",
+    "ControlledReplayBenchmarkReport",
     "CoordinatorMode",
+    "DataOriginTrustTier",
     "DecisionProposal",
     "ForwardDecisionFn",
     "ForwardDecisionRecord",
@@ -68,4 +77,5 @@ __all__ = [
     "RiskGate",
     "RiskPolicyConfig",
     "RiskVerdictStatus",
+    "run_controlled_replay_comparison",
 ]
