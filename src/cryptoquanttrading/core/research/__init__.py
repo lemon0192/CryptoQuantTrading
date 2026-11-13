@@ -19,11 +19,22 @@ from cryptoquanttrading.core.research.experiments import (
     compute_result_digest,
     run_reproducible_experiment,
 )
+from cryptoquanttrading.core.research.grid_search import (
+    CandidateStatus,
+    GridCandidateRecord,
+    GridSearchBudget,
+    GridSearchReport,
+    run_bounded_grid_search,
+)
 
 __all__ = [
+    "CandidateStatus",
     "ComparisonMismatchWarning",
     "ExperimentRecord",
     "ExperimentSpec",
+    "GridCandidateRecord",
+    "GridSearchBudget",
+    "GridSearchReport",
     "InMemoryExperimentLedger",
     "StrategyComparisonReport",
     "StrategyComparisonRow",
@@ -32,6 +43,7 @@ __all__ = [
     "compare_experiment_records",
     "compute_candles_digest",
     "compute_result_digest",
+    "run_bounded_grid_search",
     "run_fair_strategy_comparison",
     "run_reproducible_experiment",
 ]
