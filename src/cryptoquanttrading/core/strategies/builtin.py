@@ -13,7 +13,6 @@ from cryptoquanttrading.core.indicators import (
     GapPolicy,
     donchian_series,
     rsi_series,
-    sma_series,
     validate_indicator_candles,
 )
 from cryptoquanttrading.core.strategies.contracts import (
@@ -195,9 +194,16 @@ class SmaCrossStrategy:
         return self._slow_period
 
     def evaluate(self, observation: Observation) -> Signal:
-        candles, gaps = validate_indicator_candles(
-            observation.candles, gap_policy=self._gap_policy
-        )
+        pre_gaps = getattr(observation, "_prevalidated_gaps", None)
+        if pre_gaps is not None:
+            candles = observation.candles
+            gaps = pre_gaps
+            if gaps > 0 and self._gap_policy is GapPolicy.REJECT:
+                validate_indicator_candles(candles, gap_policy=self._gap_policy)
+        else:
+            candles, gaps = validate_indicator_candles(
+                observation.candles, gap_policy=self._gap_policy
+            )
         if len(candles) < self._slow_period:
             return _flat_signal(
                 self._config,
@@ -209,11 +215,14 @@ class SmaCrossStrategy:
                     "required_bars": self._slow_period,
                 },
             )
-        fast_vals = sma_series(candles, self._fast_period, gap_policy=self._gap_policy)
-        slow_vals = sma_series(candles, self._slow_period, gap_policy=self._gap_policy)
-        fast = fast_vals[-1]
-        slow = slow_vals[-1]
-        assert fast is not None and slow is not None
+        fast = sum(
+            (c.close for c in candles[-self._fast_period :]),
+            start=_ZERO,
+        ) / Decimal(self._fast_period)
+        slow = sum(
+            (c.close for c in candles[-self._slow_period :]),
+            start=_ZERO,
+        ) / Decimal(self._slow_period)
         meta: dict[str, object] = {
             "warmup_ready": True,
             "close": candles[-1].close,

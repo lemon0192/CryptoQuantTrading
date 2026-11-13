@@ -262,8 +262,8 @@ def audit_codebase_invariants(src_root: Path | None = None) -> CodebaseAuditRepo
     )
 
 
-class _DeterministicBatchSource:
-    """In-memory deterministic Bybit-compatible source for E2E regression & recovery checks."""
+class DeterministicBatchSource:
+    """In-memory deterministic Bybit-compatible source for E2E regression & benchmark checks."""
 
     def __init__(self, candles: tuple[Candle, ...], *, observed_lag: timedelta | None = None) -> None:
         self._candles = candles
@@ -302,6 +302,9 @@ class _DeterministicBatchSource:
             payload={"retCode": 0, "result": {"list": [[str(c.close)] for c in adjusted]}},
         )
         return KlineBatch(candles=adjusted, pages=(page,))
+
+
+_DeterministicBatchSource = DeterministicBatchSource
 
 
 def build_deterministic_candles(

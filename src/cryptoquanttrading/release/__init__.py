@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.release.benchmark import (
+    BenchmarkStageResult,
+    ScaleBenchmarkReport,
+    run_scale_benchmark,
+)
 from cryptoquanttrading.release.integrity_audit import (
     CodebaseAuditFinding,
     CodebaseAuditReport,
@@ -15,11 +20,14 @@ from cryptoquanttrading.release.recovery import (
 )
 
 __all__ = [
+    "BenchmarkStageResult",
     "CodebaseAuditFinding",
     "CodebaseAuditReport",
     "EndToEndAuditResult",
     "RecoveryAuditReport",
+    "ScaleBenchmarkReport",
     "audit_codebase_invariants",
     "recover_and_verify_workspace",
     "run_end_to_end_pipeline_audit",
+    "run_scale_benchmark",
 ]

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from types import MappingProxyType
 
 from cryptoquanttrading.core.backtest.clock import (
     MarketClock,
@@ -220,6 +221,10 @@ class VirtualExecutionSession:
             if availability_mode is not None
             else strategy.config.availability_mode
         )
+        if snapshot_id is not None and (
+            not isinstance(snapshot_id, str) or not snapshot_id.strip()
+        ):
+            raise ValidationError("snapshot_id must be a non-empty string when provided")
         self._snapshot_id = snapshot_id
         self._snapshot_sha256 = snapshot_sha256
         self._clock: MarketClock = (
@@ -229,8 +234,13 @@ class VirtualExecutionSession:
             market=market, initial_cash=initial_cash, opened_at=opened_at
         )
 
+        self._timeframe_duration = timeframe.duration
         self._history: list[Candle] = []
+        self._available_history: list[Candle] = []
+        self._available_gaps = 0
         self._observed_map: dict[datetime, datetime] = {}
+        self._available_observed: dict[datetime, datetime] = {}
+        self._empty_observed_proxy: Mapping[datetime, datetime] = MappingProxyType({})
         self._pending_order: OrderIntent | None = None
         self._signals: list[Signal] = []
         self._orders: list[OrderIntent] = []
@@ -394,14 +404,28 @@ class VirtualExecutionSession:
             as_of = target_eval_time
             self._clock.advance_to(as_of)
             valuation_time = as_of
-            obs = Observation.slice_available(
+            if (
+                self._available_history
+                and self._available_history[-1].open_time + self._timeframe_duration != bar.open_time
+            ):
+                self._available_gaps += 1
+            self._available_history.append(bar)
+            if observed_at is not None:
+                self._available_observed[bar.open_time] = observed_at
+            obs_proxy = (
+                MappingProxyType(dict(self._available_observed))
+                if self._available_observed
+                else self._empty_observed_proxy
+            )
+            obs = Observation._from_verified_sequence(
                 market=self._market,
                 timeframe=self._timeframe,
                 as_of=as_of,
-                candles=self._history,
+                candles=tuple(self._available_history),
                 availability_mode=self._mode,
-                observed_at_by_open_time=self._observed_map,
+                observed_proxy=obs_proxy,
                 snapshot_id=self._snapshot_id,
+                prevalidated_gaps=self._available_gaps,
             )
             step_signal = self._strategy.evaluate(obs)
             if step_signal.target_weight > self._strategy.config.max_weight:
