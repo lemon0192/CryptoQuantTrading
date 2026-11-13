@@ -13,7 +13,11 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.errors import StorageError, ValidationError
-from cryptoquanttrading.ui.backtest_vm import BacktestRunConfig, BacktestRunOutput, BacktestViewModel
+from cryptoquanttrading.ui.backtest_vm import (
+    BacktestRunConfig,
+    BacktestRunOutput,
+    BacktestViewModel,
+)
 from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SourceFactory
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
