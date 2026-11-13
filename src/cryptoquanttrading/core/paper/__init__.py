@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from cryptoquanttrading.core.paper.blind_replay import (
+    BlindReplayPhase,
+    BlindReplaySession,
+    BlindTargetMask,
+    LockedStepPrediction,
+    RevealStepResult,
+)
 from cryptoquanttrading.core.paper.gate import (
     GateStepView,
     ObservationGate,
@@ -9,7 +16,12 @@ from cryptoquanttrading.core.paper.gate import (
 )
 
 __all__ = [
+    "BlindReplayPhase",
+    "BlindReplaySession",
+    "BlindTargetMask",
     "GateStepView",
+    "LockedStepPrediction",
     "ObservationGate",
     "ReplayClock",
+    "RevealStepResult",
 ]
