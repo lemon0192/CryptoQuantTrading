@@ -89,13 +89,25 @@
 
 ---
 
+## 3-A. GitHub Actions 원격 CI 검증 결과 (PR #1)
+
+- **기준 `main` (`cee0f28`) 실행 (`43378295273`):** 4개 매트릭스 전부 `Ruff` 단계에서 실패 (`exit code 1`) — 본 패치 수정으로 해소 확인.
+- **PR #1 (`chore/p2-g1-ci-storage-verification`, `6e0f724`) 실행 (`43386807314`):** **4개 환경 전부 통과 (성공)**
+
+| 매트릭스 작업 | Python 버전 | 주요 의존성 버전 | 테스트 (`CQT_REQUIRE_STORAGE_DEPS=1`) | Ruff / `pip check` / `compileall` / `doctor` |
+|---|---|---|---|---|
+| `Python 3.12 / ubuntu-latest` | `3.12.16` | `pyarrow 23.0.1`, `duckdb 1.5.6` | `80 passed in 1.45s` (skip 0) | 모두 통과 (`pyarrow_available: true`, `duckdb_available: true`) |
+| `Python 3.13 / ubuntu-latest` | `3.13.18` | `pyarrow 23.0.1`, `duckdb 1.5.6` | `80 passed in 1.70s` (skip 0) | 모두 통과 (`pyarrow_available: true`, `duckdb_available: true`) |
+| `Python 3.12 / windows-latest` | `3.12.10` | `pyarrow 23.0.1`, `duckdb 1.5.6` | `80 passed in 24.81s` (skip 0) | 모두 통과 (`pyarrow_available: true`, `duckdb_available: true`) |
+| `Python 3.13 / windows-latest` | `3.13.17` | `pyarrow 23.0.1`, `duckdb 1.5.6` | `80 passed in 3.34s` (skip 0) | 모두 통과 (`pyarrow_available: true`, `duckdb_available: true`) |
+
+---
+
 ## 4. 미검증 항목 및 잔여 위험
 
-1. **GitHub Actions 4개 지원 매트릭스 (`ubuntu-latest` / `windows-latest` × `Python 3.12` / `3.13`):** **미검증**
-   - 사유: 로컬 PC에 Python 3.12/3.13 런타임과 Ubuntu 환경이 없고, 원격 저장소(`lemon0192/CryptoQuantTrading`)는 Private이며 `gh` CLI가 설치·인증되어 있지 않아 원격 CI 결과를 직접 조회할 수 없음.
-   - 재현 및 마감 절차: 본 브랜치(`chore/p2-g1-ci-storage-verification`)를 push한 뒤 GitHub에서 PR을 생성하여 `.github/workflows/ci.yml`의 4개 작업이 모두 녹색(실패 0 / skip 0)으로 통과하는지 확인해야 P2-G1 완료가 최종 확정됨.
+1. **GitHub Actions 4개 매트릭스 상태:** **검증 완료** (`PR #1` Run `43386807314` 전 환경 통과, 문서 업데이트 커밋 후 재실행도 추가 확인).
 2. **Bybit 실연동 및 스냅샷 실데이터 검증 (`P2-G2` ~ `P2-G5`):** **미검증 (후속 패치 범위)**
-   - P2-G1 범위 외이며, P2-G1 PR 검수 통과 후 `P2-G2`에서 진행 예정.
+   - P2-G1 범위 외이며, P2-G1 PR #1 병합 승인 후 `P2-G2`에서 진행 예정.
 3. **`setuptools` license 표기 경고:**
    - editable 설치 시 `pyproject.toml`의 `project.license = { text = ... }` 테이블 문법에 대해 deprecation warning(`2027-Feb-18` 기한)이 발생함. 구버전 `setuptools>=68` 호환을 위해 현 패치에서는 유지하였으며 추후 빌드 백엔드 최소 버전 상향 시 정리 가능.
 4. **Windows 로컬 `python` PATH 스텁:**
