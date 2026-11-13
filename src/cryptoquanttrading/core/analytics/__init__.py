@@ -14,6 +14,15 @@ from cryptoquanttrading.core.analytics.ratios import (
     analyze_risk_adjusted_ratios,
     compute_risk_adjusted_ratios,
 )
+from cryptoquanttrading.core.analytics.reports import (
+    METRIC_DEFINITIONS,
+    CostScenarioSpec,
+    CostStressScenarioResult,
+    PerformanceReport,
+    build_performance_report,
+    default_cost_stress_scenarios,
+    run_cost_stress_report,
+)
 from cryptoquanttrading.core.analytics.returns import (
     DrawdownEpisode,
     DrawdownPoint,
@@ -33,11 +42,15 @@ from cryptoquanttrading.core.analytics.trades import (
 __all__ = [
     "AnnualizationSpec",
     "CostAttribution",
+    "CostScenarioSpec",
+    "CostStressScenarioResult",
     "DrawdownEpisode",
     "DrawdownPoint",
     "DrawdownSummary",
+    "METRIC_DEFINITIONS",
     "MetricStatus",
     "MetricValue",
+    "PerformanceReport",
     "ReturnMetrics",
     "RiskAdjustedRatios",
     "TradeStatistics",
@@ -45,9 +58,12 @@ __all__ = [
     "analyze_returns",
     "analyze_risk_adjusted_ratios",
     "analyze_trades",
+    "build_performance_report",
     "compute_drawdown_summary",
     "compute_return_metrics",
     "compute_risk_adjusted_ratios",
     "decimal_pow",
     "decimal_sqrt",
+    "default_cost_stress_scenarios",
+    "run_cost_stress_report",
 ]

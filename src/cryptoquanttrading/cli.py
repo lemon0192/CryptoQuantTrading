@@ -114,6 +114,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
     )
     bt.add_argument("--json", action="store_true")
+    rep = actions.add_parser("report", help="Generate Phase 5 performance/risk/stress reports from a snapshot")
+    rep.add_argument("snapshot_id")
+    rep.add_argument("--strategy", required=True, help="Registered strategy ID")
+    rep.add_argument("--param", action="append", default=[], help="Strategy parameter key=value")
+    rep.add_argument("--max-weight", default="1", help="Max long spot exposure in (0, 1]")
+    rep.add_argument("--initial-cash", default="10000", help="Starting quote cash (USDT)")
+    rep.add_argument("--fee-bps", default="10", help="Fee per side in bps")
+    rep.add_argument("--slippage-bps", default="5", help="Adverse slippage per side in bps")
+    rep.add_argument("--min-notional", default="10", help="Minimum order notional")
+    rep.add_argument("--min-qty", default="0.000001", help="Minimum order quantity")
+    rep.add_argument("--qty-step", default="0.000001", help="Lot step precision")
+    rep.add_argument("--risk-free-rate", default="0", help="Annual risk-free rate (decimal, e.g. 0.03)")
+    rep.add_argument("--stress", action="store_true", help="Run fee/slippage stress scenario grid")
+    rep.add_argument("--out-dir", type=Path, default=None, help="Directory to export JSON and CSV files")
+    rep.add_argument(
+        "--availability-mode",
+        choices=[m.value for m in AvailabilityMode],
+        default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
+    )
+    rep.add_argument("--json", action="store_true")
     return parser
 
 
@@ -184,9 +204,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _format(report.as_dict(), args.json)
             return 0
-        if args.command == "backtest":
+        if args.command in ("backtest", "report"):
             from cryptoquanttrading.core.backtest import ExecutionRule
-            from cryptoquanttrading.data.backtest import run_snapshot_backtest
             from cryptoquanttrading.data.signals import parse_cli_parameters
 
             def _dec(raw: str, label: str) -> Decimal:
@@ -202,17 +221,49 @@ def main(argv: Sequence[str] | None = None) -> int:
                 min_qty=_dec(args.min_qty, "min-qty"),
                 qty_step=_dec(args.qty_step, "qty-step"),
             )
-            bt_result = run_snapshot_backtest(
+            params = parse_cli_parameters(args.param)
+            max_weight = _dec(args.max_weight, "max-weight")
+            initial_cash = _dec(args.initial_cash, "initial-cash")
+            avail_mode = AvailabilityMode(args.availability_mode)
+
+            if args.command == "backtest":
+                from cryptoquanttrading.data.backtest import run_snapshot_backtest
+
+                bt_result = run_snapshot_backtest(
+                    catalog,
+                    args.snapshot_id,
+                    args.strategy,
+                    parameters=params,
+                    max_weight=max_weight,
+                    initial_cash=initial_cash,
+                    execution_rule=rule,
+                    availability_mode=avail_mode,
+                )
+                _format(bt_result.as_dict(), args.json)
+                return 0
+
+            from cryptoquanttrading.data.analytics import (
+                export_report_files,
+                run_snapshot_report,
+            )
+
+            perf_report = run_snapshot_report(
                 catalog,
                 args.snapshot_id,
                 args.strategy,
-                parameters=parse_cli_parameters(args.param),
-                max_weight=_dec(args.max_weight, "max-weight"),
-                initial_cash=_dec(args.initial_cash, "initial-cash"),
+                parameters=params,
+                max_weight=max_weight,
+                initial_cash=initial_cash,
                 execution_rule=rule,
-                availability_mode=AvailabilityMode(args.availability_mode),
+                availability_mode=avail_mode,
+                annual_risk_free_rate=_dec(args.risk_free_rate, "risk-free-rate"),
+                include_stress=args.stress,
             )
-            _format(bt_result.as_dict(), args.json)
+            payload = perf_report.as_dict(include_series=args.out_dir is None)
+            if args.out_dir is not None:
+                written = export_report_files(perf_report, args.out_dir)
+                payload["exported_files"] = {k: str(v) for k, v in written.items()}
+            _format(payload, args.json)
             return 0
         market, timeframe = _market(args)
         from cryptoquanttrading.data.quality import inspect_candles, validate_range
