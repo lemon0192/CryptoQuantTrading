@@ -35,7 +35,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 3,
+        "phase": 4,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
         "live_trading_enabled": False,
@@ -64,7 +64,7 @@ def _range_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-3")
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-4")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
     doctor = actions.add_parser("doctor", help="Validate environment without creating files")
@@ -97,6 +97,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sig.add_argument("--as-of", type=_parse_utc, default=None, help="Single UTC evaluation timestamp")
     sig.add_argument("--json", action="store_true")
+    bt = actions.add_parser("backtest", help="Run causal T+1 backtest on a verified snapshot")
+    bt.add_argument("snapshot_id")
+    bt.add_argument("--strategy", required=True, help="Registered strategy ID")
+    bt.add_argument("--param", action="append", default=[], help="Strategy parameter key=value")
+    bt.add_argument("--max-weight", default="1", help="Max long spot exposure in (0, 1]")
+    bt.add_argument("--initial-cash", default="10000", help="Starting quote cash (USDT)")
+    bt.add_argument("--fee-bps", default="10", help="Fee per side in bps")
+    bt.add_argument("--slippage-bps", default="5", help="Adverse slippage per side in bps")
+    bt.add_argument("--min-notional", default="10", help="Minimum order notional")
+    bt.add_argument("--min-qty", default="0.000001", help="Minimum order quantity")
+    bt.add_argument("--qty-step", default="0.000001", help="Lot step precision")
+    bt.add_argument(
+        "--availability-mode",
+        choices=[m.value for m in AvailabilityMode],
+        default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
+    )
+    bt.add_argument("--json", action="store_true")
     return parser
 
 
@@ -166,6 +183,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 as_of=args.as_of,
             )
             _format(report.as_dict(), args.json)
+            return 0
+        if args.command == "backtest":
+            from cryptoquanttrading.core.backtest import ExecutionRule
+            from cryptoquanttrading.data.backtest import run_snapshot_backtest
+            from cryptoquanttrading.data.signals import parse_cli_parameters
+
+            def _dec(raw: str, label: str) -> Decimal:
+                try:
+                    return Decimal(str(raw))
+                except InvalidOperation as exc:
+                    raise ValidationError(f"{label} must be a finite Decimal") from exc
+
+            rule = ExecutionRule(
+                fee_bps=_dec(args.fee_bps, "fee-bps"),
+                slippage_bps=_dec(args.slippage_bps, "slippage-bps"),
+                min_order_notional=_dec(args.min_notional, "min-notional"),
+                min_qty=_dec(args.min_qty, "min-qty"),
+                qty_step=_dec(args.qty_step, "qty-step"),
+            )
+            bt_result = run_snapshot_backtest(
+                catalog,
+                args.snapshot_id,
+                args.strategy,
+                parameters=parse_cli_parameters(args.param),
+                max_weight=_dec(args.max_weight, "max-weight"),
+                initial_cash=_dec(args.initial_cash, "initial-cash"),
+                execution_rule=rule,
+                availability_mode=AvailabilityMode(args.availability_mode),
+            )
+            _format(bt_result.as_dict(), args.json)
             return 0
         market, timeframe = _market(args)
         from cryptoquanttrading.data.quality import inspect_candles, validate_range
