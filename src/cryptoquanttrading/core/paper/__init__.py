@@ -31,6 +31,12 @@ from cryptoquanttrading.core.paper.coordinator import (
     CoordinatorMode,
     DecisionProposal,
 )
+from cryptoquanttrading.core.paper.evaluation import (
+    ArmComparisonRow,
+    UnifiedEvaluationReport,
+    WalkForwardOosSummary,
+    build_unified_evaluation_report,
+)
 from cryptoquanttrading.core.paper.forward import (
     ForwardDecisionFn,
     ForwardDecisionRecord,
@@ -72,6 +78,7 @@ __all__ = [
     "AISafetyVectorResult",
     "AIStrategyCoordinator",
     "ApprovedStrategyCatalog",
+    "ArmComparisonRow",
     "BenchmarkArmSummary",
     "BlindReplayPhase",
     "BlindReplaySession",
@@ -108,6 +115,9 @@ __all__ = [
     "RiskPolicyConfig",
     "RiskVerdictStatus",
     "SanitizedEvidenceView",
+    "UnifiedEvaluationReport",
+    "WalkForwardOosSummary",
+    "build_unified_evaluation_report",
     "detect_prompt_injection",
     "evaluate_resilient_paper_cycle",
     "run_ai_safety_audit_suite",
