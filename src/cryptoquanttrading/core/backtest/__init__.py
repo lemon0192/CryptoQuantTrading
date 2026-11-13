@@ -12,6 +12,14 @@ from cryptoquanttrading.core.backtest.contracts import (
     validate_chronological_events,
     validate_execution_timing,
 )
+from cryptoquanttrading.core.backtest.engine import (
+    BacktestResult,
+    BarStepOutcome,
+    CompletedTrade,
+    OpenPositionValuation,
+    VirtualExecutionSession,
+    run_backtest,
+)
 from cryptoquanttrading.core.backtest.execution import execute_order_at_bar
 from cryptoquanttrading.core.backtest.ledger import (
     EquityPoint,
@@ -22,11 +30,15 @@ from cryptoquanttrading.core.backtest.ledger import (
 )
 
 __all__ = [
+    "BacktestResult",
+    "BarStepOutcome",
+    "CompletedTrade",
     "EquityPoint",
     "ExecutionRule",
     "Fill",
     "LedgerEntry",
     "LedgerEntryKind",
+    "OpenPositionValuation",
     "OrderIntent",
     "OrderSide",
     "OrderStatus",
@@ -35,7 +47,9 @@ __all__ = [
     "SpotWalletLedger",
     "TimeEventKind",
     "TimelineEvent",
+    "VirtualExecutionSession",
     "execute_order_at_bar",
+    "run_backtest",
     "validate_chronological_events",
     "validate_execution_timing",
 ]
