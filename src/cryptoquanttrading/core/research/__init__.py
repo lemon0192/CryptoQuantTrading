@@ -14,6 +14,12 @@ from cryptoquanttrading.core.research.analyst import (
     evaluate_context_safely,
     parse_thesis_payload,
 )
+from cryptoquanttrading.core.research.candidates import (
+    CandidateLifecycleEntry,
+    HypothesisRegistry,
+    HypothesisStatus,
+    StrategyCandidateProposal,
+)
 from cryptoquanttrading.core.research.comparison import (
     ComparisonMismatchWarning,
     StrategyComparisonReport,
@@ -64,6 +70,7 @@ __all__ = [
     "AnalysisRequest",
     "AnalystOutcome",
     "AnalystOutcomeStatus",
+    "CandidateLifecycleEntry",
     "CandidateStatus",
     "ComparisonMismatchWarning",
     "ContextualThesisResponse",
@@ -77,6 +84,8 @@ __all__ = [
     "GridCandidateRecord",
     "GridSearchBudget",
     "GridSearchReport",
+    "HypothesisRegistry",
+    "HypothesisStatus",
     "InMemoryExperimentLedger",
     "LedgerClaimCategory",
     "MockContextAnalyst",
@@ -86,6 +95,7 @@ __all__ = [
     "ScenarioTriad",
     "SensitivityCell",
     "SensitivityReport",
+    "StrategyCandidateProposal",
     "StrategyComparisonReport",
     "StrategyComparisonRow",
     "WalkForwardFoldResult",
