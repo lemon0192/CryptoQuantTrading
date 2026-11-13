@@ -32,6 +32,12 @@ from cryptoquanttrading.core.research.grid_search import (
     GridSearchReport,
     run_bounded_grid_search,
 )
+from cryptoquanttrading.core.research.scenarios import (
+    ForecastRevisionLog,
+    RevisionEntry,
+    ScenarioPlanner,
+    ScenarioTriad,
+)
 from cryptoquanttrading.core.research.validation import (
     SensitivityCell,
     SensitivityReport,
@@ -54,6 +60,10 @@ __all__ = [
     "GridSearchReport",
     "InMemoryExperimentLedger",
     "LedgerClaimCategory",
+    "RevisionEntry",
+    "ScenarioPlanner",
+    "ScenarioTriad",
+    "ForecastRevisionLog",
     "SensitivityCell",
     "SensitivityReport",
     "StrategyComparisonReport",
