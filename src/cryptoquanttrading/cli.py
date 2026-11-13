@@ -21,7 +21,7 @@ from cryptoquanttrading.domain.models import (
     MarketKind,
     Timeframe,
 )
-from cryptoquanttrading.errors import CQTError, ValidationError
+from cryptoquanttrading.errors import ConfigError, CQTError, ValidationError
 from cryptoquanttrading.logging_config import configure_logging
 
 
@@ -35,9 +35,10 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 7,
+        "phase": 8,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
+        "pyside6_available": importlib.util.find_spec("PySide6") is not None,
         "live_trading_enabled": False,
     }
 
@@ -64,7 +65,7 @@ def _range_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-7")
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-8")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
     doctor = actions.add_parser("doctor", help="Validate environment without creating files")
@@ -134,6 +135,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
     )
     rep.add_argument("--json", action="store_true")
+    ui_cmd = actions.add_parser("ui", help="Launch PySide6/QML desktop research UI")
+    ui_cmd.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Verify QML load and exit cleanly without interactive loop",
+    )
     return parser
 
 
@@ -168,6 +175,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report["initialized"] = True
             _format(report, args.json)
             return 0 if report["python_supported"] else 2
+
+        if args.command == "ui":
+            try:
+                from cryptoquanttrading.ui.bridge import launch_ui
+            except ImportError as exc:
+                raise ConfigError(
+                    "UI extra not installed. Run `pip install -e .[ui]` to install PySide6-Essentials."
+                ) from exc
+            return launch_ui(config, smoke_test=bool(args.smoke))
 
         from cryptoquanttrading.storage.catalog import SQLiteCatalog
 

@@ -62,8 +62,14 @@ def decimal_pow(base: Decimal, exponent: Decimal) -> Decimal:
 
 
 def _trim_trailing_zeros(value: Decimal) -> Decimal:
-    quantized = value.quantize(_QUANTIZE_TOLERANCE)
-    normalized = quantized.normalize()
+    with localcontext() as ctx:
+        ctx.prec = _PRECISION_DIGITS
+        try:
+            quantized = value.quantize(_QUANTIZE_TOLERANCE)
+        except InvalidOperation:
+            normalized = value.normalize()
+        else:
+            normalized = quantized.normalize()
     if normalized == _ZERO:
         return _ZERO
     return normalized

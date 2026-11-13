@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cryptoquanttrading"
-version = "0.7.0"
-description = "Local-first cryptocurrency quantitative research platform (Phases 0-7)"
+version = "0.8.0"
+description = "Local-first cryptocurrency quantitative research platform (Phases 0-8)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary - All Rights Reserved" }
@@ -22,12 +22,16 @@ dependencies = ["pyarrow>=18,<24", "duckdb>=1.2,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<10", "ruff>=0.11,<1"]
+ui = ["PySide6-Essentials>=6.8,<7"]
 
 [project.scripts]
 cqt = "cryptoquanttrading.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"cryptoquanttrading.ui" = ["qml/*.qml", "qml/**/*.qml", "qml/qmldir"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"

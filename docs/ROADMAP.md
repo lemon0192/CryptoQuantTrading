@@ -1,4 +1,4 @@
-# ROADMAP — 구현 상태 (Phase 0–7 완료 · v0.7.0)
+# ROADMAP — 구현 상태 (Phase 0–8 완료 · v0.8.0)
 
 | Phase | 범위 | Exit Gate |
 |---|---|---|
@@ -10,9 +10,9 @@
 | **5 (done; v0.5.0)** | 누적/연환산 수익률, MDD·회복기간, Sharpe/Sortino/Calmar, 거래통계·비용 전/후 성과, JSON/CSV 스트레스 보고서(`cqt report`), 예측 Brier/보정/기권율·기준선 평가 | 수작업 검산 일치 · N/A+사유 표기 · 원장 대사 일치 · 미래 평가 레이블 차단 |
 | **6 (done; v0.6.0)** | 연구 실험실·맥락 추론 AI (`ExperimentSpec`/Append-Only 원장, 공정 비교, Grid Search, Walk-Forward/홀드아웃, `EvidenceLedger`, `ScenarioPlanner`/Revision, `AIContextAnalyst`/선택형 로컬 LLM, 격리된 `HypothesisRegistry`) | 동일 입력 재현 · OOS/홀드아웃 보존 · 엄격 리플레이 출처 검증 · 오류/충돌 시 `WAIT` 기권 · 수동 승인 전 후보 격리 |
 | **7 (done; v0.7.0)** | 과거 리플레이·AI 자율 가상매매 (`ReplayClock`/`ObservationGate`, 블라인드 리플레이, `PaperExecutionSession`, `ForwardPaperEngine`/`PaperStore`, `AIStrategyCoordinator`, `RiskGate`, 3-Arm 비교 벤치마크, 타임아웃/JSON/프롬프트 인젝션 `WAIT` 방어) | 미래 정보 누출 0 · 실주문 경로 0 · AI 장애/오염 시 안전 `WAIT` |
-| 8 | PySide6/QML UI, 워커/취소/에러 상태 | UI 종료·취소 중 데이터 손상 없음 |
+| **8 (done; v0.8.0)** | PySide6/QML Windows 연구 워크스테이션 (`P8-A` ~ `P8-G`: 워커 격리/취소, 데이터 카탈로그, 백테스트 패리티, GPU SceneGraph 차트/LTTB, 실험·근거·리비전·내보내기, 블라인드 리플레이 축 격리, 모의투자·`RiskGate` 모니터, `cqt ui --smoke`) | 워커 취소 무결성 · 원장/차트/백테스트 패리티 · 미래 축 누출 0 · 실주문 컨트롤 0 |
 | 9 | 회귀/부하/배포 검수, Windows 패키지 | 깨끗한 환경에서 설치·재현 |
 
 **MVP에서는 실주문을 제출하지 않는다.**
 
-Phase 7(`P7-A` ~ `P7-H`, `v0.7.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE7_ACCEPTANCE.md](./PHASE7_ACCEPTANCE.md) 및 [ADR-0008](./decisions/0008-phase7-blind-replay-and-paper-trading.md)를 참고하십시오. 다음 단계는 Phase 8(`P8-A` ~ `P8-H` — 데이터 카탈로그 UI & 차트)입니다.
+Phase 8(`P8-A` ~ `P8-G`, `v0.8.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE8_ACCEPTANCE.md](./PHASE8_ACCEPTANCE.md) 및 [ADR-0009](./decisions/0009-phase8-pyside6-qml-research-ui.md)를 참고하십시오. 다음 단계는 Phase 9(회귀/부하/배포 검수 및 Windows 패키징)입니다.
