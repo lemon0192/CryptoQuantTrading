@@ -9,6 +9,12 @@ from cryptoquanttrading.core.research.comparison import (
     compare_experiment_records,
     run_fair_strategy_comparison,
 )
+from cryptoquanttrading.core.research.evidence import (
+    EvidenceLedger,
+    EvidenceRecord,
+    ExcludedEvidenceRecord,
+    LedgerClaimCategory,
+)
 from cryptoquanttrading.core.research.experiments import (
     ExperimentRecord,
     ExperimentSpec,
@@ -38,12 +44,16 @@ from cryptoquanttrading.core.research.validation import (
 __all__ = [
     "CandidateStatus",
     "ComparisonMismatchWarning",
+    "EvidenceLedger",
+    "EvidenceRecord",
+    "ExcludedEvidenceRecord",
     "ExperimentRecord",
     "ExperimentSpec",
     "GridCandidateRecord",
     "GridSearchBudget",
     "GridSearchReport",
     "InMemoryExperimentLedger",
+    "LedgerClaimCategory",
     "SensitivityCell",
     "SensitivityReport",
     "StrategyComparisonReport",
