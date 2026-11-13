@@ -1,4 +1,4 @@
-# ROADMAP — 구현 상태 (Phase 0–6 완료 · v0.6.0)
+# ROADMAP — 구현 상태 (Phase 0–7 완료 · v0.7.0)
 
 | Phase | 범위 | Exit Gate |
 |---|---|---|
@@ -9,10 +9,10 @@
 | **4 (done; v0.4.0)** | T+1 시가 체결, 현물 Long/Flat 원장, 수수료/슬리피지/로트, `cqt backtest` CLI, 주입형 `MarketClock` & `advance_one_bar` | 수작업 Golden 검산 · 장부 대사 불일치 0 · 증분/배치 동등성 |
 | **5 (done; v0.5.0)** | 누적/연환산 수익률, MDD·회복기간, Sharpe/Sortino/Calmar, 거래통계·비용 전/후 성과, JSON/CSV 스트레스 보고서(`cqt report`), 예측 Brier/보정/기권율·기준선 평가 | 수작업 검산 일치 · N/A+사유 표기 · 원장 대사 일치 · 미래 평가 레이블 차단 |
 | **6 (done; v0.6.0)** | 연구 실험실·맥락 추론 AI (`ExperimentSpec`/Append-Only 원장, 공정 비교, Grid Search, Walk-Forward/홀드아웃, `EvidenceLedger`, `ScenarioPlanner`/Revision, `AIContextAnalyst`/선택형 로컬 LLM, 격리된 `HypothesisRegistry`) | 동일 입력 재현 · OOS/홀드아웃 보존 · 엄격 리플레이 출처 검증 · 오류/충돌 시 `WAIT` 기권 · 수동 승인 전 후보 격리 |
-| 7 | 과거 리플레이·AI 자율 가상매매 (ReplayClock, Forward Paper, AIStrategyCoordinator, RiskGate) | 미래 정보 누출 0 · 실주문 경로 0 |
+| **7 (done; v0.7.0)** | 과거 리플레이·AI 자율 가상매매 (`ReplayClock`/`ObservationGate`, 블라인드 리플레이, `PaperExecutionSession`, `ForwardPaperEngine`/`PaperStore`, `AIStrategyCoordinator`, `RiskGate`, 3-Arm 비교 벤치마크, 타임아웃/JSON/프롬프트 인젝션 `WAIT` 방어) | 미래 정보 누출 0 · 실주문 경로 0 · AI 장애/오염 시 안전 `WAIT` |
 | 8 | PySide6/QML UI, 워커/취소/에러 상태 | UI 종료·취소 중 데이터 손상 없음 |
 | 9 | 회귀/부하/배포 검수, Windows 패키지 | 깨끗한 환경에서 설치·재현 |
 
 **MVP에서는 실주문을 제출하지 않는다.**
 
-Phase 6(`P6-A` ~ `P6-H`, `v0.6.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE6_ACCEPTANCE.md](./PHASE6_ACCEPTANCE.md) 및 [ADR-0007](./decisions/0007-phase6-research-lab-and-ai-context.md)를 참고하십시오. 다음 단계는 Phase 7(`P7-A` ~ `P7-E` — 과거 리플레이·AI 자율 가상매매, 자율성 Level 2)입니다.
+Phase 7(`P7-A` ~ `P7-H`, `v0.7.0`)까지 완료했습니다. 상세 검수 내역은 [PHASE7_ACCEPTANCE.md](./PHASE7_ACCEPTANCE.md) 및 [ADR-0008](./decisions/0008-phase7-blind-replay-and-paper-trading.md)를 참고하십시오. 다음 단계는 Phase 8(`P8-A` ~ `P8-H` — 데이터 카탈로그 UI & 차트)입니다.
