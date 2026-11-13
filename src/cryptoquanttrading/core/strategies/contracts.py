@@ -190,9 +190,15 @@ class Observation:
         compare=False,
         kw_only=True,
     )
+    _session_cache: dict[object, object] | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        kw_only=True,
+    )
 
     def __post_init__(self) -> None:
-        if self._prevalidated_gaps is not None:
+        if self._prevalidated_gaps is not None or self._session_cache is not None:
             raise ValidationError("_prevalidated_gaps is reserved for verified sequential replay")
         if not isinstance(self.market, Market):
             raise ValidationError("observation.market must be a Market")
@@ -285,6 +291,7 @@ class Observation:
         observed_proxy: Mapping[datetime, datetime],
         snapshot_id: str | None,
         prevalidated_gaps: int,
+        session_cache: dict[object, object] | None = None,
     ) -> Observation:
         """Internal O(1) builder for sequences validated bar-by-bar by BacktestSession."""
         _utc_aware(as_of, "as_of")
@@ -297,6 +304,7 @@ class Observation:
         object.__setattr__(obj, "observed_at_by_open_time", observed_proxy)
         object.__setattr__(obj, "snapshot_id", snapshot_id)
         object.__setattr__(obj, "_prevalidated_gaps", prevalidated_gaps)
+        object.__setattr__(obj, "_session_cache", session_cache)
         return obj
 
     @property

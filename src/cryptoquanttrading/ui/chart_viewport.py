@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -183,6 +184,17 @@ def _pad_bounds(low: float, high: float) -> tuple[float, float]:
     return low - margin, high + margin
 
 
+def _nearest_ms_index(ms_points: Sequence[int], target_ms: int) -> int:
+    """Return index of nearest timestamp using O(log M) binary search with lower-index tie break."""
+    hi = bisect_left(ms_points, target_ms)
+    if hi <= 0:
+        return 0
+    if hi >= len(ms_points):
+        return len(ms_points) - 1
+    lo = hi - 1
+    return lo if (target_ms - ms_points[lo]) <= (ms_points[hi] - target_ms) else hi
+
+
 def build_chart_frame(
     candles: Sequence[Candle],
     *,
@@ -193,6 +205,7 @@ def build_chart_frame(
     window_end: int | None = None,
     max_bars: int = 240,
     visible_until: datetime | None = None,
+    _skip_summary_metrics: bool = False,
 ) -> ChartFrame:
     """Slice strictly visible causal range, compute isolated axis bounds, and downsample cleanly.
 
@@ -200,7 +213,12 @@ def build_chart_frame(
     are stripped BEFORE calculating `min_price`/`max_price`/`min_equity`/`max_equity`,
     preventing any visual axis-scale future leak (P8-F).
     """
-    ordered_candles = tuple(sorted(candles, key=lambda c: c.open_time))
+    if len(candles) <= 1 or all(
+        candles[idx].open_time <= candles[idx + 1].open_time for idx in range(len(candles) - 1)
+    ):
+        ordered_candles = tuple(candles) if not isinstance(candles, tuple) else candles
+    else:
+        ordered_candles = tuple(sorted(candles, key=lambda c: c.open_time))
     if visible_until is not None:
         ordered_candles = tuple(c for c in ordered_candles if c.close_time <= visible_until)
 
@@ -249,14 +267,7 @@ def build_chart_frame(
                 continue
             f_ms = _to_ms(fill.executed_at)
             if win_first_ms <= f_ms <= win_last_ms:
-                # Find closest downsampled bar position cleanly
-                pos = max(
-                    0,
-                    min(
-                        len(ms_points) - 1,
-                        min(range(len(ms_points)), key=lambda idx: abs(ms_points[idx] - f_ms)),
-                    ),
-                )
+                pos = _nearest_ms_index(ms_points, f_ms)
                 markers.append(
                     RenderMarker(
                         bar_pos=pos,
@@ -270,11 +281,11 @@ def build_chart_frame(
                     )
                 )
 
-    filtered_eq = [
-        pt
-        for pt in equity_curve
-        if visible_until is None or pt.timestamp <= visible_until
-    ]
+    filtered_eq = (
+        equity_curve
+        if visible_until is None
+        else [pt for pt in equity_curve if pt.timestamp <= visible_until]
+    )
     eq_slice = filtered_eq[start_idx:end_idx] if len(filtered_eq) >= total else filtered_eq
     raw_eq = [
         RenderPoint(
@@ -294,18 +305,19 @@ def build_chart_frame(
     else:
         eq_lo, eq_hi = 0.0, 1.0
 
-    filtered_dd = [
-        (ts, val)
-        for ts, val in drawdown_series
-        if visible_until is None or ts <= visible_until
-    ]
+    filtered_dd = (
+        drawdown_series
+        if visible_until is None
+        else [(ts, val) for ts, val in drawdown_series if ts <= visible_until]
+    )
     dd_slice = filtered_dd[start_idx:end_idx] if len(filtered_dd) >= total else filtered_dd
+    hundred_dec = Decimal("100")
     raw_dd = [
         RenderPoint(
             x_pos=idx,
             timestamp_ms=_to_ms(ts),
-            value_f=float(val * Decimal("100")),
-            exact_text=f"{(val * Decimal('100')):.2f}%",
+            value_f=float(val * hundred_dec),
+            exact_text=f"{(val * hundred_dec):.2f}%",
         )
         for idx, (ts, val) in enumerate(dd_slice)
     ]
@@ -313,12 +325,16 @@ def build_chart_frame(
     max_dd_pct = max((p.value_f for p in down_dd), default=0.0)
 
     latest_eq_str = str(filtered_eq[-1].equity) if filtered_eq else "-"
-    if filtered_eq and filtered_eq[0].equity > Decimal("0"):
-        cum_pct = ((filtered_eq[-1].equity / filtered_eq[0].equity) - Decimal("1")) * Decimal("100")
-        cum_str = f"{cum_pct:.2f}%"
-    else:
+    if _skip_summary_metrics:
         cum_str = "-"
-    mdd_full = max((val * Decimal("100") for _, val in filtered_dd), default=Decimal("0"))
+        mdd_full = Decimal("0")
+    else:
+        if filtered_eq and filtered_eq[0].equity > Decimal("0"):
+            cum_pct = ((filtered_eq[-1].equity / filtered_eq[0].equity) - Decimal("1")) * hundred_dec
+            cum_str = f"{cum_pct:.2f}%"
+        else:
+            cum_str = "-"
+        mdd_full = max((val for _, val in filtered_dd), default=Decimal("0")) * hundred_dec
 
     return ChartFrame(
         total_bars_available=total,
@@ -358,6 +374,7 @@ def frame_from_backtest_output(
         window_start=window_start,
         window_end=window_end,
         max_bars=max_bars,
+        _skip_summary_metrics=True,
     )
     exact_ret = f"{(output.report.returns.cumulative_return * Decimal('100')):.2f}%"
     exact_mdd = f"{(output.report.drawdown.max_drawdown * Decimal('100')):.2f}%"

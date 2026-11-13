@@ -358,11 +358,17 @@ class ChartsController(QObject):
         )
         self._push_frame()
 
+    _MAX_RETAINED_RUNS = 16
+
     def register_run(self, output: BacktestRunOutput) -> None:
         """Register completed BacktestRunOutput, update comparison table, and plot."""
         self._runs[output.run_id] = output
         if output.run_id not in self._run_order:
             self._run_order.append(output.run_id)
+        while len(self._run_order) > self._MAX_RETAINED_RUNS:
+            evicted_id = self._run_order.pop(0)
+            if evicted_id != output.run_id:
+                self._runs.pop(evicted_id, None)
         ordered_runs = [self._runs[rid] for rid in self._run_order]
         rows, warns = build_strategy_comparison_rows(ordered_runs)
         self._comparison_rows = rows

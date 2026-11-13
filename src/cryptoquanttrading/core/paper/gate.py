@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from types import MappingProxyType
 
 from cryptoquanttrading.core.backtest.clock import MarketClock
 from cryptoquanttrading.core.indicators import GapPolicy, sma
@@ -148,7 +150,36 @@ class ObservationGate:
         self._evidence_ledger = evidence_ledger if evidence_ledger is not None else EvidenceLedger()
         self._mode = availability_mode
         self._observed_map = clean_obs
+        self._observed_proxy: Mapping[datetime, datetime] = MappingProxyType(clean_obs)
         self._snapshot_id = snapshot_id
+
+        # Precompute availability timestamps and cumulative timeframe gaps once for O(log N) gate slicing.
+        tf_dur = timeframe.duration
+        release_times: list[datetime | None] = []
+        monotonic_nonnull: list[datetime] = []
+        monotonic_ok = True
+        cum_gaps: list[int] = []
+        gap_acc = 0
+        for idx, c in enumerate(ordered):
+            if idx > 0 and (c.open_time - ordered[idx - 1].open_time) > tf_dur:
+                gap_acc += 1
+            cum_gaps.append(gap_acc)
+            obs_t = clean_obs.get(c.open_time)
+            avail = effective_available_at(c, mode=availability_mode, observed_at=obs_t)
+            if avail is None:
+                release_times.append(None)
+                monotonic_ok = False
+            else:
+                rel_t = max(avail, c.close_time)
+                release_times.append(rel_t)
+                if monotonic_ok:
+                    if monotonic_nonnull and rel_t < monotonic_nonnull[-1]:
+                        monotonic_ok = False
+                    else:
+                        monotonic_nonnull.append(rel_t)
+        self._release_times = tuple(release_times)
+        self._release_monotonic_times = tuple(monotonic_nonnull) if monotonic_ok else None
+        self._cum_gaps = tuple(cum_gaps)
 
         start_time = initial_clock if initial_clock is not None else ordered[0].open_time
         self._clock = ReplayClock(start_time, total_steps=len(ordered))
@@ -186,16 +217,22 @@ class ObservationGate:
             )
         return target
 
+    def _visible_prefix_count(self, target: datetime) -> int | None:
+        if self._release_monotonic_times is None:
+            return None
+        return bisect_right(self._release_monotonic_times, target)
+
     def visible_candles(self, as_of: datetime | None = None) -> tuple[Candle, ...]:
         """Return only candles whose point-in-time availability is <= `as_of`."""
         target = self._check_query_as_of(as_of)
-        revealed: list[Candle] = []
-        for c in self._hidden_candles:
-            obs_t = self._observed_map.get(c.open_time)
-            avail = effective_available_at(c, mode=self._mode, observed_at=obs_t)
-            if avail is not None and avail <= target and c.close_time <= target:
-                revealed.append(c)
-        return tuple(revealed)
+        prefix_count = self._visible_prefix_count(target)
+        if prefix_count is not None:
+            return self._hidden_candles[:prefix_count]
+        return tuple(
+            c
+            for c, rel_t in zip(self._hidden_candles, self._release_times, strict=True)
+            if rel_t is not None and rel_t <= target
+        )
 
     def visible_evidence(self, as_of: datetime | None = None) -> tuple[EvidenceRecord, ...]:
         """Return strictly admissible evidence <= `as_of`."""
@@ -209,15 +246,29 @@ class ObservationGate:
         cached = self._observation_cache.get(key)
         if cached is not None:
             return cached
-        obs = Observation.slice_available(
-            market=self._market,
-            timeframe=self._timeframe,
-            as_of=target,
-            candles=self.visible_candles(target),
-            availability_mode=self._mode,
-            observed_at_by_open_time=self._observed_map,
-            snapshot_id=self._snapshot_id,
-        )
+        prefix_count = self._visible_prefix_count(target)
+        if prefix_count is not None:
+            gaps = self._cum_gaps[prefix_count - 1] if prefix_count > 0 else 0
+            obs = Observation._from_verified_sequence(
+                market=self._market,
+                timeframe=self._timeframe,
+                as_of=target,
+                candles=self._hidden_candles[:prefix_count],
+                availability_mode=self._mode,
+                observed_proxy=self._observed_proxy,
+                snapshot_id=self._snapshot_id,
+                prevalidated_gaps=gaps,
+            )
+        else:
+            obs = Observation.slice_available(
+                market=self._market,
+                timeframe=self._timeframe,
+                as_of=target,
+                candles=self.visible_candles(target),
+                availability_mode=self._mode,
+                observed_at_by_open_time=self._observed_map,
+                snapshot_id=self._snapshot_id,
+            )
         self._observation_cache[key] = obs
         return obs
 
@@ -228,8 +279,20 @@ class ObservationGate:
         if cache_key in self._indicator_cache:
             return self._indicator_cache[cache_key]
         obs = self.observation(target)
-        if len(obs.candles) < period:
-            val: Decimal | None = None
+        pre_gaps = getattr(obs, "_prevalidated_gaps", None)
+        if (
+            isinstance(period, int)
+            and not isinstance(period, bool)
+            and period > 0
+            and pre_gaps == 0
+        ):
+            if len(obs.candles) < period:
+                val: Decimal | None = None
+            else:
+                window = obs.candles[-period:]
+                val = sum((c.close for c in window), start=Decimal("0")) / Decimal(period)
+        elif len(obs.candles) < period and pre_gaps is None:
+            val = None
         else:
             val, _status = sma(
                 obs.candles,

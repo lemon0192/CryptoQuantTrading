@@ -60,6 +60,17 @@ def _map_y(val: float, low: float, high: float, height: float) -> float:
     return _PAD_Y + usable_h * (1.0 - max(0.0, min(1.0, ratio)))
 
 
+_POINT2D_ATTRIBUTES: QSGGeometry.AttributeSet | None = None
+
+
+def _point2d_attributes() -> QSGGeometry.AttributeSet:
+    """Return a cached module-level Point2D AttributeSet so C++ QSGGeometry never sees a dangling pointer."""
+    global _POINT2D_ATTRIBUTES
+    if _POINT2D_ATTRIBUTES is None:
+        _POINT2D_ATTRIBUTES = QSGGeometry.defaultAttributes_Point2D()
+    return _POINT2D_ATTRIBUTES
+
+
 def _sync_triangle_child(
     child: QSGGeometryNode,
     vertices: list[tuple[float, float]],
@@ -68,14 +79,21 @@ def _sync_triangle_child(
     count = len(vertices)
     alloc_count = count if count >= 3 else 3
     geometry = child.geometry()
-    geometry.allocate(alloc_count)
-    pts = geometry.vertexDataAsPoint2D()
+    if geometry.vertexCount() != alloc_count:
+        geometry.allocate(alloc_count)
+    point_cls = QSGGeometry.Point2D
+    pts: list[QSGGeometry.Point2D] = []
     if count >= 3:
-        for idx, (px, py) in enumerate(vertices):
-            pts[idx].set(px, py)
+        for px, py in vertices:
+            pt = point_cls()
+            pt.set(px, py)
+            pts.append(pt)
     else:
-        for idx in range(3):
-            pts[idx].set(0.0, 0.0)
+        for _ in range(3):
+            pt = point_cls()
+            pt.set(0.0, 0.0)
+            pts.append(pt)
+    geometry.setVertexDataAsPoint2D(pts)
     material = child.material()
     material.setColor(color)
     child.markDirty(QSGNode.DirtyStateBit.DirtyGeometry | QSGNode.DirtyStateBit.DirtyMaterial)
@@ -83,7 +101,7 @@ def _sync_triangle_child(
 
 def _new_triangle_node(color: QColor) -> QSGGeometryNode:
     node = QSGGeometryNode()
-    geom = QSGGeometry(QSGGeometry.defaultAttributes_Point2D(), 3)
+    geom = QSGGeometry(_point2d_attributes(), 3)
     geom.setDrawingMode(QSGGeometry.DrawingMode.DrawTriangles)
     node.setGeometry(geom)
     node.setFlag(QSGNode.Flag.OwnsGeometry, True)
@@ -110,6 +128,7 @@ class FinancialPlotItem(QQuickItem):
         self._buy_marker_color = QColor("#00E5FF")
         self._sell_marker_color = QColor("#FFD400")
         self._frame: ChartFrame | None = None
+        self._sg_root: QSGNode | None = None
         self._sg_children: tuple[QSGGeometryNode, QSGGeometryNode, QSGGeometryNode, QSGGeometryNode] | None = None
 
     @Property(str, notify=plotKindChanged)
@@ -229,6 +248,8 @@ class FinancialPlotItem(QQuickItem):
         h = self.height()
         frame = self._frame
         if w <= 2.0 or h <= 2.0 or frame is None:
+            self._sg_root = None
+            self._sg_children = None
             return None
 
         root = old_node
@@ -238,13 +259,15 @@ class FinancialPlotItem(QQuickItem):
             n1 = _new_triangle_node(self._negative_color)
             n2 = _new_triangle_node(self._buy_marker_color)
             n3 = _new_triangle_node(self._sell_marker_color)
-            # Retain Python references so Shiboken keeps C++ child nodes alive while attached.
+            # Retain Python references so Shiboken keeps C++ nodes alive while attached.
+            self._sg_root = root
             self._sg_children = (n0, n1, n2, n3)
             root.appendChildNode(n0)
             root.appendChildNode(n1)
             root.appendChildNode(n2)
             root.appendChildNode(n3)
         else:
+            self._sg_root = root
             n0, n1, n2, n3 = self._sg_children
 
         usable_w = max(1.0, w - 2.0 * _PAD_X)

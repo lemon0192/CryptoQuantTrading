@@ -161,6 +161,19 @@ def test_financial_plot_item_scenegraph_and_lookup_no_rebuild(tmp_path: Path) ->
         assert item.renderedBarCount == 8
         info = item.lookupAtX(320.0)
         assert info["valid"] is True
+        # Verify vertices are actually written into C++ QSGGeometry (not dropped via copy mutation).
+        first_child = root.firstChild()
+        assert first_child is not None
+        geom = first_child.geometry()
+        pts = geom.vertexDataAsPoint2D()
+        assert len(pts) >= 3
+        assert any(0.0 < pt.x <= 640.0 and 0.0 <= pt.y <= 280.0 for pt in pts)
+
+        # Collapsing size clears cached SG nodes cleanly and re-rendering recreates them safely.
+        assert _render_item_once(item, 0.0, 0.0) is None
+        root2 = _render_item_once(item, 640.0, 280.0)
+        assert root2 is not None
+        assert root2.childCount() == 4
 
 
 def test_qml_charts_view_zoom_pan_run_switch_and_comparison(tmp_path: Path) -> None:
