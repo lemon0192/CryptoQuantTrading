@@ -1,0 +1,474 @@
+"""PySide6 QML controller bridge and non-blocking Qt signal marshalling (P8-A)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Property, QCoreApplication, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuickControls2 import QQuickStyle
+
+from cryptoquanttrading.config import AppConfig
+from cryptoquanttrading.errors import StorageError, ValidationError
+from cryptoquanttrading.ui.design_system import (
+    DEFAULT_KEYBOARD_SHORTCUTS,
+    MAX_FONT_SCALE,
+    MIN_FONT_SCALE,
+    ThemeVariant,
+    UIStatusKind,
+    UIStatusState,
+    WorkspaceTab,
+    theme_for_variant,
+)
+from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
+from cryptoquanttrading.ui.workers import (
+    BackgroundTaskRunner,
+    WorkerProgress,
+    WorkerResult,
+    WorkerStatus,
+    WorkerTaskFn,
+)
+
+QML_DIR = Path(__file__).resolve().parent / "qml"
+
+
+class _WorkerDispatcher(QObject):
+    """Thread-safe Qt signal relay marshalling worker callbacks to GUI thread."""
+
+    progressReceived = Signal(object)
+    resultReceived = Signal(object, object, object)
+
+
+class ResearchAppController(QObject):
+    """QML-facing controller separating view state from background compute/storage."""
+
+    activeTabChanged = Signal()
+    settingsChanged = Signal()
+    statusChanged = Signal()
+    workerStateChanged = Signal()
+    settingsDialogRequested = Signal()
+
+    def __init__(
+        self,
+        *,
+        config: AppConfig | None = None,
+        settings_store: UISettingsStore | None = None,
+        task_runner: BackgroundTaskRunner | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._config = config if config is not None else AppConfig.from_env()
+        self._settings_store = (
+            settings_store
+            if settings_store is not None
+            else UISettingsStore(self._config.data_dir)
+        )
+        self._runner = (
+            task_runner if task_runner is not None else BackgroundTaskRunner(max_workers=2)
+        )
+        loaded, load_warning = self._settings_store.load_or_default()
+        self._settings: UISettings = loaded
+        self._status: UIStatusState = (
+            UIStatusState.error(
+                "Loaded default UI settings after read warning",
+                detail=load_warning,
+            )
+            if load_warning is not None
+            else UIStatusState.ready()
+        )
+        self._busy = False
+        self._progress_percent = 0
+        self._active_task_label = ""
+        self._active_task_id: str | None = None
+        self._settings_dirty = False
+        self._closed = False
+
+        self._dispatcher = _WorkerDispatcher(self)
+        self._dispatcher.progressReceived.connect(self._on_worker_progress)
+        self._dispatcher.resultReceived.connect(self._on_worker_result)
+
+    # ---- Immutable Safety Properties ----
+    @Property(bool, constant=True)
+    def liveTradingEnabled(self) -> bool:
+        return False
+
+    @Property(str, constant=True)
+    def simulationBannerText(self) -> str:
+        return "SIMULATION ONLY — READ-ONLY MARKET DATA · NO LIVE EXCHANGE ORDERS"
+
+    @Property(str, constant=True)
+    def dataDirPath(self) -> str:
+        return str(self._config.data_dir)
+
+    # ---- Navigation & Workspace Tabs ----
+    @Property(int, notify=activeTabChanged)
+    def activeTabIndex(self) -> int:
+        return self._settings.active_tab.index
+
+    @Property(str, notify=activeTabChanged)
+    def activeTabId(self) -> str:
+        return self._settings.active_tab.value
+
+    @Property("QVariantList", constant=True)
+    def workspaceTabs(self) -> list[dict[str, object]]:
+        return [
+            {
+                "id": tab.value,
+                "index": tab.index,
+                "label": tab.label,
+                "shortcut": tab.shortcut,
+                "description": tab.description,
+            }
+            for tab in WorkspaceTab
+        ]
+
+    @Property("QVariantList", constant=True)
+    def shortcutHints(self) -> list[dict[str, str]]:
+        return [s.as_dict() for s in DEFAULT_KEYBOARD_SHORTCUTS]
+
+    # ---- Theme & Accessibility ----
+    @Property(str, notify=settingsChanged)
+    def themeVariant(self) -> str:
+        return self._settings.theme_variant.value
+
+    @Property(bool, notify=settingsChanged)
+    def highContrast(self) -> bool:
+        return self._settings.high_contrast
+
+    @Property(float, notify=settingsChanged)
+    def fontScale(self) -> float:
+        return self._settings.font_scale
+
+    @Property(bool, notify=settingsChanged)
+    def reduceMotion(self) -> bool:
+        return self._settings.reduce_motion
+
+    @Property(bool, notify=settingsChanged)
+    def sidebarCollapsed(self) -> bool:
+        return self._settings.sidebar_collapsed
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def themeTokens(self) -> dict[str, object]:
+        return theme_for_variant(
+            self._settings.theme_variant,
+            font_scale=self._settings.font_scale,
+        ).as_dict()
+
+    # ---- Status & Async Worker Progress ----
+    @Property(str, notify=statusChanged)
+    def statusKind(self) -> str:
+        return self._status.kind.value
+
+    @Property(str, notify=statusChanged)
+    def statusMessage(self) -> str:
+        return self._status.message
+
+    @Property(str, notify=statusChanged)
+    def statusDetail(self) -> str:
+        return self._status.detail
+
+    @Property(bool, notify=statusChanged)
+    def statusRecoverable(self) -> bool:
+        return self._status.recoverable
+
+    @Property(bool, notify=workerStateChanged)
+    def busy(self) -> bool:
+        return self._busy
+
+    @Property(int, notify=workerStateChanged)
+    def progressPercent(self) -> int:
+        return self._progress_percent
+
+    @Property(str, notify=workerStateChanged)
+    def activeTaskLabel(self) -> str:
+        return self._active_task_label
+
+    @Property(bool, notify=workerStateChanged)
+    def hasError(self) -> bool:
+        return self._status.kind is UIStatusKind.ERROR
+
+    # ---- Slots Exposed to QML ----
+    def _update_settings(self, updated: UISettings, *, persist: bool = True) -> None:
+        self._settings = updated
+        if persist:
+            try:
+                self._settings_store.save(updated)
+                self._settings_dirty = False
+            except StorageError as exc:
+                self._settings_dirty = True
+                self._set_status(UIStatusState.error("Failed saving UI settings", detail=str(exc)))
+        self.settingsChanged.emit()
+
+    def _set_status(self, state: UIStatusState) -> None:
+        self._status = state
+        self.statusChanged.emit()
+
+    @Slot(int)
+    def selectTab(self, tab_index: int) -> None:
+        try:
+            tab = WorkspaceTab.from_index(int(tab_index))
+        except ValidationError as exc:
+            self._set_status(UIStatusState.error("Invalid workspace tab", detail=str(exc)))
+            return
+        if tab is self._settings.active_tab:
+            return
+        self._update_settings(
+            UISettings(
+                theme_variant=self._settings.theme_variant,
+                font_scale=self._settings.font_scale,
+                high_contrast=self._settings.high_contrast,
+                reduce_motion=self._settings.reduce_motion,
+                active_tab=tab,
+                sidebar_collapsed=self._settings.sidebar_collapsed,
+                simulation_only=True,
+            ),
+            persist=True,
+        )
+        self.activeTabChanged.emit()
+
+    @Slot(str)
+    def selectTabById(self, tab_id: str) -> None:
+        try:
+            tab = WorkspaceTab(tab_id)
+        except ValueError as exc:
+            self._set_status(UIStatusState.error("Unknown workspace tab", detail=str(exc)))
+            return
+        self.selectTab(tab.index)
+
+    @Slot(str)
+    def setThemeVariant(self, variant_name: str) -> None:
+        try:
+            variant = ThemeVariant(variant_name)
+        except ValueError as exc:
+            self._set_status(UIStatusState.error("Unsupported theme variant", detail=str(exc)))
+            return
+        self._update_settings(
+            UISettings(
+                theme_variant=variant,
+                font_scale=self._settings.font_scale,
+                high_contrast=variant is ThemeVariant.HIGH_CONTRAST,
+                reduce_motion=self._settings.reduce_motion,
+                active_tab=self._settings.active_tab,
+                sidebar_collapsed=self._settings.sidebar_collapsed,
+                simulation_only=True,
+            ),
+            persist=True,
+        )
+
+    @Slot()
+    def toggleHighContrast(self) -> None:
+        next_variant = (
+            ThemeVariant.DARK_SLATE
+            if self._settings.high_contrast
+            else ThemeVariant.HIGH_CONTRAST
+        )
+        self.setThemeVariant(next_variant.value)
+
+    @Slot(float)
+    def adjustFontScale(self, delta: float) -> None:
+        target = max(MIN_FONT_SCALE, min(MAX_FONT_SCALE, round(self._settings.font_scale + delta, 2)))
+        self.setFontScale(target)
+
+    @Slot(float)
+    def setFontScale(self, scale: float) -> None:
+        try:
+            updated = UISettings(
+                theme_variant=self._settings.theme_variant,
+                font_scale=float(scale),
+                high_contrast=self._settings.high_contrast,
+                reduce_motion=self._settings.reduce_motion,
+                active_tab=self._settings.active_tab,
+                sidebar_collapsed=self._settings.sidebar_collapsed,
+                simulation_only=True,
+            )
+        except ValidationError as exc:
+            self._set_status(UIStatusState.error("Invalid font scale", detail=str(exc)))
+            return
+        self._update_settings(updated, persist=True)
+
+    @Slot(bool)
+    def setReduceMotion(self, enabled: bool) -> None:
+        self._update_settings(
+            UISettings(
+                theme_variant=self._settings.theme_variant,
+                font_scale=self._settings.font_scale,
+                high_contrast=self._settings.high_contrast,
+                reduce_motion=bool(enabled),
+                active_tab=self._settings.active_tab,
+                sidebar_collapsed=self._settings.sidebar_collapsed,
+                simulation_only=True,
+            ),
+            persist=True,
+        )
+
+    @Slot(bool)
+    def setSidebarCollapsed(self, collapsed: bool) -> None:
+        self._update_settings(
+            UISettings(
+                theme_variant=self._settings.theme_variant,
+                font_scale=self._settings.font_scale,
+                high_contrast=self._settings.high_contrast,
+                reduce_motion=self._settings.reduce_motion,
+                active_tab=self._settings.active_tab,
+                sidebar_collapsed=bool(collapsed),
+                simulation_only=True,
+            ),
+            persist=True,
+        )
+
+    @Slot(str, str)
+    def reportError(self, message: str, detail: str = "") -> None:
+        self._set_status(UIStatusState.error(message, detail=detail))
+
+    @Slot()
+    def clearStatus(self) -> None:
+        self._set_status(UIStatusState.ready())
+
+    @Slot()
+    def cancelActiveTask(self) -> None:
+        if self._active_task_id is not None and self._runner.cancel(self._active_task_id):
+            self._set_status(UIStatusState.loading("Cancelling task cleanly...", detail=""))
+        elif self._status.kind is UIStatusKind.ERROR:
+            self.clearStatus()
+
+    def run_async_task(
+        self,
+        label: str,
+        fn: WorkerTaskFn,
+        *,
+        on_success: Callable[[Any], None] | None = None,
+        on_error: Callable[[WorkerResult], None] | None = None,
+    ) -> str:
+        """Schedule heavy work off the GUI thread and return `task_id`."""
+        self._busy = True
+        self._progress_percent = 0
+        self._active_task_label = label
+        self._set_status(UIStatusState.loading(label))
+        self.workerStateChanged.emit()
+
+        def _relay_progress(prog: WorkerProgress) -> None:
+            self._dispatcher.progressReceived.emit(prog)
+
+        def _relay_done(result: WorkerResult) -> None:
+            self._dispatcher.resultReceived.emit(result, on_success, on_error)
+
+        task_id = self._runner.submit(
+            label,
+            fn,
+            on_progress=_relay_progress,
+            on_done=_relay_done,
+        )
+        self._active_task_id = task_id
+        return task_id
+
+    @Slot(object)
+    def _on_worker_progress(self, progress: WorkerProgress) -> None:
+        if progress.task_id != self._active_task_id:
+            return
+        self._progress_percent = progress.percent
+        detail = progress.message or f"{progress.completed}/{progress.total}"
+        self._set_status(UIStatusState.loading(progress.label, detail=detail))
+        self.workerStateChanged.emit()
+
+    @Slot(object, object, object)
+    def _on_worker_result(
+        self,
+        result: WorkerResult,
+        on_success: Callable[[Any], None] | None,
+        on_error: Callable[[WorkerResult], None] | None,
+    ) -> None:
+        self._busy = False
+        self._active_task_id = None
+        self._active_task_label = ""
+        if result.status is WorkerStatus.SUCCEEDED:
+            self._progress_percent = 100
+            self._set_status(UIStatusState.ready(f"{result.label} completed"))
+            self.workerStateChanged.emit()
+            if on_success is not None:
+                on_success(result.value)
+            return
+
+        self._progress_percent = 0
+        if result.status is WorkerStatus.CANCELLED:
+            self._set_status(UIStatusState.cancelled(f"{result.label} cancelled"))
+        else:
+            self._set_status(
+                UIStatusState.error(
+                    f"{result.label} failed",
+                    detail=result.error_message or result.error_code or "unknown error",
+                )
+            )
+        self.workerStateChanged.emit()
+        if on_error is not None:
+            on_error(result)
+
+    @Slot()
+    def shutdown(self) -> None:
+        """Idempotently drain active worker tasks cleanly on exit."""
+        if self._closed:
+            return
+        self._closed = True
+        self._runner.shutdown(wait=True, cancel_running=True)
+
+
+def create_qml_engine(
+    *,
+    config: AppConfig | None = None,
+    settings_store: UISettingsStore | None = None,
+    controller: ResearchAppController | None = None,
+) -> tuple[QQmlApplicationEngine, ResearchAppController]:
+    """Instantiate QQmlApplicationEngine with Basic style and strict warning verification."""
+    if QGuiApplication.instance() is None:
+        raise ValidationError("QGuiApplication must be initialized before create_qml_engine")
+
+    QQuickStyle.setStyle("Basic")
+    ctrl = (
+        controller
+        if controller is not None
+        else ResearchAppController(config=config, settings_store=settings_store)
+    )
+    engine = QQmlApplicationEngine()
+    qml_errors: list[str] = []
+    engine.warnings.connect(lambda errs: qml_errors.extend(e.toString() for e in errs))
+    engine.rootContext().setContextProperty("appController", ctrl)
+
+    main_qml = QML_DIR / "Main.qml"
+    if not main_qml.exists():
+        ctrl.shutdown()
+        raise ValidationError(f"QML entry file missing: {main_qml}")
+    engine.load(QUrl.fromLocalFile(str(main_qml)))
+
+    if qml_errors or not engine.rootObjects():
+        ctrl.shutdown()
+        detail = "; ".join(qml_errors) if qml_errors else "rootObjects is empty"
+        raise RuntimeError(f"Failed loading QML UI: {detail}")
+
+    return engine, ctrl
+
+
+def launch_ui(config: AppConfig | None = None, *, smoke_test: bool = False) -> int:
+    """Launch desktop Qt Quick / QML workstation or execute headless smoke check."""
+    app = QGuiApplication.instance()
+    owns_app = False
+    if app is None:
+        app = QGuiApplication(["cryptoquanttrading-ui"])
+        owns_app = True
+
+    engine, ctrl = create_qml_engine(config=config)
+    app.aboutToQuit.connect(ctrl.shutdown)
+
+    if smoke_test:
+        QCoreApplication.processEvents()
+        ctrl.shutdown()
+        del engine
+        return 0
+
+    try:
+        if owns_app:
+            return int(app.exec())
+        return 0
+    finally:
+        ctrl.shutdown()

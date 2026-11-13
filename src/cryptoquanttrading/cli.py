@@ -21,7 +21,7 @@ from cryptoquanttrading.domain.models import (
     MarketKind,
     Timeframe,
 )
-from cryptoquanttrading.errors import CQTError, ValidationError
+from cryptoquanttrading.errors import ConfigError, CQTError, ValidationError
 from cryptoquanttrading.logging_config import configure_logging
 
 
@@ -134,6 +134,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
     )
     rep.add_argument("--json", action="store_true")
+    ui_cmd = actions.add_parser("ui", help="Launch PySide6/QML desktop research UI")
+    ui_cmd.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Verify QML load and exit cleanly without interactive loop",
+    )
     return parser
 
 
@@ -168,6 +174,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report["initialized"] = True
             _format(report, args.json)
             return 0 if report["python_supported"] else 2
+
+        if args.command == "ui":
+            try:
+                from cryptoquanttrading.ui.bridge import launch_ui
+            except ImportError as exc:
+                raise ConfigError(
+                    "UI extra not installed. Run `pip install -e .[ui]` to install PySide6-Essentials."
+                ) from exc
+            return launch_ui(config, smoke_test=bool(args.smoke))
 
         from cryptoquanttrading.storage.catalog import SQLiteCatalog
 
