@@ -1,7 +1,9 @@
 """Transport/Bybit API contract tests with a fake opener."""
 
 import json
+import ssl
 from datetime import timedelta
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
@@ -113,3 +115,59 @@ def test_bybit_rejects_futures_in_phase_1():
     with pytest.raises(ValidationError):
         source.fetch_candles(Market(Exchange.BYBIT, MarketKind.PERPETUAL, "BTCUSDT"),
                              TF, BASE, BASE + TF.duration)
+
+
+@pytest.mark.parametrize("status_code", [403, 451])
+def test_bybit_does_not_retry_regional_or_access_restriction(status_code):
+    sleeps = []
+    err = HTTPError("https://api.bybit.com", status_code, "restricted", {}, None)
+    source, urls = fake_source([err, bybit_response(0)], retry=3, delay=sleeps.append)
+    with pytest.raises(DataSourceError, match="regionally restricted"):
+        source.fetch_candles(MARKET, TF, BASE, BASE + TF.duration)
+    assert sleeps == []
+    assert len(urls) == 1
+
+
+def test_bybit_retries_incomplete_read_and_ssl_errors():
+    sleeps = []
+    source, urls = fake_source(
+        [IncompleteRead(b"partial"), ssl.SSLError("tls"), bybit_response(0)],
+        retry=2,
+        delay=sleeps.append,
+    )
+    assert len(source.fetch_candles(MARKET, TF, BASE, BASE + TF.duration)) == 1
+    assert sleeps == [1, 2]
+    assert len(urls) == 3
+
+
+def test_bybit_exhausted_network_retries_raises_data_source_error():
+    sleeps = []
+    source, urls = fake_source(
+        [URLError("down"), URLError("down"), URLError("down")],
+        retry=2,
+        delay=sleeps.append,
+    )
+    with pytest.raises(DataSourceError, match="after retries"):
+        source.fetch_candles(MARKET, TF, BASE, BASE + TF.duration)
+    assert sleeps == [1, 2]
+    assert len(urls) == 3
+
+
+def test_bybit_rejects_non_json_block_page():
+    class HtmlResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, _n):
+            return b"<html><body>403 Blocked</body></html>"
+
+    source = BybitKlineSource(
+        opener=lambda _req, *, timeout: HtmlResponse(),
+        clock=lambda: BASE + timedelta(days=8),
+        max_retries=0,
+    )
+    with pytest.raises(DataSourceError, match="invalid JSON"):
+        source.fetch_candles(MARKET, TF, BASE, BASE + TF.duration)

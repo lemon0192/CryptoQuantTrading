@@ -1,20 +1,22 @@
 import pytest
 
 from cryptoquanttrading.data.ingest import collect
+from cryptoquanttrading.errors import DataSourceError
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from phase12_helpers import BASE, MARKET, TF, batch, candle
 
 
 class FakeSource:
-    def __init__(self, *, fail_on_call=None, missing=frozenset()):
+    def __init__(self, *, fail_on_call=None, missing=frozenset(), fail_exc=None):
         self.fail_on_call = fail_on_call
         self.missing = missing
+        self.fail_exc = fail_exc
         self.calls = []
 
     def fetch_batch(self, market, timeframe, start, end):
-        self.calls.append((start,end))
+        self.calls.append((start, end))
         if len(self.calls) == self.fail_on_call:
-            raise RuntimeError('simulated network interruption')
+            raise (self.fail_exc or RuntimeError('simulated network interruption'))
         candles = [candle(i) for i in range(int((start - BASE) / TF.duration),
                                             int((end - BASE) / TF.duration))
                    if i not in self.missing]
@@ -69,3 +71,22 @@ def test_collect_progress_callback(tmp_path):
             BASE, BASE + TF.duration * 5, page_limit=2,
             on_window=lambda x,y: counts.append((x,y)))
     assert counts == [(1,3),(2,3),(3,3)]
+
+
+def test_collect_resumes_after_data_source_error(tmp_path):
+    catalog = SQLiteCatalog(tmp_path)
+    failing = FakeSource(
+        fail_on_call=2,
+        fail_exc=DataSourceError("Bybit HTTP error 403: access denied or regionally restricted"),
+    )
+    end = BASE + TF.duration * 4
+    with pytest.raises(DataSourceError, match="regionally restricted"):
+        collect(failing, catalog, MARKET, TF, BASE, end, page_limit=2)
+    assert catalog.count(MARKET, TF, BASE, end) == 2
+
+    resumed = FakeSource()
+    result = collect(resumed, catalog, MARKET, TF, BASE, end, page_limit=2)
+    assert result.skipped_complete_windows == 1
+    assert result.fetched_windows == 1
+    assert result.inserted_candles == 2
+    assert result.quality.complete
