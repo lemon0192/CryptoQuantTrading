@@ -34,6 +34,16 @@ from cryptoquanttrading.core.paper.gate import (
     ObservationGate,
     ReplayClock,
 )
+from cryptoquanttrading.core.paper.hardening import (
+    FailureAuditRecord,
+    FailureCategory,
+    PromptInjectionFinding,
+    ResilientCycleOutcome,
+    SanitizedEvidenceView,
+    detect_prompt_injection,
+    evaluate_resilient_paper_cycle,
+    sanitize_evidence_view,
+)
 from cryptoquanttrading.core.paper.risk_gate import (
     PortfolioRiskState,
     RiskDecision,
@@ -58,6 +68,8 @@ __all__ = [
     "CoordinatorMode",
     "DataOriginTrustTier",
     "DecisionProposal",
+    "FailureAuditRecord",
+    "FailureCategory",
     "ForwardDecisionFn",
     "ForwardDecisionRecord",
     "ForwardPaperCheckpoint",
@@ -71,11 +83,17 @@ __all__ = [
     "PaperExecutionSession",
     "PaperStepAudit",
     "PortfolioRiskState",
+    "PromptInjectionFinding",
     "ReplayClock",
+    "ResilientCycleOutcome",
     "RevealStepResult",
     "RiskDecision",
     "RiskGate",
     "RiskPolicyConfig",
     "RiskVerdictStatus",
+    "SanitizedEvidenceView",
+    "detect_prompt_injection",
+    "evaluate_resilient_paper_cycle",
     "run_controlled_replay_comparison",
+    "sanitize_evidence_view",
 ]
