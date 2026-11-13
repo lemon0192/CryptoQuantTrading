@@ -9,19 +9,124 @@ Item {
     readonly property var catalogCtrl: controller.catalog
     readonly property var theme: controller.themeTokens
 
+    function timeframeKoreanLabel(tf) {
+        if (tf === "1m") return "1분봉 (1m)"
+        if (tf === "5m") return "5분봉 (5m)"
+        if (tf === "15m") return "15분봉 (15m)"
+        if (tf === "1h") return "1시간봉 (1h)"
+        if (tf === "4h") return "4시간봉 (4h)"
+        if (tf === "1d") return "일봉 (1d)"
+        return tf || "-"
+    }
+
+    function formatUtcMs(msVal) {
+        var n = Number(msVal)
+        if (!isFinite(n) || n <= 0)
+            return String(msVal || "-")
+        var d = new Date(n)
+        var yyyy = d.getUTCFullYear()
+        var mm = String(d.getUTCMonth() + 1).padStart(2, "0")
+        var dd = String(d.getUTCDate()).padStart(2, "0")
+        var hh = String(d.getUTCHours()).padStart(2, "0")
+        var mi = String(d.getUTCMinutes()).padStart(2, "0")
+        return yyyy + "-" + mm + "-" + dd + " " + hh + ":" + mi
+    }
+
+    function applyRangePreset(days) {
+        var rng = catalogCtrl.presetUtcRange(days)
+        if (rng && rng.start && rng.end) {
+            startField.text = rng.start
+            endField.text = rng.end
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: theme.spacing_md
 
-        // ---- Data Collection & Quality Card ----
+        // ---- Data Collection & Quick Preset Bar ----
         Ui.CqtCard {
             Layout.fillWidth: true
             theme: viewRoot.theme
-            title: "시세 수집 및 스냅샷 생성"
-            subtitle: "거래소(Bybit 현물) 과거 캔들을 읽기 전용으로 내려받아 누락 봉 유무를 검증한 뒤 변경 불가능한 스냅샷으로 저장합니다."
+            title: "① 시세 데이터 수집 · 무결성 스냅샷"
+            subtitle: "인기 코인과 기간을 고르면 거래소(Bybit 현물) 과거 캔들을 내려받아 결측 검증 후 고정 스냅샷으로 보관합니다."
             badgeText: "보유 스냅샷 " + catalogCtrl.snapshots.length + "개"
             badgeBg: theme.accent_soft
             badgeFg: theme.accent
+
+            // Quick Preset Chips Row
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: theme.spacing_sm
+
+                Text {
+                    text: "빠른 종목:"
+                    color: theme.text_secondary
+                    font.family: theme.sans_font_family
+                    font.pixelSize: theme.weak_font_px
+                    font.bold: true
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    selected: symbolField.text.toUpperCase() === "BTCUSDT"
+                    text: "비트코인 (BTC)"
+                    onClicked: symbolField.text = "BTCUSDT"
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    selected: symbolField.text.toUpperCase() === "ETHUSDT"
+                    text: "이더리움 (ETH)"
+                    onClicked: symbolField.text = "ETHUSDT"
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    selected: symbolField.text.toUpperCase() === "SOLUSDT"
+                    text: "솔라나 (SOL)"
+                    onClicked: symbolField.text = "SOLUSDT"
+                }
+
+                Rectangle { width: 1; height: 20; color: theme.border_soft }
+
+                Text {
+                    text: "빠른 기간:"
+                    color: theme.text_secondary
+                    font.family: theme.sans_font_family
+                    font.pixelSize: theme.weak_font_px
+                    font.bold: true
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    text: "최근 7일"
+                    helpText: "최근 7일간의 UTC 구간을 자동 입력합니다"
+                    onClicked: viewRoot.applyRangePreset(7)
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    text: "최근 30일"
+                    helpText: "최근 30일간의 UTC 구간을 자동 입력합니다"
+                    onClicked: viewRoot.applyRangePreset(30)
+                }
+
+                Ui.CqtStepFlowChip {
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    text: "최근 90일"
+                    helpText: "최근 90일간의 UTC 구간을 자동 입력합니다"
+                    onClicked: viewRoot.applyRangePreset(90)
+                }
+
+                Item { Layout.fillWidth: true }
+            }
 
             GridLayout {
                 Layout.fillWidth: true
@@ -30,25 +135,25 @@ Item {
                 rowSpacing: theme.spacing_xs
 
                 Text {
-                    text: "종목 심볼 (예: BTCUSDT)"
+                    text: "종목 티커"
                     color: theme.text_secondary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.help_font_px
                 }
                 Text {
-                    text: "봉 간격 (Timeframe)"
+                    text: "봉 간격 (캔들 단위)"
                     color: theme.text_secondary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.help_font_px
                 }
                 Text {
-                    text: "시작 시각 (UTC ISO 형식)"
+                    text: "시작 시각 (UTC)"
                     color: theme.text_secondary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.help_font_px
                 }
                 Text {
-                    text: "종료 시각 (UTC ISO 형식)"
+                    text: "종료 시각 (UTC)"
                     color: theme.text_secondary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.help_font_px
@@ -61,7 +166,7 @@ Item {
                     theme: viewRoot.theme
                     text: "BTCUSDT"
                     placeholderText: "BTCUSDT"
-                    helpText: "조회할 거래소 현물 티커를 입력합니다 (예: BTCUSDT, ETHUSDT)"
+                    helpText: "거래소 현물 심볼을 입력하세요 (예: BTCUSDT, ETHUSDT)"
                 }
 
                 Ui.CqtComboBox {
@@ -71,6 +176,7 @@ Item {
                     theme: viewRoot.theme
                     model: ["1m", "5m", "15m", "1h", "4h", "1d"]
                     currentIndex: 3
+                    displayText: viewRoot.timeframeKoreanLabel(currentText)
                     helpText: "캔들 1개가 나타내는 시간 단위입니다"
                 }
 
@@ -80,7 +186,7 @@ Item {
                     Layout.fillWidth: true
                     theme: viewRoot.theme
                     text: "2026-01-01T00:00:00Z"
-                    helpText: "UTC 기준 시작 시간 (반드시 끝에 Z 또는 +00:00 포함)"
+                    helpText: "UTC 기준 시작 시간 (반드시 끝에 Z 포함)"
                 }
 
                 Ui.CqtTextField {
@@ -88,8 +194,8 @@ Item {
                     objectName: "catalogEndField"
                     Layout.fillWidth: true
                     theme: viewRoot.theme
-                    text: "2026-01-02T00:00:00Z"
-                    helpText: "UTC 기준 종료 시간 (반드시 끝에 Z 또는 +00:00 포함)"
+                    text: "2026-01-04T00:00:00Z"
+                    helpText: "UTC 기준 종료 시간 (반드시 끝에 Z 포함)"
                 }
             }
 
@@ -141,7 +247,7 @@ Item {
                     variant: "primary"
                     text: "시세 수집 · 스냅샷 생성"
                     enabled: !controller.busy
-                    helpText: "거래소 시세를 내려받고 검증된 백테스트용 불변 스냅샷을 만듭니다"
+                    helpText: "거래소 시세를 내려받고 검증된 불변 스냅샷을 만듭니다"
                     onClicked: catalogCtrl.collectAndSnapshot(
                         symbolField.text,
                         timeframeBox.currentText,
@@ -153,19 +259,22 @@ Item {
             }
         }
 
-        // ---- Split Master-Detail Results ----
-        RowLayout {
+        // ---- Resizable Malbit Split Master-Detail Workspace ----
+        Ui.CqtSplitPane {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: theme.spacing_md
+            theme: viewRoot.theme
+            reduceMotion: controller.reduceMotion
+            splitRatio: 0.41
+            defaultRatio: 0.41
+            minLeftWidth: 320
+            minRightWidth: 420
 
-            // Left Pane: Immutable Snapshots List
-            Ui.CqtCard {
-                Layout.preferredWidth: 460
-                Layout.fillHeight: true
+            leftData: Ui.CqtCard {
+                anchors.fill: parent
                 theme: viewRoot.theme
                 title: "저장된 스냅샷 목록"
-                subtitle: "항목을 클릭하면 오른쪽에서 데이터를 미리 보고, 바로 백테스트로 보낼 수 있습니다."
+                subtitle: "스냅샷을 고르면 오른쪽에서 캔들을 확인하고 바로 다음 단계로 보낼 수 있습니다."
 
                 Ui.CqtEmptyState {
                     visible: catalogCtrl.snapshots.length === 0
@@ -173,9 +282,20 @@ Item {
                     Layout.fillHeight: true
                     theme: viewRoot.theme
                     reduceMotion: controller.reduceMotion
-                    badgeSymbol: "D"
+                    badgeSymbol: "①"
                     title: "저장된 스냅샷이 아직 없습니다"
-                    description: "위 입력란에서 종목·간격·기간을 지정한 뒤 '시세 수집 · 스냅샷 생성' 버튼을 눌러 첫 데이터를 만들어 보세요."
+                    description: "위에서 '최근 7일'을 누른 뒤 '시세 수집 · 스냅샷 생성'을 실행하면 첫 시세 데이터가 만들어집니다."
+                    actionText: "최근 7일 BTC 수집 시작 ▶"
+                    onActionClicked: {
+                        viewRoot.applyRangePreset(7)
+                        catalogCtrl.collectAndSnapshot(
+                            symbolField.text || "BTCUSDT",
+                            timeframeBox.currentText || "1h",
+                            startField.text,
+                            endField.text,
+                            allowGapsCheck.checked
+                        )
+                    }
                 }
 
                 ListView {
@@ -194,7 +314,7 @@ Item {
                         readonly property bool selected: catalogCtrl.selectedSnapshotId === modelData.snapshot_id
 
                         width: snapshotList.width
-                        height: 66
+                        height: 68
                         radius: theme.radius_control
                         color: snapDelegate.selected
                                ? theme.selected_panel
@@ -222,8 +342,8 @@ Item {
 
                                 Text {
                                     text: snapDelegate.modelData.symbol
-                                          + "  ·  " + snapDelegate.modelData.timeframe
-                                          + "  ·  총 " + snapDelegate.modelData.row_count + "봉"
+                                          + "  ·  " + viewRoot.timeframeKoreanLabel(snapDelegate.modelData.timeframe)
+                                          + "  ·  " + snapDelegate.modelData.row_count + "봉"
                                     color: theme.text_primary
                                     font.family: theme.sans_font_family
                                     font.pixelSize: theme.description_font_px
@@ -258,20 +378,18 @@ Item {
                     Layout.fillWidth: true
                     theme: viewRoot.theme
                     reduceMotion: controller.reduceMotion
-                    variant: "selected"
-                    text: "선택한 스냅샷으로 백테스트 실행 →"
-                    helpText: "선택된 스냅샷 ID를 그대로 가지고 전략 백테스트 화면으로 이동합니다"
-                    onClicked: controller.selectTab(1)
+                    variant: "primary"
+                    text: "② 이 데이터로 전략 백테스트 하기 →"
+                    helpText: "선택한 스냅샷을 가지고 백테스트 탭으로 즉시 이동합니다"
+                    onClicked: controller.navigateWithSnapshot(1, catalogCtrl.selectedSnapshotId)
                 }
             }
 
-            // Right Pane: Quality Summary & DuckDB OHLCV Preview
-            Ui.CqtCard {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+            rightData: Ui.CqtCard {
+                anchors.fill: parent
                 theme: viewRoot.theme
-                title: "품질 진단 · DuckDB 캔들 미리보기"
-                subtitle: "Parquet 스냅샷의 SHA-256 무결성 검증과 실제 가격 행을 확인합니다."
+                title: "품질 진단 · 저장된 캔들 미리보기"
+                subtitle: "스냅샷 무결성(SHA-256) 검증 결과와 실제 OHLCV 시세를 확인합니다."
 
                 Rectangle {
                     Layout.fillWidth: true
@@ -308,12 +426,12 @@ Item {
                         anchors.rightMargin: 10
                         spacing: 8
 
-                        Text { text: "시각(UTC ms)"; Layout.preferredWidth: 120; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "시가 (Open)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "고가 (High)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "저가 (Low)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "종가 (Close)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "거래량 (Vol)"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "시각 (UTC)"; Layout.preferredWidth: 132; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "시가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "고가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "저가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "종가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "거래량"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
                     }
                 }
 
@@ -325,7 +443,7 @@ Item {
                     reduceMotion: controller.reduceMotion
                     badgeSymbol: "O"
                     title: "미리보기 데이터가 비어 있습니다"
-                    description: "왼쪽 목록에서 스냅샷을 클릭하면 검증된 최근 캔들 데이터를 표 형태로 보여드립니다."
+                    description: "왼쪽 목록에서 스냅샷을 클릭하면 검증된 최근 캔들 시세를 표로 확인할 수 있습니다."
                 }
 
                 ListView {
@@ -352,7 +470,7 @@ Item {
                             anchors.rightMargin: 10
                             spacing: 8
 
-                            Text { text: modelData.open_ms; Layout.preferredWidth: 120; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: viewRoot.formatUtcMs(modelData.open_ms); Layout.preferredWidth: 132; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
                             Text { text: modelData.open; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
                             Text { text: modelData.high; Layout.fillWidth: true; color: theme.positive; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
                             Text { text: modelData.low; Layout.fillWidth: true; color: theme.negative; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }

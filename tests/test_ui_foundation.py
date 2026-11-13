@@ -45,10 +45,15 @@ def _require_qt() -> tuple[object, object, object]:
 def test_design_system_tokens_shortcuts_and_accessibility_bounds() -> None:
     dark = theme_for_variant(ThemeVariant.DARK_SLATE, font_scale=1.0)
     light = theme_for_variant(ThemeVariant.LIGHT, font_scale=1.0)
+    beige = theme_for_variant(ThemeVariant.BEIGE, font_scale=1.0)
     hc = theme_for_variant(ThemeVariant.HIGH_CONTRAST, font_scale=1.4)
 
     assert dark.text_primary != hc.text_primary
     assert light.background == "#F8F9FA"
+    assert beige.background == "#EFE7DA"
+    assert beige.accent == "#2F6F73"
+    assert beige.radius_control == 16
+    assert beige.radius_quick_action == 24
     assert light.text_primary != dark.text_primary
     assert "," not in dark.sans_font_family
     assert "," not in dark.mono_font_family
@@ -166,7 +171,20 @@ def test_qml_engine_loads_main_window_shortcuts_worker_and_cli_smoke(
         assert stack is not None
         assert stack.property("currentIndex") == 0
 
-        # Switch tab & accessibility settings via controller slots -> verifies QML bindings & persistence
+        # Switch tab, Malbit beige theme & accessibility settings via controller slots -> verifies QML bindings & persistence
+        assert win.findChild(qobject, "highContrastButton") is not None
+        assert win.findChild(qobject, "themeBeigeButton") is not None
+        assert win.findChild(qobject, "quickActionsButton") is not None
+        assert win.findChild(qobject, "fontDecreaseButton") is not None
+        assert win.findChild(qobject, "fontIncreaseButton") is not None
+        assert win.findChild(qobject, "reduceMotionCheck") is not None
+
+        ctrl.setThemeVariant("beige")
+        qcore.processEvents()
+        assert ctrl.themeVariant == "beige"
+        assert ctrl.themeTokens["is_beige"] is True
+        assert ctrl.themeTokens["background"] == "#EFE7DA"
+
         ctrl.selectTab(WorkspaceTab.BLIND_REPLAY.index)
         ctrl.toggleHighContrast()
         ctrl.adjustFontScale(0.2)

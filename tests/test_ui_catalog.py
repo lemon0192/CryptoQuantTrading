@@ -163,8 +163,19 @@ def test_qml_data_catalog_view_collects_and_queries_in_background(tmp_path: Path
 
         assert ctrl.statusKind == UIStatusKind.READY.value
         assert len(ctrl.catalog.snapshots) == 1
+        assert len(ctrl.catalog.snapshotChoices) == 1
+        assert "1시간봉" in str(ctrl.catalog.snapshotChoices[0]["display_label"])
         assert len(ctrl.catalog.previewRows) == 3
         assert "품질 통과" in str(quality_txt.property("text"))
+
+        rng = ctrl.catalog.presetUtcRange(7)
+        assert rng["start"].endswith("Z") and rng["end"].endswith("Z")
+
+        snap_id = str(ctrl.catalog.snapshots[0]["snapshot_id"])
+        ctrl.navigateWithSnapshot(1, snap_id)
+        qcore.processEvents()
+        assert ctrl.activeTabIndex == 1
+        assert ctrl.catalog.selectedSnapshotId == snap_id
     finally:
         ctrl.shutdown()
         del engine

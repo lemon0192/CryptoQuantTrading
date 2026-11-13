@@ -14,304 +14,368 @@ Item {
     property var hoverInfo: ({"valid": false})
     property string equityHoverValue: ""
 
-    function translateWarning(rawWarning) {
-        var text = String(rawWarning || "")
-        if (text.indexOf("different snapshots") >= 0)
-            return "서로 다른 시세 스냅샷 비교 (기간 차이 주의)"
-        if (text.indexOf("different initial capital") >= 0)
-            return "초기 자본금이 달라 절대 금액보다 수익률(%) 위주로 비교하세요"
-        if (text.indexOf("different fee/slippage") >= 0)
-            return "수수료·슬리피지 설정이 서로 다릅니다"
-        return text
+    function translateWarning(msg) {
+        var s = String(msg || "")
+        if (s.indexOf("different snapshots") >= 0)
+            return "서로 다른 스냅샷(종목·기간) 간 비교가 포함되어 있습니다"
+        if (s.indexOf("initial capital") >= 0 || s.indexOf("initial cash") >= 0)
+            return "초기 자본금 설정이 다른 실행이 섞여 있습니다"
+        if (s.indexOf("fee") >= 0 || s.indexOf("slippage") >= 0)
+            return "수수료 또는 슬리피지 가정치가 다른 실행입니다"
+        return s
     }
 
     function formattedWarnings() {
-        var list = chartsCtrl.comparisonWarnings || []
+        var arr = chartsCtrl.comparisonWarnings || []
         var out = []
-        for (var i = 0; i < list.length; ++i)
-            out.push(translateWarning(list[i]))
-        return out.join("  ·  ")
+        for (var i = 0; i < arr.length; i++)
+            out.push(translateWarning(arr[i]))
+        return out.join(" · ")
     }
 
     Component.onCompleted: chartsCtrl.bindPlots(candlePlot, equityPlot, drawdownPlot)
 
-    ColumnLayout {
+    Ui.CqtSplitPane {
         anchors.fill: parent
-        spacing: theme.spacing_sm
+        theme: chartsRoot.theme
+        reduceMotion: controller.reduceMotion
+        splitRatio: 0.68
+        defaultRatio: 0.68
+        minLeftWidth: 460
+        minRightWidth: 300
 
-        // ---- Toolbar & Performance Readout Card ----
-        Ui.CqtCard {
-            Layout.fillWidth: true
-            theme: chartsRoot.theme
-            cardPadding: theme.spacing_md
-            headerSpacing: 0
+        // ---- Left Pane: GPU Charts Canvas & Navigation Toolbar ----
+        leftData: ColumnLayout {
+            anchors.fill: parent
+            spacing: theme.spacing_sm
 
-            RowLayout {
+            // Compact Chart Toolbar Card
+            Ui.CqtCard {
                 Layout.fillWidth: true
-                spacing: theme.spacing_md
+                theme: chartsRoot.theme
+                cardPadding: theme.spacing_md
+                headerSpacing: 6
 
-                ColumnLayout {
-                    spacing: 2
-                    Text {
-                        text: "고속 GPU 차트 · 다중 전략 성과 비교"
-                        color: theme.text_primary
-                        font.family: theme.sans_font_family
-                        font.pixelSize: theme.panel_title_px
-                        font.bold: true
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: theme.spacing_xs
+
+                    Ui.CqtButton {
+                        theme: chartsRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        controlHeight: 32
+                        text: "◀ 이전"
+                        enabled: chartsCtrl.activeRunId.length > 0
+                        helpText: "과거 구간으로 이동합니다"
+                        onClicked: chartsCtrl.panBars(-20)
                     }
+                    Ui.CqtButton {
+                        theme: chartsRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        controlHeight: 32
+                        text: "다음 ▶"
+                        enabled: chartsCtrl.activeRunId.length > 0
+                        helpText: "최근 구간으로 이동합니다"
+                        onClicked: chartsCtrl.panBars(20)
+                    }
+                    Ui.CqtButton {
+                        theme: chartsRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        controlHeight: 32
+                        text: "확대 +"
+                        enabled: chartsCtrl.activeRunId.length > 0
+                        helpText: "봉을 더 크게 확대해 봅니다"
+                        onClicked: chartsCtrl.zoomFactor(0.65)
+                    }
+                    Ui.CqtButton {
+                        theme: chartsRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        controlHeight: 32
+                        text: "축소 -"
+                        enabled: chartsCtrl.activeRunId.length > 0
+                        helpText: "더 넓은 기간을 한눈에 봅니다"
+                        onClicked: chartsCtrl.zoomFactor(1.45)
+                    }
+                    Ui.CqtButton {
+                        theme: chartsRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "quiet"
+                        controlHeight: 32
+                        text: "전체 보기"
+                        enabled: chartsCtrl.activeRunId.length > 0
+                        onClicked: chartsCtrl.resetZoom()
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Ui.CqtTag {
+                        theme: chartsRoot.theme
+                        tone: "accent"
+                        text: "표시 " + candlePlot.renderedBarCount + "봉"
+                    }
+
+                    Rectangle {
+                        radius: height / 2
+                        color: theme.surface_sunken
+                        border.color: theme.border_soft
+                        border.width: 1
+                        implicitHeight: 28
+                        implicitWidth: Math.min(280, summaryBadgeTxt.implicitWidth + 20)
+
+                        Text {
+                            id: summaryBadgeTxt
+                            objectName: "chartsLedgerSummaryText"
+                            anchors.centerIn: parent
+                            width: Math.min(256, implicitWidth)
+                            text: chartsCtrl.activeRunId.length > 0
+                                  ? ("최종 자산: " + chartsCtrl.latestEquityText + "  |  최대 낙폭: " + chartsCtrl.maxDrawdownText)
+                                  : "실행 결과 대기 중"
+                            color: theme.text_primary
+                            font.family: theme.mono_font_family
+                            font.pixelSize: theme.weak_font_px
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            // Primary GPU Candlestick Plot
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: theme.surface_sunken
+                border.color: theme.border_soft
+                border.width: 1
+                radius: theme.radius_px
+
+                FinancialPlotItem {
+                    id: candlePlot
+                    objectName: "gpuCandlePlot"
+                    anchors.fill: parent
+                    plotKind: "candles"
+                    positiveColor: theme.positive
+                    negativeColor: theme.negative
+                    lineColor: theme.accent
+                }
+
+                Ui.CqtEmptyState {
+                    visible: chartsCtrl.activeRunId.length === 0
+                    anchors.fill: parent
+                    theme: chartsRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    badgeSymbol: "③"
+                    title: "표시할 백테스트 차트가 아직 없습니다"
+                    description: "'② 백테스트' 화면에서 전략을 1회 실행하면 이곳에 캔들·매매 타점·자산 곡선이 즉시 그려집니다."
+                    actionText: "② 백테스트로 이동 →"
+                    onActionClicked: controller.selectTab(1)
+                }
+
+                Rectangle {
+                    visible: chartsRoot.hoverX >= 0 && chartsCtrl.activeRunId.length > 0
+                    x: chartsRoot.hoverX
+                    width: 1
+                    height: parent.height
+                    color: theme.text_secondary
+                    opacity: 0.55
+                }
+
+                Rectangle {
+                    visible: chartsRoot.hoverInfo.valid === true
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 10
+                    radius: 12
+                    color: theme.surface_raised
+                    border.color: theme.border
+                    border.width: 1
+                    implicitWidth: hudTxt.implicitWidth + 18
+                    implicitHeight: hudTxt.implicitHeight + 10
+
                     Text {
-                        objectName: "chartsLedgerSummaryText"
-                        text: "최종 자산 " + chartsCtrl.latestEquityText
-                              + "  ·  수익률 " + chartsCtrl.cumulativeReturnText
-                              + "  ·  최대 낙폭 " + chartsCtrl.maxDrawdownText
-                              + "  ·  표시 봉 " + chartsCtrl.visibleBarRangeText
-                        color: theme.accent
+                        id: hudTxt
+                        anchors.centerIn: parent
+                        text: chartsRoot.hoverInfo.valid
+                              ? ("시가 " + chartsRoot.hoverInfo.open
+                                 + "  ·  고가 " + chartsRoot.hoverInfo.high
+                                 + "  ·  저가 " + chartsRoot.hoverInfo.low
+                                 + "  ·  종가 " + chartsRoot.hoverInfo.close)
+                              : ""
+                        color: theme.text_primary
                         font.family: theme.mono_font_family
                         font.pixelSize: theme.help_font_px
                     }
                 }
 
-                Item { Layout.fillWidth: true }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: chartsCtrl.activeRunId.length > 0
+                    hoverEnabled: true
+                    onPositionChanged: function(mouse) {
+                        chartsRoot.hoverX = mouse.x
+                        chartsRoot.hoverInfo = candlePlot.lookupAtX(mouse.x)
+                        var eqInfo = equityPlot.lookupAtX(mouse.x)
+                        chartsRoot.equityHoverValue = eqInfo.valid ? eqInfo.value : ""
+                    }
+                    onExited: {
+                        chartsRoot.hoverX = -1
+                        chartsRoot.hoverInfo = ({"valid": false})
+                        chartsRoot.equityHoverValue = ""
+                    }
+                }
+            }
 
-                Ui.CqtButton { theme: chartsRoot.theme; reduceMotion: controller.reduceMotion; controlHeight: 32; variant: "quiet"; text: "◀ 이전"; helpText: "과거 구간으로 차트를 왼쪽 이동합니다"; onClicked: chartsCtrl.panBars(-20) }
-                Ui.CqtButton { theme: chartsRoot.theme; reduceMotion: controller.reduceMotion; controlHeight: 32; variant: "quiet"; text: "다음 ▶"; helpText: "최신 구간으로 차트를 오른쪽 이동합니다"; onClicked: chartsCtrl.panBars(20) }
-                Ui.CqtButton { theme: chartsRoot.theme; reduceMotion: controller.reduceMotion; controlHeight: 32; variant: "standard"; text: "확대 +"; helpText: "더 적은 봉을 크게 확대해 봅니다"; onClicked: chartsCtrl.zoomFactor(0.7) }
-                Ui.CqtButton { theme: chartsRoot.theme; reduceMotion: controller.reduceMotion; controlHeight: 32; variant: "standard"; text: "축소 -"; helpText: "더 넓은 기간의 봉을 한눈에 봅니다"; onClicked: chartsCtrl.zoomFactor(1.4) }
-                Ui.CqtButton { theme: chartsRoot.theme; reduceMotion: controller.reduceMotion; controlHeight: 32; variant: "selected"; text: "전체 보기"; helpText: "확대·이동을 초기화하고 전체 백테스트 구간을 표시합니다"; onClicked: chartsCtrl.resetZoom() }
+            // Bottom GPU Equity & Drawdown Sub-Plots
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 168
+                spacing: theme.spacing_sm
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: theme.surface_sunken
+                    border.color: theme.border_soft
+                    border.width: 1
+                    radius: theme.radius_px
+
+                    FinancialPlotItem {
+                        id: equityPlot
+                        objectName: "gpuEquityPlot"
+                        anchors.fill: parent
+                        plotKind: "equity"
+                        lineColor: theme.accent
+                    }
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 8
+                        radius: 8
+                        color: theme.surface
+                        opacity: 0.90
+                        implicitWidth: eqHdrTxt.implicitWidth + 12
+                        implicitHeight: eqHdrTxt.implicitHeight + 6
+
+                        Text {
+                            id: eqHdrTxt
+                            anchors.centerIn: parent
+                            text: chartsRoot.equityHoverValue
+                                  ? ("자산 곡선 (" + chartsRoot.equityHoverValue + ")")
+                                  : ("자산 곡선 (Equity) · 최종 " + chartsCtrl.latestEquityText)
+                            color: theme.text_secondary
+                            font.family: theme.sans_font_family
+                            font.pixelSize: theme.weak_font_px
+                            font.bold: true
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: theme.surface_sunken
+                    border.color: theme.border_soft
+                    border.width: 1
+                    radius: theme.radius_px
+
+                    FinancialPlotItem {
+                        id: drawdownPlot
+                        objectName: "gpuDrawdownPlot"
+                        anchors.fill: parent
+                        plotKind: "drawdown"
+                        negativeColor: theme.negative
+                    }
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 8
+                        radius: 8
+                        color: theme.surface
+                        opacity: 0.90
+                        implicitWidth: ddHdrTxt.implicitWidth + 12
+                        implicitHeight: ddHdrTxt.implicitHeight + 6
+
+                        Text {
+                            id: ddHdrTxt
+                            anchors.centerIn: parent
+                            text: "고점 대비 낙폭 (%) · MDD " + chartsCtrl.maxDrawdownText
+                            color: theme.text_secondary
+                            font.family: theme.sans_font_family
+                            font.pixelSize: theme.weak_font_px
+                            font.bold: true
+                        }
+                    }
+                }
             }
         }
 
-        // ---- Candlestick + Trade Markers SceneGraph Plot ----
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: 290
-            color: theme.surface_sunken
-            border.color: theme.border_soft
-            border.width: 1
-            radius: theme.radius_px
-            clip: true
+        // ---- Right Pane: Docked Strategy Run Comparison & Audit Drawer ----
+        rightData: Ui.CqtCard {
+            anchors.fill: parent
+            theme: chartsRoot.theme
+            title: "실행 이력 · 성과 비교"
+            subtitle: "카드를 클릭하면 왼쪽 3종 GPU 차트가 해당 실행 결과로 전환됩니다."
+            badgeText: chartsCtrl.comparisonRows.length + "건"
+            badgeBg: theme.accent_soft
+            badgeFg: theme.accent
 
-            FinancialPlotItem {
-                id: candlePlot
-                objectName: "gpuCandlePlot"
-                anchors.fill: parent
-                plotKind: "candles"
-                positiveColor: theme.positive
-                negativeColor: theme.negative
-                lineColor: theme.accent
+            Rectangle {
+                visible: chartsCtrl.comparisonWarnings.length > 0
+                Layout.fillWidth: true
+                radius: theme.radius_control
+                color: theme.warning_soft
+                border.color: theme.warning
+                border.width: 1
+                implicitHeight: warnTxt.implicitHeight + 14
+
+                Text {
+                    id: warnTxt
+                    objectName: "comparisonWarningText"
+                    visible: chartsCtrl.comparisonWarnings.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    text: "비교 주의: " + chartsRoot.formattedWarnings()
+                    color: theme.warning
+                    font.family: theme.sans_font_family
+                    font.pixelSize: theme.weak_font_px
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Ui.CqtEmptyState {
-                visible: chartsCtrl.activeRunId.length === 0
-                anchors.fill: parent
+                visible: chartsCtrl.comparisonRows.length === 0
+                Layout.fillWidth: true
+                Layout.fillHeight: true
                 theme: chartsRoot.theme
                 reduceMotion: controller.reduceMotion
-                badgeSymbol: "C"
-                title: "표시할 백테스트 차트가 아직 없습니다"
-                description: "'전략 백테스트' 화면에서 시뮬레이션을 1회 실행하면 이곳에 캔들·매매 타점·자산 곡선이 자동으로 그려집니다."
-                actionText: "전략 백테스트로 이동 →"
-                onActionClicked: controller.selectTab(1)
-            }
-
-            Rectangle {
-                visible: chartsRoot.hoverX >= 0 && chartsCtrl.activeRunId.length > 0
-                x: chartsRoot.hoverX
-                width: 1
-                height: parent.height
-                color: theme.text_secondary
-                opacity: 0.55
-            }
-
-            Rectangle {
-                visible: chartsRoot.hoverInfo.valid === true
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.margins: 10
-                radius: 10
-                color: theme.surface_raised
-                border.color: theme.border
-                border.width: 1
-                implicitWidth: hudTxt.implicitWidth + 18
-                implicitHeight: hudTxt.implicitHeight + 10
-
-                Text {
-                    id: hudTxt
-                    anchors.centerIn: parent
-                    text: chartsRoot.hoverInfo.valid
-                          ? ("시가 " + chartsRoot.hoverInfo.open
-                             + "  ·  고가 " + chartsRoot.hoverInfo.high
-                             + "  ·  저가 " + chartsRoot.hoverInfo.low
-                             + "  ·  종가 " + chartsRoot.hoverInfo.close)
-                          : ""
-                    color: theme.text_primary
-                    font.family: theme.mono_font_family
-                    font.pixelSize: theme.help_font_px
-                }
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                enabled: chartsCtrl.activeRunId.length > 0
-                hoverEnabled: true
-                onPositionChanged: function(mouse) {
-                    chartsRoot.hoverX = mouse.x
-                    chartsRoot.hoverInfo = candlePlot.lookupAtX(mouse.x)
-                    var eqInfo = equityPlot.lookupAtX(mouse.x)
-                    chartsRoot.equityHoverValue = eqInfo.valid ? eqInfo.value : ""
-                }
-                onExited: {
-                    chartsRoot.hoverX = -1
-                    chartsRoot.hoverInfo = ({"valid": false})
-                    chartsRoot.equityHoverValue = ""
-                }
-            }
-        }
-
-        // ---- Equity & Drawdown Split GPU Plots ----
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 156
-            spacing: theme.spacing_sm
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: theme.surface_sunken
-                border.color: theme.border_soft
-                border.width: 1
-                radius: theme.radius_px
-
-                FinancialPlotItem {
-                    id: equityPlot
-                    objectName: "gpuEquityPlot"
-                    anchors.fill: parent
-                    plotKind: "equity"
-                    lineColor: theme.accent
-                }
-
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.margins: 8
-                    radius: 8
-                    color: theme.surface
-                    opacity: 0.88
-                    implicitWidth: eqHdrTxt.implicitWidth + 12
-                    implicitHeight: eqHdrTxt.implicitHeight + 6
-
-                    Text {
-                        id: eqHdrTxt
-                        anchors.centerIn: parent
-                        text: chartsRoot.equityHoverValue
-                              ? ("자산 곡선 (" + chartsRoot.equityHoverValue + ")")
-                              : ("자산 곡선 (Equity) · 최종 " + chartsCtrl.latestEquityText)
-                        color: theme.text_secondary
-                        font.family: theme.sans_font_family
-                        font.pixelSize: theme.weak_font_px
-                        font.bold: true
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: theme.surface_sunken
-                border.color: theme.border_soft
-                border.width: 1
-                radius: theme.radius_px
-
-                FinancialPlotItem {
-                    id: drawdownPlot
-                    objectName: "gpuDrawdownPlot"
-                    anchors.fill: parent
-                    plotKind: "drawdown"
-                    negativeColor: theme.negative
-                }
-
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.margins: 8
-                    radius: 8
-                    color: theme.surface
-                    opacity: 0.88
-                    implicitWidth: ddHdrTxt.implicitWidth + 12
-                    implicitHeight: ddHdrTxt.implicitHeight + 6
-
-                    Text {
-                        id: ddHdrTxt
-                        anchors.centerIn: parent
-                        text: "고점 대비 낙폭 (%) · MDD " + chartsCtrl.maxDrawdownText
-                        color: theme.text_secondary
-                        font.family: theme.sans_font_family
-                        font.pixelSize: theme.weak_font_px
-                        font.bold: true
-                    }
-                }
-            }
-        }
-
-        // ---- Multi-Strategy Comparison Table ----
-        Ui.CqtCard {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 152
-            theme: chartsRoot.theme
-            cardPadding: theme.spacing_md
-            headerSpacing: 6
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: theme.spacing_sm
-
-                Text {
-                    text: "실행 이력 & 전략 성과 비교 (총 " + chartsCtrl.comparisonRows.length + "건 — 클릭 시 차트 전환)"
-                    color: theme.text_primary
-                    font.family: theme.sans_font_family
-                    font.bold: true
-                    font.pixelSize: theme.description_font_px
-                }
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    visible: chartsCtrl.comparisonWarnings.length > 0
-                    radius: height / 2
-                    color: theme.warning_soft
-                    border.color: theme.warning
-                    border.width: 1
-                    implicitHeight: 24
-                    implicitWidth: warnTxt.implicitWidth + 16
-
-                    Text {
-                        id: warnTxt
-                        objectName: "comparisonWarningText"
-                        visible: chartsCtrl.comparisonWarnings.length > 0
-                        anchors.centerIn: parent
-                        text: chartsRoot.formattedWarnings()
-                        color: theme.warning
-                        font.family: theme.sans_font_family
-                        font.pixelSize: theme.weak_font_px
-                        font.bold: true
-                    }
-                }
+                badgeSymbol: "≡"
+                title: "비교할 실행 이력이 없습니다"
+                description: "같은 스냅샷으로 전략을 여러 번 실행하면 수익률·낙폭·샤프 비율을 나란히 비교합니다."
             }
 
             ListView {
                 id: cmpList
                 objectName: "comparisonListView"
+                visible: chartsCtrl.comparisonRows.length > 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                spacing: 4
+                spacing: 8
                 model: chartsCtrl.comparisonRows
 
                 delegate: Rectangle {
                     required property var modelData
                     readonly property bool selected: chartsCtrl.activeRunId === modelData.run_id
                     width: cmpList.width
-                    height: 32
-                    radius: 10
+                    implicitHeight: cmpCardCol.implicitHeight + 16
+                    radius: theme.radius_control
                     color: selected
                            ? theme.selected_panel
                            : (cmpHover.containsMouse ? theme.surface_hover : theme.surface_sunken)
@@ -326,20 +390,58 @@ Item {
                         onClicked: chartsCtrl.selectRun(modelData.run_id)
                     }
 
-                    RowLayout {
+                    ColumnLayout {
+                        id: cmpCardCol
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 10
+                        anchors.margins: 8
+                        spacing: 4
 
-                        Text { text: modelData.run_id + "  [" + String(modelData.snapshot_id).slice(0, 10) + "]"; Layout.preferredWidth: 210; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; font.bold: selected; elide: Text.ElideRight }
-                        Text { text: "자산 " + modelData.final_equity; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                        Text { text: "수익률 " + modelData.cumulative_return_pct; Layout.fillWidth: true; color: theme.accent; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                        Text { text: "낙폭 " + modelData.max_drawdown_pct; Layout.fillWidth: true; color: theme.warning; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                        Text { text: "샤프 " + modelData.sharpe_ratio; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
-                        Text { text: "매매 " + modelData.completed_trade_count + "건"; Layout.preferredWidth: 74; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: modelData.run_id
+                                color: theme.text_primary
+                                font.family: theme.mono_font_family
+                                font.pixelSize: theme.weak_font_px
+                                font.bold: true
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Ui.CqtTag {
+                                theme: chartsRoot.theme
+                                tone: Number(modelData.cumulative_return_pct) >= 0 ? "positive" : "negative"
+                                text: modelData.cumulative_return_pct + "%"
+                            }
+                        }
+
+                        Text {
+                            text: "스냅샷 " + String(modelData.snapshot_id).slice(0, 12) + " · 매매 " + modelData.completed_trade_count + "건"
+                            color: theme.text_secondary
+                            font.family: theme.sans_font_family
+                            font.pixelSize: theme.weak_font_px
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: theme.spacing_sm
+                            Text { text: "최종 " + modelData.final_equity; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; Layout.fillWidth: true }
+                            Text { text: "MDD " + modelData.max_drawdown_pct + "%"; color: theme.warning; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
+                            Text { text: "샤프 " + modelData.sharpe_ratio; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px }
+                        }
                     }
                 }
+            }
+
+            Ui.CqtButton {
+                visible: chartsCtrl.activeRunId.length > 0
+                Layout.fillWidth: true
+                theme: chartsRoot.theme
+                reduceMotion: controller.reduceMotion
+                variant: "selected"
+                text: "④ AI 리서치 탭에 이 실행 기록 보관 →"
+                onClicked: controller.selectTab(3)
             }
         }
     }

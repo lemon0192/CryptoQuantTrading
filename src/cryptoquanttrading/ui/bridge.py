@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -82,13 +83,56 @@ class DataCatalogController(QObject):
             else DataCatalogViewModel(app_controller._config.data_dir, source_factory=source_factory)
         )
         self._snapshots: list[dict[str, object]] = self._vm.list_snapshots()
-        self._selected_snapshot_id = ""
+        self._selected_snapshot_id = (
+            str(self._snapshots[0]["snapshot_id"]) if self._snapshots else ""
+        )
         self._quality_summary = "아직 시세 품질 점검이나 스냅샷 조회를 실행하지 않았습니다."
         self._preview_rows: list[dict[str, object]] = []
 
     @Property("QVariantList", notify=catalogChanged)
     def snapshots(self) -> list[dict[str, object]]:
         return self._snapshots
+
+    @Property("QVariantList", notify=catalogChanged)
+    def snapshotChoices(self) -> list[dict[str, object]]:
+        tf_labels = {
+            "1m": "1분봉",
+            "5m": "5분봉",
+            "15m": "15분봉",
+            "1h": "1시간봉",
+            "4h": "4시간봉",
+            "1d": "일봉",
+        }
+        choices: list[dict[str, object]] = []
+        for row in self._snapshots:
+            sid = str(row.get("snapshot_id", ""))
+            sym = str(row.get("symbol", "-"))
+            tf = str(row.get("timeframe", "-"))
+            tf_ko = tf_labels.get(tf, tf)
+            cnt = int(row.get("row_count", 0))
+            short_id = sid[-6:] if len(sid) > 8 else sid
+            choices.append(
+                {
+                    "snapshot_id": sid,
+                    "symbol": sym,
+                    "timeframe": tf,
+                    "row_count": cnt,
+                    "missing_count": int(row.get("missing_count", 0)),
+                    "short_id": short_id,
+                    "display_label": f"{sym} · {tf_ko} · {cnt}봉 ({short_id})",
+                }
+            )
+        return choices
+
+    @Slot(int, result="QVariantMap")
+    def presetUtcRange(self, days: int) -> dict[str, str]:
+        safe_days = max(1, min(365, int(days)))
+        end_dt = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+        start_dt = end_dt - timedelta(days=safe_days)
+        return {
+            "start": start_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end": end_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
 
     @Property(str, notify=catalogChanged)
     def selectedSnapshotId(self) -> str:
@@ -1029,10 +1073,14 @@ class ResearchAppController(QObject):
 
     @Property("QVariantList", constant=True)
     def workspaceTabs(self) -> list[dict[str, object]]:
+        step_badges = ("①", "②", "③", "④", "⑤", "⑥")
+        short_labels = ("데이터", "백테스트", "차트·비교", "AI 리서치", "블라인드", "모의투자")
         return [
             {
                 "id": tab.value,
                 "index": tab.index,
+                "stepBadge": step_badges[tab.index],
+                "shortLabel": short_labels[tab.index],
                 "label": tab.label,
                 "shortcut": tab.shortcut,
                 "description": tab.description,
@@ -1153,6 +1201,13 @@ class ResearchAppController(QObject):
             self._set_status(UIStatusState.error("Unknown workspace tab", detail=str(exc)))
             return
         self.selectTab(tab.index)
+
+    @Slot(int, str)
+    def navigateWithSnapshot(self, tab_index: int, snapshot_id: str) -> None:
+        clean_id = snapshot_id.strip()
+        if clean_id:
+            self._catalog_ctrl.selectSnapshot(clean_id)
+        self.selectTab(tab_index)
 
     @Slot(str)
     def setThemeVariant(self, variant_name: str) -> None:
