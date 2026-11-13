@@ -41,9 +41,6 @@ Item {
             theme: researchRoot.theme
             title: "④ 실험 보관 · AI 근거 검증 · 보고서 내보내기"
             subtitle: "① 백테스트 결과를 해시와 함께 영구 보관하고, ② 확인된 팩트만으로 3가지 시나리오를 생성한 뒤 JSON/CSV 보고서를 내보냅니다."
-            badgeText: researchCtrl.analystStatusText
-            badgeBg: theme.accent_soft
-            badgeFg: theme.accent
 
             RowLayout {
                 Layout.fillWidth: true
@@ -151,17 +148,27 @@ Item {
                 }
 
                 Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: analystStatusLbl.implicitHeight + 12
+                radius: theme.radius_control
+                color: theme.surface_sunken
+                border.color: theme.border_soft
+                border.width: 1
 
                 Text {
+                    id: analystStatusLbl
                     objectName: "analystStatusText"
-                    text: researchCtrl.analystStatusText
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    text: "AI 근거 분석 상태: " + researchCtrl.analystStatusText
                     color: theme.accent
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.help_font_px
                     font.bold: true
-                    elide: Text.ElideRight
-                    Layout.alignment: Qt.AlignBottom
-                    Layout.maximumWidth: 260
+                    wrapMode: Text.WordWrap
                 }
             }
         }
@@ -346,7 +353,8 @@ Item {
                 RowLayout {
                     visible: researchCtrl.scenarioTriadRows.length > 0
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 120
+                    Layout.fillHeight: false
+                    Layout.preferredHeight: 152
                     spacing: theme.spacing_sm
 
                     Repeater {
@@ -386,7 +394,7 @@ Item {
                                     color: theme.text_secondary
                                     font.family: theme.sans_font_family
                                     font.pixelSize: theme.weak_font_px
-                                    elide: Text.ElideRight
+                                    wrapMode: Text.WordWrap
                                     Layout.fillWidth: true
                                 }
                             }

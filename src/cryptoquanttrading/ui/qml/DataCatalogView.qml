@@ -427,11 +427,11 @@ Item {
                         spacing: 8
 
                         Text { text: "시각 (UTC)"; Layout.preferredWidth: 132; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "시가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "고가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "저가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "종가"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
-                        Text { text: "거래량"; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "시가"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "고가"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "저가"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "종가"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
+                        Text { text: "거래량"; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px; font.bold: true }
                     }
                 }
 
@@ -471,11 +471,11 @@ Item {
                             spacing: 8
 
                             Text { text: viewRoot.formatUtcMs(modelData.open_ms); Layout.preferredWidth: 132; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
-                            Text { text: modelData.open; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
-                            Text { text: modelData.high; Layout.fillWidth: true; color: theme.positive; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
-                            Text { text: modelData.low; Layout.fillWidth: true; color: theme.negative; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
-                            Text { text: modelData.close; Layout.fillWidth: true; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; font.bold: true; elide: Text.ElideRight }
-                            Text { text: modelData.volume; Layout.fillWidth: true; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: modelData.open; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: modelData.high; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.positive; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: modelData.low; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.negative; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
+                            Text { text: modelData.close; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_primary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; font.bold: true; elide: Text.ElideRight }
+                            Text { text: modelData.volume; Layout.preferredWidth: 1; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; color: theme.text_secondary; font.family: theme.mono_font_family; font.pixelSize: theme.weak_font_px; elide: Text.ElideRight }
                         }
                     }
                 }

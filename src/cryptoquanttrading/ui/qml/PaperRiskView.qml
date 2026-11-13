@@ -100,9 +100,11 @@ Item {
                         anchors.fill: parent
                         anchors.margins: 8
                         wrapMode: Text.WordWrap
-                        text: "모의 지갑 " + paperCtrl.wallet.wallet_id
-                              + "\n초기 자본: " + paperCtrl.wallet.initial_cash + " USDT  ·  현금 잔고: " + paperCtrl.wallet.cash + " USDT"
-                              + "\n총 자산(Equity): " + paperCtrl.wallet.total_equity + " USDT  ·  누적 체결: " + paperCtrl.wallet.fill_count + "회"
+                        text: "계좌 " + (paperCtrl.wallet.account_id || "paper-main")
+                              + "  ·  " + (paperCtrl.wallet.symbol || "BTCUSDT") + " (" + (paperCtrl.wallet.timeframe || "1h") + ")"
+                              + "\n현금 잔고: " + (paperCtrl.wallet.cash || "0") + " USDT  ·  보유 수량: " + (paperCtrl.wallet.position_qty || "0")
+                              + "\n총 평가 자산(Equity): " + (paperCtrl.wallet.equity || "0") + " USDT  ·  누적 체결: " + (paperCtrl.wallet.history_count || 0) + "회"
+                              + "\n누적 수수료: " + (paperCtrl.wallet.cumulative_fees || "0") + " USDT  ·  해시: " + (paperCtrl.wallet.state_digest || "-")
                         color: theme.text_primary
                         font.family: theme.mono_font_family
                         font.pixelSize: theme.help_font_px

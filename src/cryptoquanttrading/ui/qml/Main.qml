@@ -22,6 +22,16 @@ ApplicationWindow {
         appController.setThemeVariant(variantName)
     }
 
+    function shortHeaderHint(idx) {
+        if (idx === 0) return "과거 캔들 수집 · 결측 검증 · 스냅샷"
+        if (idx === 1) return "T+1 인과 전략 백테스트 · 성과 요약"
+        if (idx === 2) return "GPU 캔들·매매 타점 · 다중 전략 비교"
+        if (idx === 3) return "실험 아카이브 · 팩트/루머 분리 · 시나리오"
+        if (idx === 4) return "미래 차단 예측 잠금 · 한 봉씩 실전 훈련"
+        if (idx === 5) return "100% 가상 지갑 · RiskGate · 비상 정지"
+        return ""
+    }
+
     // ---- Global Keyboard Shortcuts ----
     Shortcut { sequence: "Ctrl+1"; onActivated: appController.selectTab(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: appController.selectTab(1) }
@@ -106,7 +116,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.fillWidth: true
-                            text: currentTabMeta.stepBadge + " " + currentTabMeta.label + "  ·  " + currentTabMeta.description
+                            text: currentTabMeta.stepBadge + " " + currentTabMeta.label + "  ·  " + mainWindow.shortHeaderHint(appController.activeTabIndex)
                             color: theme.text_secondary
                             font.family: theme.sans_font_family
                             font.pixelSize: theme.help_font_px
@@ -195,11 +205,25 @@ ApplicationWindow {
                             theme: mainWindow.theme
                             reduceMotion: appController.reduceMotion
                             controlHeight: 38
-                            implicitWidth: 42
+                            implicitWidth: 46
                             variant: quickActionsMenu.opened ? "selected" : "standard"
-                            text: "⋯"
+                            text: ""
                             helpText: "글자 크기, 애니메이션 줄이기, 데이터 폴더, 단축키 안내 열기"
                             onClicked: quickActionsMenu.opened = !quickActionsMenu.opened
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Repeater {
+                                    model: 3
+                                    Rectangle {
+                                        width: 4
+                                        height: 4
+                                        radius: 2
+                                        color: quickActionsMenu.opened ? theme.accent : theme.text_primary
+                                    }
+                                }
+                            }
                         }
                     }
                 }
