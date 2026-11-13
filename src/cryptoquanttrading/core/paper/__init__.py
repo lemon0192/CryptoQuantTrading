@@ -9,6 +9,12 @@ from cryptoquanttrading.core.paper.blind_replay import (
     LockedStepPrediction,
     RevealStepResult,
 )
+from cryptoquanttrading.core.paper.coordinator import (
+    AIStrategyCoordinator,
+    ApprovedStrategyCatalog,
+    CoordinatorMode,
+    DecisionProposal,
+)
 from cryptoquanttrading.core.paper.forward import (
     ForwardDecisionFn,
     ForwardDecisionRecord,
@@ -29,9 +35,13 @@ from cryptoquanttrading.core.paper.wallet_runner import (
 )
 
 __all__ = [
+    "AIStrategyCoordinator",
+    "ApprovedStrategyCatalog",
     "BlindReplayPhase",
     "BlindReplaySession",
     "BlindTargetMask",
+    "CoordinatorMode",
+    "DecisionProposal",
     "ForwardDecisionFn",
     "ForwardDecisionRecord",
     "ForwardPaperCheckpoint",
