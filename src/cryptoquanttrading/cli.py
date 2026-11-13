@@ -35,7 +35,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 8,
+        "phase": 9,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
         "pyside6_available": importlib.util.find_spec("PySide6") is not None,
@@ -65,7 +65,7 @@ def _range_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-8")
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-9")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
     doctor = actions.add_parser("doctor", help="Validate environment without creating files")
@@ -141,6 +141,53 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Verify QML load and exit cleanly without interactive loop",
     )
+
+    vr = actions.add_parser(
+        "verify-recovery",
+        help="Clean orphan temp files and audit SQLite/Parquet/Paper crash recovery integrity",
+    )
+    vr.add_argument("--no-clean-orphans", action="store_true")
+    vr.add_argument("--json", action="store_true")
+
+    mig = actions.add_parser("migrate", help="Backup and idempotently migrate local workspace")
+    mig.add_argument("--no-backup", action="store_true")
+    mig.add_argument("--json", action="store_true")
+
+    exp = actions.add_parser("offline-export", help="Export verified portable offline zip bundle")
+    exp.add_argument("bundle_path")
+    exp.add_argument("--no-paper", action="store_true")
+    exp.add_argument("--no-research", action="store_true")
+    exp.add_argument("--no-settings", action="store_true")
+    exp.add_argument("--json", action="store_true")
+
+    imp = actions.add_parser("offline-import", help="Verify and import offline zip bundle")
+    imp.add_argument("bundle_path")
+    imp.add_argument("--overwrite", action="store_true")
+    imp.add_argument("--json", action="store_true")
+
+    bench = actions.add_parser("benchmark", help="Run reproducible scale/RAM/disk benchmark")
+    bench.add_argument("--bars", type=int, default=10_000)
+    bench.add_argument("--timeframe", default="15m", choices=[t.value for t in Timeframe])
+    bench.add_argument("--max-chart-bars", type=int, default=480)
+    bench.add_argument("--out-dir", type=Path)
+    bench.add_argument("--json", action="store_true")
+
+    sample = actions.add_parser(
+        "sample-workspace",
+        help="Seed deterministic offline sample workspace for quick verification",
+    )
+    sample.add_argument("--symbol", default="BTCUSDT")
+    sample.add_argument("--timeframe", default="1h", choices=[t.value for t in Timeframe])
+    sample.add_argument("--bars", type=int, default=120)
+    sample.add_argument("--json", action="store_true")
+
+    man = actions.add_parser(
+        "release-manifest",
+        help="Generate or verify SHA256 release artifact manifest",
+    )
+    man.add_argument("--out-file", type=Path)
+    man.add_argument("--verify", type=Path)
+    man.add_argument("--json", action="store_true")
     return parser
 
 
@@ -184,6 +231,91 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "UI extra not installed. Run `pip install -e .[ui]` to install PySide6-Essentials."
                 ) from exc
             return launch_ui(config, smoke_test=bool(args.smoke))
+
+        if args.command == "verify-recovery":
+            from cryptoquanttrading.release.recovery import recover_and_verify_workspace
+
+            rec_report = recover_and_verify_workspace(
+                config.data_dir, clean_orphans=not args.no_clean_orphans
+            )
+            _format(rec_report.as_dict(), args.json)
+            return 0 if rec_report.passed else 3
+
+        if args.command == "migrate":
+            from cryptoquanttrading.release.migration import migrate_workspace
+
+            mig_report = migrate_workspace(config.data_dir, create_backup=not args.no_backup)
+            _format(mig_report.as_dict(), args.json)
+            return 0
+
+        if args.command == "offline-export":
+            from cryptoquanttrading.release.migration import export_offline_bundle
+
+            exp_report = export_offline_bundle(
+                config.data_dir,
+                Path(args.bundle_path),
+                include_paper=not args.no_paper,
+                include_research=not args.no_research,
+                include_settings=not args.no_settings,
+            )
+            _format(exp_report.as_dict(), args.json)
+            return 0
+
+        if args.command == "offline-import":
+            from cryptoquanttrading.release.migration import import_offline_bundle
+
+            imp_report = import_offline_bundle(
+                Path(args.bundle_path),
+                config.data_dir,
+                overwrite=bool(args.overwrite),
+            )
+            _format(imp_report.as_dict(), args.json)
+            return 0
+
+        if args.command == "benchmark":
+            import tempfile
+
+            from cryptoquanttrading.release.benchmark import run_scale_benchmark
+
+            with tempfile.TemporaryDirectory() as bench_tmp:
+                bench_report = run_scale_benchmark(
+                    Path(bench_tmp),
+                    bar_count=args.bars,
+                    timeframe=Timeframe(args.timeframe),
+                    max_chart_bars=args.max_chart_bars,
+                )
+            bench_payload = bench_report.as_dict()
+            if args.out_dir is not None:
+                json_p, md_p = bench_report.write_report_files(args.out_dir)
+                bench_payload["written_files"] = {"json": str(json_p), "markdown": str(md_p)}
+            _format(bench_payload, args.json)
+            return 0
+
+        if args.command == "sample-workspace":
+            from cryptoquanttrading.release.manifest import seed_sample_workspace
+
+            sample_info = seed_sample_workspace(
+                config.data_dir,
+                symbol=args.symbol,
+                timeframe=Timeframe(args.timeframe),
+                bar_count=args.bars,
+            )
+            _format(sample_info, args.json)
+            return 0
+
+        if args.command == "release-manifest":
+            from cryptoquanttrading.release.manifest import (
+                generate_release_manifest,
+                verify_release_manifest,
+            )
+
+            if args.verify is not None:
+                ver_rep = verify_release_manifest(args.verify)
+                _format(ver_rep.as_dict(), args.json)
+                return 0 if ver_rep.verified else 3
+            manifest = generate_release_manifest(output_path=args.out_file)
+            _format(manifest.as_dict(), args.json)
+            return 0
 
         from cryptoquanttrading.storage.catalog import SQLiteCatalog
 
@@ -314,3 +446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

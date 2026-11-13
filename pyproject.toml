@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cryptoquanttrading"
-version = "0.8.0"
-description = "Local-first cryptocurrency quantitative research platform (Phases 0-8)"
+version = "1.0.0"
+description = "Local-first cryptocurrency quantitative research platform (Phases 0-9)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary - All Rights Reserved" }
 authors = [{ name = "CryptoQuantTrading contributors" }]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
