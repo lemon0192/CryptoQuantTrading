@@ -28,7 +28,7 @@ def invoke(args: list[str], tmp_path: Path, extra_env: dict[str, str] | None = N
 def test_version(tmp_path: Path) -> None:
     result = invoke(["version"], tmp_path)
     assert result.returncode == 0
-    assert result.stdout.strip() == "0.2.0"
+    assert result.stdout.strip() == "0.2.1"
 
 
 def test_doctor_does_not_write_files(tmp_path: Path) -> None:

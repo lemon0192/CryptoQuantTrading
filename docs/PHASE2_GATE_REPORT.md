@@ -112,3 +112,32 @@
    - editable 설치 시 `pyproject.toml`의 `project.license = { text = ... }` 테이블 문법에 대해 deprecation warning(`2027-Feb-18` 기한)이 발생함. 구버전 `setuptools>=68` 호환을 위해 현 패치에서는 유지하였으며 추후 빌드 백엔드 최소 버전 상향 시 정리 가능.
 4. **Windows 로컬 `python` PATH 스텁:**
    - Windows 환경에서 `python`이 Microsoft Store 스텁으로 연결되어 있는 경우 `py` 또는 `.venv\Scripts\python.exe`를 명시적으로 사용해야 함.
+
+---
+
+## 5. `P2-G2` ~ `P2-G5` 후속 게이트 완료 요약 (`phase2/p2-gate-verification`)
+
+> **최종 기준 버전:** `0.2.1` (`P2-G5` 마감)
+
+| 패치 | 커밋 | 주요 변경 및 검증 내역 | 누적 테스트 |
+|---|---|---|---|
+| `P2-G1` | `6f36859` (`main` 병합) | Ruff 24건 해소, CI `workflow_dispatch`/`pip check`, `skip=0` 게이트, 회귀 2건 추가, GitHub Actions 4개 매트릭스 통과 | `80 passed` (`0 skipped`) |
+| `P2-G2` | `c3ab7ff` | Bybit V5 공개 현물 API 실데이터 스모크 검증(단일/반복 멱등성/다중 윈도우 >1000봉/부분 구간 이어받기/`BTCUSDT`·`ETHUSDT` 다중 타임프레임), `bybit.py` HTTP `403`/`451` 즉시 실패 및 `HTTPException`/`SSLError` 재시도 보강, 단위/통합 테스트 6건 추가 | `86 passed` (`0 skipped`) |
+| `P2-G3` | `0c0578a` | 실데이터 Bybit Parquet 스냅샷 SHA256·DuckDB 대조 및 오프라인(`HTTP_PROXY`/`HTTPS_PROXY` 차단) `quality`/`query-snapshot` 검증, 크래시 복구/충돌 거부/경로·limit 검증/오프라인 테스트 4건 추가 | `90 passed` (`0 skipped`) |
+| `P2-G4` | `67c2d28` | `AvailabilityMode` (`theoretical_reconstruction` / `strict_observed`), `effective_available_at`, `is_candle_available`, `filter_available_candles`, `SQLiteCatalog.list_raw_pages`, 정수 `_EPOCH` 밀리초 변환, `_parse_candle` `observed_at` UTC 검증, [ADR-0003](./decisions/0003-time-semantics-and-availability-modes.md) 및 [DATA_CONTRACT.md](./DATA_CONTRACT.md) 8절 반영, 테스트 8건 추가 | `98 passed` (`0 skipped`) |
+| `P2-G5` | `phase2/p2-gate-verification` 마감 커밋 | 버전 `0.2.1` 갱신(`pyproject.toml`, `__init__.py`, `tests/test_cli.py`), [PHASE2_ACCEPTANCE.md](./PHASE2_ACCEPTANCE.md), [RELEASE_NOTES_v0.2.1.md](./RELEASE_NOTES_v0.2.1.md), [ROADMAP.md](./ROADMAP.md) 및 본 보고서 정리 | `98 passed` (`0 skipped`) |
+
+### 5-1. `P2-G5` 로컬 최종 검증 결과 (`v0.2.1`)
+
+- `.\.venv\Scripts\python.exe -m pip install -e ".[dev]"`: `cryptoquanttrading==0.2.1` editable 설치 통과 (`exit 0`)
+- `.\.venv\Scripts\python.exe -m pip check`: `No broken requirements found.` (`exit 0`)
+- `.\.venv\Scripts\python.exe -m compileall -q src`: 통과 (`exit 0`)
+- `$env:CQT_REQUIRE_STORAGE_DEPS="1"; .\.venv\Scripts\python.exe -m pytest -q`: **`98 passed` (`0 failed`, `0 skipped`)**
+- `.\.venv\Scripts\python.exe -m ruff check .`: `All checks passed!` (`exit 0`)
+- `.\.venv\Scripts\python.exe -m cryptoquanttrading doctor --json`: `version: "0.2.1"`, `pyarrow_available: true`, `duckdb_available: true`, `live_trading_enabled: false` (`exit 0`)
+
+### 5-2. Phase 2 종료 시점 알려진 잔여 위험 및 Phase 3 전제
+
+1. **`setuptools` license 표기 경고:** `pyproject.toml`의 `project.license` 테이블 문법에 대한 deprecation warning(`2027-Feb-18` 기한)은 `setuptools>=68` 호환 유지를 위해 현 단계에서 유지함.
+2. **네트워크 환경 의존성 (`P2-G2`):** Bybit 공개 API 실호출 스모크는 실행 환경의 지역 제한/HTTP `403`/`451` 정책 영향을 받으며, 자동화 CI 스위트는 외부 네트워크 없이 결정론적으로 동작하도록 격리 유지함.
+3. **Phase 3 착수 계약:** Phase 3 백테스트·지표 엔진은 [PHASE2_ACCEPTANCE.md](./PHASE2_ACCEPTANCE.md)에 따라 스냅샷(`snapshots/*.parquet`) 기반 입력과 `AvailabilityMode` / `filter_available_candles`를 통해서만 시계열을 소비해야 함.
