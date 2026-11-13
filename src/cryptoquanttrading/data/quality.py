@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from cryptoquanttrading.domain.models import Candle, Market, Timeframe, _utc_aware
+from cryptoquanttrading.domain.models import (
+    AvailabilityMode,
+    Candle,
+    Market,
+    Timeframe,
+    _utc_aware,
+    is_candle_available,
+)
 from cryptoquanttrading.errors import DataIntegrityError, ValidationError
 
 MAX_EXPECTED_BARS = 2_000_000
@@ -88,3 +95,31 @@ def inspect_candles(
             missing += count
         cursor = opened + timeframe.duration
     return QualityReport(expected, len(ordered), missing, tuple(gaps))
+
+
+def filter_available_candles(
+    candles: Sequence[Candle],
+    as_of: datetime,
+    *,
+    mode: AvailabilityMode = AvailabilityMode.THEORETICAL_RECONSTRUCTION,
+    observed_at_by_open_time: Mapping[datetime, datetime] | None = None,
+) -> tuple[Candle, ...]:
+    """Filter out future/unobserved candles for point-in-time replay."""
+    _utc_aware(as_of, "as_of")
+    if not isinstance(mode, AvailabilityMode):
+        raise ValidationError("mode must be an AvailabilityMode")
+    eligible = [
+        candle
+        for candle in candles
+        if is_candle_available(
+            candle,
+            as_of,
+            mode=mode,
+            observed_at=(
+                observed_at_by_open_time.get(candle.open_time)
+                if observed_at_by_open_time is not None
+                else None
+            ),
+        )
+    ]
+    return tuple(sorted(eligible, key=lambda candle: candle.open_time))

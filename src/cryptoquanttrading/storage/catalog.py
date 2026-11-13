@@ -11,7 +11,7 @@ import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,14 +23,15 @@ if TYPE_CHECKING:
     from cryptoquanttrading.adapters.exchanges.bybit import KlineBatch
 
 SCHEMA_VERSION = 1
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _timestamp_ms(t: datetime) -> int:
-    return int(t.timestamp() * 1000)
+    return (t - _EPOCH) // timedelta(milliseconds=1)
 
 
 def _from_ms(value: int) -> datetime:
-    return datetime.fromtimestamp(value / 1000, UTC)
+    return _EPOCH + timedelta(milliseconds=value)
 
 
 def _canonical_json(data: object) -> bytes:
@@ -248,3 +249,34 @@ class SQLiteCatalog:
                 ).fetchall()]
         except sqlite3.Error as exc:
             raise StorageError("failed to list snapshots") from exc
+
+    def list_raw_pages(
+        self, market: Market, timeframe: Timeframe, start: datetime, end: datetime
+    ) -> list[dict[str, object]]:
+        """Return raw API provenance envelopes overlapping [start, end)."""
+        start_ms = _timestamp_ms(start)
+        end_ms = _timestamp_ms(end)
+        try:
+            with self._connect() as con:
+                con.row_factory = sqlite3.Row
+                rows = con.execute(
+                    """
+                    SELECT id, exchange, kind, symbol, timeframe,
+                           start_ms, end_ms, observed_ms, relative_path, payload_sha256
+                    FROM raw_pages
+                    WHERE exchange=? AND kind=? AND symbol=? AND timeframe=?
+                      AND end_ms > ? AND start_ms < ?
+                    ORDER BY observed_ms, start_ms, id
+                    """,
+                    (
+                        market.exchange.value,
+                        market.kind.value,
+                        market.symbol,
+                        timeframe.value,
+                        start_ms,
+                        end_ms,
+                    ),
+                ).fetchall()
+                return [dict(row) for row in rows]
+        except sqlite3.Error as exc:
+            raise StorageError("failed to list raw pages") from exc

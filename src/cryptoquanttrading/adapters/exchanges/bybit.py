@@ -6,11 +6,13 @@ Only public GET /v5/market/kline is used. No order endpoint or API keys.
 from __future__ import annotations
 
 import json
+import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -20,6 +22,7 @@ from cryptoquanttrading.errors import DataSourceError, ValidationError
 
 _BYBIT_URL = "https://api.bybit.com/v5/market/kline"
 _RETRYABLE_HTTP = frozenset({429, 500, 502, 503, 504})
+_RESTRICTED_HTTP = frozenset({403, 451})
 _RETRYABLE_RET_CODES = frozenset({10006, 10016})
 _TIMEFRAMES = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
 
@@ -53,6 +56,7 @@ def _utc(value: datetime, label: str) -> None:
 def _parse_candle(
     row: object, market: Market, timeframe: Timeframe, *, observed_at: datetime
 ) -> Candle:
+    _utc(observed_at, "observed_at")
     if not isinstance(row, list) or len(row) < 6:
         raise DataSourceError("Bybit returned malformed kline row")
     try:
@@ -136,8 +140,12 @@ class BybitKlineSource:
                         wait = min(max(int(retry_after), wait), 30)
                     self.sleeper(wait)
                     continue
+                if exc.code in _RESTRICTED_HTTP:
+                    raise DataSourceError(
+                        f"Bybit HTTP error {exc.code}: access denied or regionally restricted"
+                    ) from exc
                 raise DataSourceError(f"Bybit HTTP error {exc.code}") from exc
-            except (URLError, TimeoutError, ConnectionError) as exc:
+            except (URLError, HTTPException, ssl.SSLError, TimeoutError, ConnectionError) as exc:
                 if attempt < self.max_retries:
                     self.sleeper(min(2**attempt, 8))
                     continue
