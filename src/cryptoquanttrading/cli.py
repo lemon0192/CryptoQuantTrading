@@ -9,11 +9,18 @@ import platform
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from cryptoquanttrading import __version__
 from cryptoquanttrading.config import AppConfig
-from cryptoquanttrading.domain.models import Exchange, Market, MarketKind, Timeframe
+from cryptoquanttrading.domain.models import (
+    AvailabilityMode,
+    Exchange,
+    Market,
+    MarketKind,
+    Timeframe,
+)
 from cryptoquanttrading.errors import CQTError, ValidationError
 from cryptoquanttrading.logging_config import configure_logging
 
@@ -28,7 +35,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "log_dir": str(config.log_dir),
         "log_level": config.log_level,
         "json_logs": config.json_logs,
-        "phase": 2,
+        "phase": 3,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
         "live_trading_enabled": False,
@@ -57,7 +64,7 @@ def _range_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 1-2")
+    parser = argparse.ArgumentParser(prog="cqt", description="CryptoQuantTrading Phase 0-3")
     actions = parser.add_subparsers(dest="command", required=True)
     actions.add_parser("version", help="Print project version")
     doctor = actions.add_parser("doctor", help="Validate environment without creating files")
@@ -76,6 +83,20 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("snapshot_id")
     query.add_argument("--limit", type=int, default=20)
     query.add_argument("--json", action="store_true")
+    strategies = actions.add_parser("strategies", help="List registered pure strategies")
+    strategies.add_argument("--json", action="store_true")
+    sig = actions.add_parser("signal", help="Generate point-in-time strategy signals from a snapshot")
+    sig.add_argument("snapshot_id")
+    sig.add_argument("--strategy", required=True, help="Registered strategy ID")
+    sig.add_argument("--param", action="append", default=[], help="Strategy parameter key=value")
+    sig.add_argument("--max-weight", default="1", help="Max long spot exposure in (0, 1]")
+    sig.add_argument(
+        "--availability-mode",
+        choices=[m.value for m in AvailabilityMode],
+        default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
+    )
+    sig.add_argument("--as-of", type=_parse_utc, default=None, help="Single UTC evaluation timestamp")
+    sig.add_argument("--json", action="store_true")
     return parser
 
 
@@ -117,10 +138,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "snapshots":
             _format(catalog.list_snapshots(), args.json)
             return 0
+        if args.command == "strategies":
+            from cryptoquanttrading.core.strategies import default_strategy_registry
+
+            descriptors = [d.as_dict() for d in default_strategy_registry().list_descriptors()]
+            _format(descriptors, args.json)
+            return 0
         if args.command == "query-snapshot":
             from cryptoquanttrading.storage.snapshots import query_snapshot
 
             _format(query_snapshot(catalog, args.snapshot_id, limit=args.limit), args.json)
+            return 0
+        if args.command == "signal":
+            from cryptoquanttrading.data.signals import parse_cli_parameters, run_snapshot_signals
+
+            try:
+                max_weight = Decimal(str(args.max_weight))
+            except InvalidOperation as exc:
+                raise ValidationError("max-weight must be a finite Decimal") from exc
+            report = run_snapshot_signals(
+                catalog,
+                args.snapshot_id,
+                args.strategy,
+                parameters=parse_cli_parameters(args.param),
+                max_weight=max_weight,
+                availability_mode=AvailabilityMode(args.availability_mode),
+                as_of=args.as_of,
+            )
+            _format(report.as_dict(), args.json)
             return 0
         market, timeframe = _market(args)
         from cryptoquanttrading.data.quality import inspect_candles, validate_range

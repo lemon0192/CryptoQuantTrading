@@ -6,15 +6,17 @@ import hashlib
 import os
 import tempfile
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from cryptoquanttrading.data.quality import QualityReport, inspect_candles, validate_range
-from cryptoquanttrading.domain.models import Market, Timeframe
+from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 from cryptoquanttrading.errors import DataIntegrityError, StorageError
 from cryptoquanttrading.storage.catalog import (
     SQLiteCatalog,
     _canonical_json,
+    _from_ms,
     _timestamp_ms,
 )
 
@@ -197,3 +199,60 @@ def query_snapshot(catalog: SQLiteCatalog, snapshot_id: str, *, limit: int = 20)
             }
     except Exception as exc:
         raise StorageError("failed to query snapshot with DuckDB") from exc
+
+
+def load_snapshot_candles(
+    catalog: SQLiteCatalog, snapshot_id: str
+) -> tuple[dict[str, Any], tuple[Candle, ...], dict[datetime, datetime]]:
+    """Verify Parquet SHA256 and reconstruct immutable Candles and observed_at provenance."""
+    record = catalog.get_snapshot(snapshot_id)
+    path = _verified_path(catalog, record)
+    _, pq = _dependencies()
+    try:
+        rows = pq.read_table(path).to_pylist()
+    except Exception as exc:
+        raise StorageError("failed to read Parquet snapshot") from exc
+
+    market = Market(
+        Exchange(str(record["exchange"])),
+        MarketKind(str(record["kind"])),
+        str(record["symbol"]),
+    )
+    timeframe = Timeframe(str(record["timeframe"]))
+    rows_sorted = sorted(rows, key=lambda r: int(r["open_ms"]))
+
+    try:
+        candles = tuple(
+            Candle(
+                market=market,
+                timeframe=timeframe,
+                open_time=_from_ms(int(row["open_ms"])),
+                open=Decimal(str(row["open"])),
+                high=Decimal(str(row["high"])),
+                low=Decimal(str(row["low"])),
+                close=Decimal(str(row["close"])),
+                volume=Decimal(str(row["volume"])),
+                available_at=_from_ms(int(row["available_ms"])),
+            )
+            for row in rows_sorted
+        )
+    except Exception as exc:
+        raise DataIntegrityError("snapshot Parquet rows failed domain validation") from exc
+
+    start = _from_ms(int(record["start_ms"]))
+    end = _from_ms(int(record["end_ms"]))
+    raw_pages = catalog.list_raw_pages(market, timeframe, start, end)
+    observed_by_open: dict[datetime, datetime] = {}
+    for candle in candles:
+        open_ms = _timestamp_ms(candle.open_time)
+        close_ms = _timestamp_ms(candle.close_time)
+        valid_obs = [
+            int(page["observed_ms"])
+            for page in raw_pages
+            if int(page["start_ms"]) <= open_ms < int(page["end_ms"])
+            and int(page["observed_ms"]) >= close_ms
+        ]
+        if valid_obs:
+            observed_by_open[candle.open_time] = _from_ms(min(valid_obs))
+
+    return record, candles, observed_by_open
