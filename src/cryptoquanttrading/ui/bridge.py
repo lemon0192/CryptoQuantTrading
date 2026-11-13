@@ -19,6 +19,12 @@ from cryptoquanttrading.ui.backtest_vm import (
     BacktestViewModel,
 )
 from cryptoquanttrading.ui.catalog_vm import DataCatalogViewModel, SourceFactory
+from cryptoquanttrading.ui.chart_scenegraph import FinancialPlotItem, ensure_chart_qml_registered
+from cryptoquanttrading.ui.chart_viewport import (
+    ChartFrame,
+    build_strategy_comparison_rows,
+    frame_from_backtest_output,
+)
 from cryptoquanttrading.ui.design_system import (
     DEFAULT_KEYBOARD_SHORTCUTS,
     MAX_FONT_SCALE,
@@ -262,6 +268,155 @@ class BacktestController(QObject):
         self._app.cancelActiveTask()
 
 
+class ChartsController(QObject):
+    """QML controller feeding GPU SceneGraph FinancialPlotItems and strategy comparisons (P8-D)."""
+
+    chartsChanged = Signal()
+
+    def __init__(self, app_controller: ResearchAppController) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._runs: dict[str, BacktestRunOutput] = {}
+        self._run_order: list[str] = []
+        self._active_run_id = ""
+        self._max_bars = 240
+        self._window_start: int | None = None
+        self._window_end: int | None = None
+        self._frame: ChartFrame | None = None
+        self._comparison_rows: list[dict[str, object]] = []
+        self._comparison_warnings: list[str] = []
+
+        self._candle_plot: FinancialPlotItem | None = None
+        self._equity_plot: FinancialPlotItem | None = None
+        self._drawdown_plot: FinancialPlotItem | None = None
+
+    @Property(str, notify=chartsChanged)
+    def activeRunId(self) -> str:
+        return self._active_run_id
+
+    @Property(str, notify=chartsChanged)
+    def latestEquityText(self) -> str:
+        return self._frame.latest_equity_text if self._frame is not None else "-"
+
+    @Property(str, notify=chartsChanged)
+    def maxDrawdownText(self) -> str:
+        return self._frame.max_drawdown_text if self._frame is not None else "-"
+
+    @Property(str, notify=chartsChanged)
+    def cumulativeReturnText(self) -> str:
+        return self._frame.cumulative_return_text if self._frame is not None else "-"
+
+    @Property(str, notify=chartsChanged)
+    def visibleBarRangeText(self) -> str:
+        if self._frame is None or self._frame.total_bars_available == 0:
+            return "0/0"
+        return (
+            f"{self._frame.window_start}..{self._frame.window_end}"
+            f"/{self._frame.total_bars_available}"
+        )
+
+    @Property("QVariantList", notify=chartsChanged)
+    def comparisonRows(self) -> list[dict[str, object]]:
+        return self._comparison_rows
+
+    @Property("QVariantList", notify=chartsChanged)
+    def comparisonWarnings(self) -> list[str]:
+        return self._comparison_warnings
+
+    @property
+    def current_frame(self) -> ChartFrame | None:
+        return self._frame
+
+    @Slot(QObject, QObject, QObject)
+    def bindPlots(
+        self,
+        candle_plot: QObject | None,
+        equity_plot: QObject | None,
+        drawdown_plot: QObject | None,
+    ) -> None:
+        self._candle_plot = candle_plot if isinstance(candle_plot, FinancialPlotItem) else None
+        self._equity_plot = equity_plot if isinstance(equity_plot, FinancialPlotItem) else None
+        self._drawdown_plot = (
+            drawdown_plot if isinstance(drawdown_plot, FinancialPlotItem) else None
+        )
+        self._push_frame()
+
+    def register_run(self, output: BacktestRunOutput) -> None:
+        """Register completed BacktestRunOutput, update comparison table, and plot."""
+        self._runs[output.run_id] = output
+        if output.run_id not in self._run_order:
+            self._run_order.append(output.run_id)
+        ordered_runs = [self._runs[rid] for rid in self._run_order]
+        rows, warns = build_strategy_comparison_rows(ordered_runs)
+        self._comparison_rows = rows
+        self._comparison_warnings = warns
+        self._active_run_id = output.run_id
+        self._window_start = None
+        self._window_end = None
+        self._rebuild_frame()
+
+    def _rebuild_frame(self) -> None:
+        output = self._runs.get(self._active_run_id)
+        if output is None:
+            self._frame = None
+        else:
+            self._frame = frame_from_backtest_output(
+                output,
+                window_start=self._window_start,
+                window_end=self._window_end,
+                max_bars=self._max_bars,
+            )
+            self._window_start = self._frame.window_start
+            self._window_end = self._frame.window_end
+        self._push_frame()
+        self.chartsChanged.emit()
+
+    def _push_frame(self) -> None:
+        for plot in (self._candle_plot, self._equity_plot, self._drawdown_plot):
+            if plot is not None:
+                plot.set_frame(self._frame)
+
+    @Slot(str)
+    def selectRun(self, run_id: str) -> None:
+        if run_id in self._runs and run_id != self._active_run_id:
+            self._active_run_id = run_id
+            self._window_start = None
+            self._window_end = None
+            self._rebuild_frame()
+
+    @Slot(int)
+    def panBars(self, delta: int) -> None:
+        output = self._runs.get(self._active_run_id)
+        if output is None or self._frame is None:
+            return
+        total = len(output.candles)
+        span = max(2, self._frame.window_end - self._frame.window_start)
+        new_start = max(0, min(total - span, self._frame.window_start + delta))
+        self._window_start = new_start
+        self._window_end = min(total, new_start + span)
+        self._rebuild_frame()
+
+    @Slot(float)
+    def zoomFactor(self, factor: float) -> None:
+        output = self._runs.get(self._active_run_id)
+        if output is None or self._frame is None or factor <= 0:
+            return
+        total = len(output.candles)
+        cur_span = max(2, self._frame.window_end - self._frame.window_start)
+        new_span = max(8, min(total, round(cur_span * factor)))
+        self._window_end = self._frame.window_end
+        self._window_start = max(0, self._window_end - new_span)
+        self._max_bars = max(120, min(600, new_span))
+        self._rebuild_frame()
+
+    @Slot()
+    def resetZoom(self) -> None:
+        self._window_start = None
+        self._window_end = None
+        self._max_bars = 240
+        self._rebuild_frame()
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
@@ -312,6 +467,8 @@ class ResearchAppController(QObject):
         self._dispatcher.resultReceived.connect(self._on_worker_result)
         self._catalog_ctrl = DataCatalogController(self, source_factory=catalog_source_factory)
         self._backtest_ctrl = BacktestController(self)
+        self._charts_ctrl = ChartsController(self)
+        self._backtest_ctrl.runCompleted.connect(self._charts_ctrl.register_run)
 
     @Property(QObject, constant=True)
     def catalog(self) -> DataCatalogController:
@@ -320,6 +477,10 @@ class ResearchAppController(QObject):
     @Property(QObject, constant=True)
     def backtest(self) -> BacktestController:
         return self._backtest_ctrl
+
+    @Property(QObject, constant=True)
+    def charts(self) -> ChartsController:
+        return self._charts_ctrl
 
     # ---- Immutable Safety Properties ----
     @Property(bool, constant=True)
@@ -656,6 +817,7 @@ def create_qml_engine(
         raise ValidationError("QGuiApplication must be initialized before create_qml_engine")
 
     QQuickStyle.setStyle("Basic")
+    ensure_chart_qml_registered()
     ctrl = (
         controller
         if controller is not None

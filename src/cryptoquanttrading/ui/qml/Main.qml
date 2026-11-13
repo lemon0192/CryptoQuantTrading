@@ -285,8 +285,13 @@ ApplicationWindow {
                         controller: appController
                     }
 
+                    ChartsView {
+                        objectName: "chartsView"
+                        controller: appController
+                    }
+
                     Repeater {
-                        model: appController.workspaceTabs.slice(2)
+                        model: appController.workspaceTabs.slice(3)
 
                         Rectangle {
                             required property var modelData
