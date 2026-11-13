@@ -26,6 +26,14 @@ from cryptoquanttrading.core.research.grid_search import (
     GridSearchReport,
     run_bounded_grid_search,
 )
+from cryptoquanttrading.core.research.validation import (
+    SensitivityCell,
+    SensitivityReport,
+    WalkForwardFoldResult,
+    WalkForwardReport,
+    run_sensitivity_analysis,
+    run_walk_forward_validation,
+)
 
 __all__ = [
     "CandidateStatus",
@@ -36,8 +44,12 @@ __all__ = [
     "GridSearchBudget",
     "GridSearchReport",
     "InMemoryExperimentLedger",
+    "SensitivityCell",
+    "SensitivityReport",
     "StrategyComparisonReport",
     "StrategyComparisonRow",
+    "WalkForwardFoldResult",
+    "WalkForwardReport",
     "build_registered_strategy",
     "canonical_sha256",
     "compare_experiment_records",
@@ -46,4 +58,6 @@ __all__ = [
     "run_bounded_grid_search",
     "run_fair_strategy_comparison",
     "run_reproducible_experiment",
+    "run_sensitivity_analysis",
+    "run_walk_forward_validation",
 ]
