@@ -75,9 +75,11 @@ class PaperRiskViewModel:
                 cp,
                 staleness_policy=ForwardStalenessPolicy(),
                 market_clock=LiveMarketClock(),
+                risk_gate=self._risk_gate,
             )
             self._peak_equity = max(
                 initial_cash,
+                self._engine.peak_equity,
                 *(
                     Decimal(str(a["equity_point"]["equity"]))
                     for a in existing_audits
@@ -90,6 +92,7 @@ class PaperRiskViewModel:
                 opened_at=datetime(2025, 1, 1, tzinfo=UTC),
                 staleness_policy=ForwardStalenessPolicy(),
                 market_clock=LiveMarketClock(),
+                risk_gate=self._risk_gate,
             )
             self._peak_equity = initial_cash
 
@@ -251,14 +254,20 @@ class PaperRiskViewModel:
             eval_as_of = view.as_of + timedelta(seconds=simulated_data_lag_seconds)
             self._last_staleness_seconds = max(0, int((eval_as_of - bar.close_time).total_seconds()))
 
-            eq = self._engine.paper_session.current_equity(bar.close)
+            ps = self._engine.paper_session
+            eq = ps.current_equity(bar.close)
             self._peak_equity = max(self._peak_equity, eq)
+            daily_start = self._engine.daily_start_equity_for(eval_as_of, current_equity=eq)
+            cur_weight = (
+                (ps.position.quantity * bar.close) / eq if eq > Decimal("0") else Decimal("0")
+            )
             state = PortfolioRiskState(
                 as_of=eval_as_of,
                 equity=eq,
                 peak_equity=self._peak_equity,
-                daily_start_equity=self._config.initial_cash,
-                cash=self._engine.paper_session.cash,
+                daily_start_equity=daily_start,
+                cash=ps.cash,
+                current_position_weight=cur_weight,
                 latest_data_at=bar.close_time,
             )
             outcome = evaluate_resilient_paper_cycle(
@@ -297,6 +306,7 @@ class PaperRiskViewModel:
                 [bar],
                 decision_fn=lambda _h, _b, _t, w=target_w, s=strat_id, r=reason: (w, s, r),
                 polled_at=view.as_of,
+                approved_risk_decision=outcome.risk_decision,
             )
             self._store.save_audits(self._account_id, res.audits)
             self._store.save_checkpoint(res.checkpoint, saved_at=view.as_of)

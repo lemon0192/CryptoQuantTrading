@@ -206,3 +206,40 @@ def test_qml_paper_risk_view_safety_mode_controls_and_outage_monitor(tmp_path: P
     finally:
         ctrl.shutdown()
         del engine
+
+
+def test_p9_h5_daily_loss_baseline_tracks_utc_day_and_survives_restart(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    data_dir = tmp_path / "daily_data"
+    cat = SQLiteCatalog(data_dir)
+    # Day 1-2 (48 bars): price climbs 100 -> 288 so sma_cross grows equity well above initial_cash=10000.
+    # Day 3 (bar 48 open=288, bar 49 drops to 240): ~8% intraday equity drop (>5% daily limit, <15% drawdown)
+    # while equity stays well ABOVE initial_cash=10000!
+    bars = []
+    for idx in range(50):
+        if idx < 48:
+            px = str(100 + idx * 4)
+        elif idx == 48:
+            px = "288"
+        else:
+            px = "240"
+        bars.append(candle(idx, price=px))
+    cat.save_batch(MARKET, TF, batch(*bars))
+    record, _ = create_snapshot(cat, MARKET, TF, BASE, BASE + TF.duration * len(bars))
+    snap_id = str(record["id"])
+
+    vm1 = PaperRiskViewModel(data_dir, initial_cash=Decimal("10000"))
+    vm1.set_coordinator_mode("rule_only")
+    vm1.step_snapshot_cycles(snapshot_id=snap_id, max_steps=49)
+    assert vm1.engine.current_day == (BASE + timedelta(hours=49)).date()
+    day3_start = vm1.engine.daily_start_equity
+    assert day3_start > Decimal("12000")
+
+    vm2 = PaperRiskViewModel(data_dir, initial_cash=Decimal("10000"))
+    assert vm2.restored_from_checkpoint is True
+    assert vm2.engine.daily_start_equity == day3_start
+    rows = vm2.step_snapshot_cycles(snapshot_id=snap_id, max_steps=1)
+    assert vm2.engine.paper_session.current_equity(Decimal("240")) > Decimal("10000")
+    assert rows[0]["risk_status"] == "rejected_daily_loss"
+    assert rows[0]["approved_weight"] == "0"

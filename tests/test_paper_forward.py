@@ -94,7 +94,8 @@ def test_forward_engine_deduplicates_bars_and_blocks_stale_data() -> None:
     # c_stale has age 2h30m > 2h (rejected), c_future close_time 04:00 > 03:30 (rejected)
     assert res1.processed_count == 2  # c1 and c2 processed
     assert res1.stale_rejected_count == 2
-    assert len(engine.paper_session.fills) == 1  # c1 queued BUY, c2 filled T+1
+    # P9-H3: decision made at T0+3h30m cannot back-fill on c2.open_time (T0+2h)
+    assert len(engine.paper_session.fills) == 0
 
     # Re-polling exact same candles at T0+3h45m must produce ZERO duplicate fills!
     res_dup = engine.poll_and_step(
@@ -105,7 +106,19 @@ def test_forward_engine_deduplicates_bars_and_blocks_stale_data() -> None:
     )
     assert res_dup.processed_count == 0
     assert res_dup.duplicate_skipped_count == 2
+    assert len(engine.paper_session.fills) == 0
+
+    # Next eligible bar open_time >= T0+3h30m (c4 open=T0+4h) executes the pending order
+    c4 = _candle(4, "108")
+    res_fill = engine.poll_and_step(
+        [c4],
+        decision_fn=lambda _h, _b, _t: (Decimal("0.5"), "sma_cross", "half weight"),
+        observed_at_by_open_time={c4.open_time: c4.close_time},
+        polled_at=c4.close_time,
+    )
+    assert res_fill.processed_count == 1
     assert len(engine.paper_session.fills) == 1
+    assert engine.paper_session.fills[0].executed_at == c4.open_time
 
 
 def test_forward_engine_sqlite_restart_recovery_and_bybit_mock_service(tmp_path: Path) -> None:
@@ -210,3 +223,135 @@ def test_forward_engine_sqlite_restart_recovery_and_bybit_mock_service(tmp_path:
     assert svc_res_2.processed_count == 0
     assert svc_res_2.duplicate_skipped_count == 2
     assert len(svc.store.list_audits("svc-bybit")) == 2
+
+
+def test_p9_h2_strict_observed_warmup_history_and_checkpoint_restore() -> None:
+    from cryptoquanttrading.core.strategies import SmaCrossStrategy
+
+    cfg = _config("fwd-sma")
+    candles = [
+        _candle(0, "100"),
+        _candle(1, "98"),
+        _candle(2, "105"),
+        _candle(3, "112"),
+        _candle(4, "118"),
+    ]
+    obs = {c.open_time: c.close_time for c in candles}
+    strat = SmaCrossStrategy(
+        fast_period=2, slow_period=3, availability_mode=AvailabilityMode.STRICT_OBSERVED
+    )
+    engine = ForwardPaperEngine(
+        cfg,
+        opened_at=_T0,
+        staleness_policy=ForwardStalenessPolicy(max_bar_age=timedelta(hours=2)),
+        market_clock=SimulatedMarketClock(_T0),
+    )
+    reasons: list[str] = []
+    for idx, bar in enumerate(candles[:3]):
+        res = engine.poll_and_step(
+            [bar],
+            strategy=strat,
+            observed_at_by_open_time=obs,
+            polled_at=bar.close_time,
+        )
+        assert res.processed_count == 1
+        reasons.append(res.audits[0].reason)
+        if idx == 2:
+            assert "insufficient_warmup" not in res.audits[0].reason
+
+    assert "insufficient_warmup" in reasons[0]
+    assert "insufficient_warmup" in reasons[1]
+
+    # Checkpoint & restore preserves prior observed_at history so bar 3 evaluates immediately
+    restored = ForwardPaperEngine.restore(
+        engine.checkpoint(),
+        staleness_policy=ForwardStalenessPolicy(max_bar_age=timedelta(hours=2)),
+        market_clock=SimulatedMarketClock(candles[2].close_time),
+    )
+    res3 = restored.poll_and_step(
+        [candles[3]],
+        strategy=strat,
+        observed_at_by_open_time=obs,
+        polled_at=candles[3].close_time,
+    )
+    assert res3.processed_count == 1
+    assert "insufficient_warmup" not in res3.audits[0].reason
+    assert len(restored.paper_session.fills) == 1
+
+
+def test_p9_h3_delayed_batch_poll_never_backfills_past_bar_opens() -> None:
+    from cryptoquanttrading.core.paper.risk_gate import RiskGate, RiskPolicyConfig
+
+    cfg = _config("fwd-p9h3")
+    candles = [_candle(i, str(100 + i)) for i in range(5)]  # 00:00..04:00
+    obs = {c.open_time: c.close_time for c in candles}
+    polled_late = _T0 + timedelta(hours=6)
+    policy = RiskPolicyConfig(max_data_staleness=timedelta(hours=10))
+
+    engine = ForwardPaperEngine(
+        cfg,
+        opened_at=_T0,
+        staleness_policy=ForwardStalenessPolicy(max_bar_age=timedelta(hours=10)),
+        market_clock=SimulatedMarketClock(polled_late),
+        risk_gate=RiskGate(policy),
+    )
+    res = engine.poll_and_step(
+        candles,
+        decision_fn=lambda _h, _b, _t: (Decimal("0.5"), "sma_cross", "late batch buy"),
+        observed_at_by_open_time=obs,
+        polled_at=polled_late,
+    )
+    assert res.processed_count == 5
+    # Decision was made at 06:00 -> ZERO fills allowed at 01:00..04:00
+    assert len(engine.paper_session.fills) == 0
+
+    # Restore preserves decision_at=06:00 deterministically
+    restored = ForwardPaperEngine.restore(
+        engine.checkpoint(),
+        staleness_policy=ForwardStalenessPolicy(max_bar_age=timedelta(hours=10)),
+        market_clock=SimulatedMarketClock(polled_late),
+        risk_gate=RiskGate(policy),
+    )
+    assert restored.state_digest() == engine.state_digest()
+
+    # Only a bar opening at or after 06:00 can fill the pending order
+    bar6 = _candle(6, "110")
+    res6 = restored.poll_and_step(
+        [bar6],
+        decision_fn=lambda _h, _b, _t: (Decimal("0.5"), "sma_cross", "hold"),
+        observed_at_by_open_time={bar6.open_time: bar6.close_time},
+        polled_at=bar6.close_time,
+    )
+    assert res6.processed_count == 1
+    assert len(restored.paper_session.fills) == 1
+    assert restored.paper_session.fills[0].executed_at == bar6.open_time
+
+
+def test_p9_h5_forward_engine_enforces_risk_gate_and_marks_manual_unmanaged() -> None:
+    from cryptoquanttrading.core.paper import PaperExecutionSession
+
+    cfg = _config("fwd-risk")
+    c0 = _candle(0, "100")
+    engine = ForwardPaperEngine(
+        cfg,
+        opened_at=_T0,
+        market_clock=SimulatedMarketClock(c0.close_time),
+    )
+    res = engine.poll_and_step(
+        [c0],
+        decision_fn=lambda _h, _b, _t: (Decimal("1.0"), "over_exposed", "100% weight"),
+        observed_at_by_open_time={c0.open_time: c0.close_time},
+        polled_at=c0.close_time,
+    )
+    assert res.processed_count == 1
+    audit = res.audits[0]
+    assert audit.risk_managed is True
+    assert audit.risk_status == "capped"
+    assert audit.requested_weight == Decimal("0.50")
+
+    manual = PaperExecutionSession(cfg, opened_at=c0.open_time)
+    manual_audit = manual.step_bar(
+        c0, target_weight=Decimal("1"), strategy_id="manual", observed_at=c0.close_time
+    )
+    assert manual_audit.risk_managed is False
+    assert manual_audit.risk_status == "unmanaged_manual_simulation"

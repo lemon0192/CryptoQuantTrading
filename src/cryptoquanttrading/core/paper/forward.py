@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -13,11 +13,22 @@ from cryptoquanttrading.core.backtest import (
     LiveMarketClock,
     MarketClock,
 )
+from cryptoquanttrading.core.forecasts import (
+    Decision,
+    DecisionKind,
+    Evidence,
+    EvidenceKind,
+    Forecast,
+    Scenario,
+)
+from cryptoquanttrading.core.paper.coordinator import CoordinatorMode, DecisionProposal
+from cryptoquanttrading.core.paper.risk_gate import PortfolioRiskState, RiskDecision, RiskGate
 from cryptoquanttrading.core.paper.wallet_runner import (
     PaperAccountConfig,
     PaperExecutionSession,
     PaperStepAudit,
 )
+from cryptoquanttrading.core.research.analyst import AnalystOutcomeStatus
 from cryptoquanttrading.core.research.experiments import canonical_sha256
 from cryptoquanttrading.core.strategies import Observation, PureStrategy
 from cryptoquanttrading.domain.models import (
@@ -121,6 +132,9 @@ class ForwardDecisionRecord:
     strategy_id: str
     reason: str
     observed_at: datetime | None = None
+    decision_at: datetime | None = None
+    risk_managed: bool = True
+    risk_status: str = "approved"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -129,6 +143,9 @@ class ForwardDecisionRecord:
             "strategy_id": self.strategy_id,
             "reason": self.reason,
             "observed_at": self.observed_at.isoformat() if self.observed_at else None,
+            "decision_at": self.decision_at.isoformat() if self.decision_at else None,
+            "risk_managed": self.risk_managed,
+            "risk_status": self.risk_status,
         }
 
     @classmethod
@@ -137,12 +154,16 @@ class ForwardDecisionRecord:
         if not isinstance(bar_map, Mapping):
             raise StorageError("invalid serialized ForwardDecisionRecord.bar")
         obs_raw = raw.get("observed_at")
+        dec_raw = raw.get("decision_at")
         return cls(
             bar=_candle_from_dict(bar_map),
             target_weight=Decimal(str(raw["target_weight"])),
             strategy_id=str(raw["strategy_id"]),
             reason=str(raw["reason"]),
             observed_at=_parse_dt(obs_raw, "observed_at") if obs_raw else None,
+            decision_at=_parse_dt(dec_raw, "decision_at") if dec_raw else None,
+            risk_managed=bool(raw.get("risk_managed", True)),
+            risk_status=str(raw.get("risk_status", "approved")),
         )
 
 
@@ -156,6 +177,9 @@ class ForwardPaperCheckpoint:
     last_poll_at: datetime | None
     history: tuple[ForwardDecisionRecord, ...]
     state_digest: str
+    daily_start_date: str | None = None
+    daily_start_equity: Decimal | None = None
+    peak_equity: Decimal | None = None
 
     def as_dict(self) -> dict[str, object]:
         cfg = self.account_config
@@ -181,6 +205,11 @@ class ForwardPaperCheckpoint:
             "last_poll_at": self.last_poll_at.isoformat() if self.last_poll_at else None,
             "history": [rec.as_dict() for rec in self.history],
             "state_digest": self.state_digest,
+            "daily_start_date": self.daily_start_date,
+            "daily_start_equity": (
+                str(self.daily_start_equity) if self.daily_start_equity is not None else None
+            ),
+            "peak_equity": str(self.peak_equity) if self.peak_equity is not None else None,
             "simulation_only": True,
         }
 
@@ -226,6 +255,9 @@ class ForwardPaperCheckpoint:
         history = tuple(ForwardDecisionRecord.from_dict(item) for item in raw_hist)
         last_proc = raw.get("last_processed_open_time")
         last_poll = raw.get("last_poll_at")
+        daily_date_raw = raw.get("daily_start_date")
+        daily_eq_raw = raw.get("daily_start_equity")
+        peak_eq_raw = raw.get("peak_equity")
         return cls(
             account_config=cfg,
             opened_at=_parse_dt(raw["opened_at"], "opened_at"),
@@ -235,6 +267,9 @@ class ForwardPaperCheckpoint:
             last_poll_at=_parse_dt(last_poll, "last_poll_at") if last_poll else None,
             history=history,
             state_digest=str(raw["state_digest"]),
+            daily_start_date=str(daily_date_raw) if daily_date_raw else None,
+            daily_start_equity=Decimal(str(daily_eq_raw)) if daily_eq_raw is not None else None,
+            peak_equity=Decimal(str(peak_eq_raw)) if peak_eq_raw is not None else None,
         )
 
 
@@ -262,6 +297,7 @@ class ForwardPaperEngine:
         opened_at: datetime,
         staleness_policy: ForwardStalenessPolicy | None = None,
         market_clock: MarketClock | None = None,
+        risk_gate: RiskGate | None = None,
     ) -> None:
         _utc_aware(opened_at, "opened_at")
         self._config = config
@@ -272,6 +308,9 @@ class ForwardPaperEngine:
         self._clock: MarketClock = (
             market_clock if market_clock is not None else LiveMarketClock()
         )
+        self._risk_gate: RiskGate = risk_gate if risk_gate is not None else RiskGate()
+        if not isinstance(self._risk_gate, RiskGate):
+            raise ValidationError("risk_gate must be a RiskGate")
         self._paper_clock_now: list[datetime] = [opened_at]
         self._paper = PaperExecutionSession(
             config,
@@ -279,13 +318,50 @@ class ForwardPaperEngine:
             market_clock=LiveMarketClock(clock_fn=lambda: self._paper_clock_now[0]),
         )
         self._history_candles: list[Candle] = []
+        self._observed_history: dict[datetime, datetime] = {}
         self._records: list[ForwardDecisionRecord] = []
         self._last_processed_open_time: datetime | None = None
         self._last_poll_at: datetime | None = None
+        self._peak_equity: Decimal = config.initial_cash
+        self._current_day: date | None = None
+        self._daily_start_equity: Decimal = config.initial_cash
 
     @property
     def paper_session(self) -> PaperExecutionSession:
         return self._paper
+
+    @property
+    def risk_gate(self) -> RiskGate:
+        return self._risk_gate
+
+    @property
+    def peak_equity(self) -> Decimal:
+        return self._peak_equity
+
+    @property
+    def current_day(self) -> date | None:
+        return self._current_day
+
+    @property
+    def daily_start_equity(self) -> Decimal:
+        return self._daily_start_equity
+
+    def daily_start_equity_for(self, as_of: datetime, *, current_equity: Decimal) -> Decimal:
+        """Return UTC-day starting equity baseline without resetting mid-day."""
+        day = as_of.astimezone(UTC).date()
+        if self._current_day is None or day > self._current_day:
+            return current_equity
+        return self._daily_start_equity
+
+    def _update_equity_baselines(self, as_of: datetime, mark_price: Decimal) -> Decimal:
+        mark_eq = self._paper.current_equity(mark_price)
+        if mark_eq > self._peak_equity:
+            self._peak_equity = mark_eq
+        day = as_of.astimezone(UTC).date()
+        if self._current_day is None or day > self._current_day:
+            self._current_day = day
+            self._daily_start_equity = mark_eq
+        return mark_eq
 
     @property
     def last_processed_open_time(self) -> datetime | None:
@@ -317,6 +393,9 @@ class ForwardPaperEngine:
             last_poll_at=self._last_poll_at,
             history=tuple(self._records),
             state_digest=self.state_digest(),
+            daily_start_date=self._current_day.isoformat() if self._current_day else None,
+            daily_start_equity=self._daily_start_equity,
+            peak_equity=self._peak_equity,
         )
 
     @classmethod
@@ -326,6 +405,7 @@ class ForwardPaperEngine:
         *,
         staleness_policy: ForwardStalenessPolicy | None = None,
         market_clock: MarketClock | None = None,
+        risk_gate: RiskGate | None = None,
     ) -> ForwardPaperEngine:
         """Rehydrate paper session deterministically from checkpoint and verify digest."""
         engine = cls(
@@ -333,6 +413,7 @@ class ForwardPaperEngine:
             opened_at=checkpoint.opened_at,
             staleness_policy=staleness_policy,
             market_clock=market_clock,
+            risk_gate=risk_gate,
         )
         for rec in checkpoint.history:
             rec_eval = (
@@ -340,19 +421,33 @@ class ForwardPaperEngine:
                 if rec.observed_at is not None
                 else rec.bar.close_time
             )
-            if rec_eval > engine._paper_clock_now[0]:
-                engine._paper_clock_now[0] = rec_eval
+            rec_decision = (
+                max(rec_eval, rec.decision_at) if rec.decision_at is not None else rec_eval
+            )
+            if rec_decision > engine._paper_clock_now[0]:
+                engine._paper_clock_now[0] = rec_decision
+            engine._update_equity_baselines(rec_decision, rec.bar.close)
             engine._paper.step_bar(
                 rec.bar,
                 target_weight=rec.target_weight,
                 strategy_id=rec.strategy_id,
                 reason=rec.reason,
                 observed_at=rec.observed_at,
+                decision_at=rec.decision_at,
+                risk_managed=rec.risk_managed,
+                risk_status=rec.risk_status,
             )
             engine._history_candles.append(rec.bar)
+            if rec.observed_at is not None:
+                engine._observed_history[rec.bar.open_time] = rec.observed_at
             engine._records.append(rec)
             engine._last_processed_open_time = rec.bar.open_time
         engine._last_poll_at = checkpoint.last_poll_at
+        if checkpoint.daily_start_date is not None and checkpoint.daily_start_equity is not None:
+            engine._current_day = date.fromisoformat(checkpoint.daily_start_date)
+            engine._daily_start_equity = checkpoint.daily_start_equity
+        if checkpoint.peak_equity is not None:
+            engine._peak_equity = max(engine._peak_equity, checkpoint.peak_equity)
 
         actual_digest = engine.state_digest()
         if actual_digest != checkpoint.state_digest:
@@ -360,6 +455,119 @@ class ForwardPaperEngine:
                 f"checkpoint state digest mismatch on recovery: {actual_digest} != {checkpoint.state_digest}"
             )
         return engine
+
+    def _apply_risk_gate(
+        self,
+        *,
+        bar: Candle,
+        decision_at: datetime,
+        proposed_weight: Decimal,
+        strategy_id: str,
+        reason: str,
+        mark_eq: Decimal,
+        approved_risk_decision: RiskDecision | None,
+    ) -> tuple[Decimal, str, str, str]:
+        if approved_risk_decision is not None:
+            if not isinstance(approved_risk_decision, RiskDecision):
+                raise ValidationError("approved_risk_decision must be a RiskDecision")
+            if approved_risk_decision.policy_version != self._risk_gate.policy.policy_version:
+                raise SimulationError(
+                    "approved_risk_decision policy_version mismatches active RiskGate"
+                )
+            if approved_risk_decision.blocked:
+                return (
+                    _ZERO,
+                    "paper_wait",
+                    f"{reason} [RiskGate:{approved_risk_decision.status.value}]",
+                    approved_risk_decision.status.value,
+                )
+            capped = min(proposed_weight, approved_risk_decision.approved_weight)
+            chosen_strat = strategy_id if capped > _ZERO else "paper_wait"
+            return capped, chosen_strat, reason, approved_risk_decision.status.value
+
+        cur_val = self._paper.position.quantity * bar.close
+        cur_weight = cur_val / mark_eq if mark_eq > _ZERO else _ZERO
+        policy_ver = self._risk_gate.policy.policy_version
+        fc_id = f"fwd-{self._config.account_id}-{int(bar.open_time.timestamp())}"
+        dec_kind = DecisionKind.SELECT_STRATEGY if proposed_weight > _ZERO else DecisionKind.WAIT
+        dec = Decision(
+            decision_id=f"dec-{fc_id}",
+            forecast_id=fc_id,
+            as_of=decision_at,
+            kind=dec_kind,
+            selected_strategy_id=strategy_id if dec_kind is DecisionKind.SELECT_STRATEGY else None,
+            target_weight=proposed_weight,
+            rationale=reason or "Forward paper decision",
+            risk_policy_version=policy_ver,
+        )
+        fc = Forecast(
+            forecast_id=fc_id,
+            as_of=decision_at,
+            market=self._config.market,
+            horizon=self._config.timeframe.duration,
+            target="return_class",
+            thresholds={"down_below": Decimal("-0.005"), "up_above": Decimal("0.005")},
+            probabilities={"up": Decimal("0.4"), "flat": Decimal("0.2"), "down": Decimal("0.4")},
+            evidence_refs=(
+                Evidence(
+                    evidence_id=f"ev-{fc_id}",
+                    kind=EvidenceKind.VERIFIED_MARKET_DATA,
+                    source="forward_paper_engine",
+                    summary=f"Closed bar {bar.open_time.isoformat()} close={bar.close}",
+                    available_at=bar.close_time,
+                    observed_at=decision_at,
+                ),
+            ),
+            scenarios=(
+                Scenario("bull", "Uptrend continues", "Break below stop", "bullish"),
+                Scenario("bear", "Downtrend continues", "Break above stop", "bearish"),
+                Scenario("sideways", "Range bound", "Volatility breakout", "neutral"),
+            ),
+            invalidation="RiskGate or strategy invalidation triggered",
+            decision=dec,
+            model_version=f"forward:{strategy_id}",
+            risk_policy_version=policy_ver,
+        )
+        proposal = DecisionProposal(
+            cycle_id=fc_id,
+            as_of=decision_at,
+            mode=CoordinatorMode.RULE_ONLY,
+            decision_kind=dec_kind,
+            selected_strategy_id=dec.selected_strategy_id,
+            proposed_weight=proposed_weight,
+            rationale=dec.rationale,
+            forecast=fc,
+            analyst_status=AnalystOutcomeStatus.ACCEPTED,
+            input_snapshot_digest=fc_id,
+            model_version=fc.model_version,
+            prompt_version=None,
+            policy_version=policy_ver,
+            latest_data_at=bar.close_time,
+            requires_risk_gate=True,
+        )
+        state = PortfolioRiskState(
+            as_of=decision_at,
+            equity=mark_eq,
+            peak_equity=self._peak_equity,
+            daily_start_equity=self._daily_start_equity,
+            cash=self._paper.cash,
+            current_position_weight=cur_weight,
+            latest_data_at=bar.close_time,
+        )
+        risk_decision = self._risk_gate.evaluate(proposal, state)
+        if risk_decision.trigger_emergency_stop and not self._risk_gate.is_emergency_stop_active:
+            self._risk_gate.trigger_emergency_stop(
+                reason=risk_decision.reasons[0] if risk_decision.reasons else "RiskGate halt"
+            )
+        final_w = risk_decision.approved_weight
+        final_strat = (
+            (risk_decision.approved_strategy_id or strategy_id) if final_w > _ZERO else "paper_wait"
+        )
+        final_reason = reason
+        if risk_decision.blocked or final_w < proposed_weight:
+            gate_msg = risk_decision.reasons[0] if risk_decision.reasons else risk_decision.status.value
+            final_reason = f"{reason} [{risk_decision.status.value}: {gate_msg}]"
+        return final_w, final_strat, final_reason, risk_decision.status.value
 
     def poll_and_step(
         self,
@@ -369,6 +577,7 @@ class ForwardPaperEngine:
         strategy: PureStrategy | None = None,
         observed_at_by_open_time: Mapping[datetime, datetime] | None = None,
         polled_at: datetime | None = None,
+        approved_risk_decision: RiskDecision | None = None,
     ) -> ForwardPollResult:
         """Process unseen fresh closed candles once while blocking duplicates and stale bars."""
         now = polled_at if polled_at is not None else self._clock.now
@@ -431,6 +640,10 @@ class ForwardPaperEngine:
                 continue
 
             prior_history = tuple(self._history_candles)
+            if obs_t is not None:
+                self._observed_history[bar.open_time] = obs_t
+            decision_at = max(avail, bar.close_time, now)
+
             if decision_fn is not None:
                 weight, strat_id, reason = decision_fn(prior_history, bar, now)
             elif strategy is not None:
@@ -438,10 +651,12 @@ class ForwardPaperEngine:
                 obs = Observation.slice_available(
                     market=self._config.market,
                     timeframe=self._config.timeframe,
-                    as_of=max(avail, bar.close_time),
+                    as_of=decision_at,
                     candles=obs_slice,
                     availability_mode=self._config.availability_mode,
-                    observed_at_by_open_time={bar.open_time: obs_t} if obs_t else None,
+                    observed_at_by_open_time=(
+                        dict(self._observed_history) if self._observed_history else None
+                    ),
                 )
                 sig = strategy.evaluate(obs)
                 weight = sig.target_weight
@@ -452,15 +667,27 @@ class ForwardPaperEngine:
                 strat_id = "paper_wait"
                 reason = "Forward paper default WAIT"
 
-            target_eval = max(avail, bar.close_time)
-            if target_eval > self._paper_clock_now[0]:
-                self._paper_clock_now[0] = target_eval
+            if decision_at > self._paper_clock_now[0]:
+                self._paper_clock_now[0] = decision_at
+            mark_eq = self._update_equity_baselines(decision_at, bar.close)
+            weight, strat_id, reason, risk_status = self._apply_risk_gate(
+                bar=bar,
+                decision_at=decision_at,
+                proposed_weight=weight,
+                strategy_id=strat_id,
+                reason=reason,
+                mark_eq=mark_eq,
+                approved_risk_decision=approved_risk_decision,
+            )
             audit = self._paper.step_bar(
                 bar,
                 target_weight=weight,
                 strategy_id=strat_id,
                 reason=reason,
                 observed_at=obs_t,
+                decision_at=decision_at,
+                risk_managed=True,
+                risk_status=risk_status,
             )
             audits.append(audit)
             self._history_candles.append(bar)
@@ -471,6 +698,9 @@ class ForwardPaperEngine:
                     strategy_id=strat_id,
                     reason=reason,
                     observed_at=obs_t,
+                    decision_at=decision_at,
+                    risk_managed=True,
+                    risk_status=risk_status,
                 )
             )
             self._last_processed_open_time = bar.open_time

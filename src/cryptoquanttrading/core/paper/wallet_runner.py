@@ -100,6 +100,8 @@ class PaperStepAudit:
     cash_after: Decimal
     position_qty_after: Decimal
     cumulative_fees: Decimal
+    risk_managed: bool = False
+    risk_status: str = "unmanaged_manual_simulation"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -118,6 +120,8 @@ class PaperStepAudit:
             "cash_after": str(self.cash_after),
             "position_qty_after": str(self.position_qty_after),
             "cumulative_fees": str(self.cumulative_fees),
+            "risk_managed": self.risk_managed,
+            "risk_status": self.risk_status,
             "simulation_only": True,
         }
 
@@ -243,6 +247,9 @@ class PaperExecutionSession:
         strategy_id: str = "paper_wait",
         reason: str = "Paper cycle decision",
         observed_at: datetime | None = None,
+        decision_at: datetime | None = None,
+        risk_managed: bool = False,
+        risk_status: str = "unmanaged_manual_simulation",
     ) -> PaperStepAudit:
         """Advance P4 virtual execution core by one closed bar with validated weight."""
         if not isinstance(target_weight, Decimal) or not target_weight.is_finite():
@@ -257,7 +264,7 @@ class PaperExecutionSession:
         self._slot.reason = clean_reason
 
         outcome: BarStepOutcome = self._session.advance_one_bar(
-            bar, observed_at=observed_at
+            bar, observed_at=observed_at, decision_at=decision_at
         )
         if outcome.fill is not None:
             self._cumulative_fees += outcome.fill.fee
@@ -277,6 +284,8 @@ class PaperExecutionSession:
             cash_after=self._session.cash,
             position_qty_after=self._session.position.quantity,
             cumulative_fees=self._cumulative_fees,
+            risk_managed=risk_managed,
+            risk_status=risk_status,
         )
         self._audits.append(audit)
         return audit

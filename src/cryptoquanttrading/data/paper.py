@@ -13,6 +13,7 @@ from cryptoquanttrading.core.paper.forward import (
     ForwardPollResult,
     ForwardStalenessPolicy,
 )
+from cryptoquanttrading.core.paper.risk_gate import RiskGate
 from cryptoquanttrading.core.paper.wallet_runner import PaperAccountConfig
 from cryptoquanttrading.core.strategies import PureStrategy
 from cryptoquanttrading.storage.paper_store import PaperStore
@@ -29,6 +30,7 @@ class ForwardPaperService:
         source: BybitKlineSource | None = None,
         staleness_policy: ForwardStalenessPolicy | None = None,
         market_clock: MarketClock | None = None,
+        risk_gate: RiskGate | None = None,
     ) -> None:
         self.store = PaperStore(data_dir)
         self.config = config
@@ -37,6 +39,7 @@ class ForwardPaperService:
         self.clock: MarketClock = (
             market_clock if market_clock is not None else LiveMarketClock()
         )
+        self.risk_gate: RiskGate = risk_gate if risk_gate is not None else RiskGate()
 
     def load_or_create_engine(self, *, opened_at: datetime) -> ForwardPaperEngine:
         if self.store.has_checkpoint(self.config.account_id):
@@ -45,12 +48,14 @@ class ForwardPaperService:
                 cp,
                 staleness_policy=self.staleness_policy,
                 market_clock=self.clock,
+                risk_gate=self.risk_gate,
             )
         return ForwardPaperEngine(
             self.config,
             opened_at=opened_at,
             staleness_policy=self.staleness_policy,
             market_clock=self.clock,
+            risk_gate=self.risk_gate,
         )
 
     def poll_once(

@@ -289,6 +289,7 @@ class VirtualExecutionSession:
         bar: Candle,
         *,
         observed_at: datetime | None = None,
+        decision_at: datetime | None = None,
     ) -> BarStepOutcome:
         """Advance simulation strictly by one completed bar `bar` without future visibility."""
         if not isinstance(bar, Candle):
@@ -299,12 +300,17 @@ class VirtualExecutionSession:
             raise SimulationError("session bars must arrive in strictly ascending open_time order")
         if observed_at is not None:
             _utc_aware(observed_at, "observed_at")
+        if decision_at is not None:
+            _utc_aware(decision_at, "decision_at")
 
         avail = effective_available_at(bar, mode=self._mode, observed_at=observed_at)
         target_eval_time = max(avail, bar.close_time) if avail is not None else bar.close_time
+        decision_eval_time = (
+            max(target_eval_time, decision_at) if decision_at is not None else target_eval_time
+        )
         # Pre-check clock reachability before mutating wallet, history, or event log.
         self._clock.ensure_reachable(bar.open_time)
-        self._clock.ensure_reachable(target_eval_time)
+        self._clock.ensure_reachable(decision_eval_time)
 
         if observed_at is not None:
             self._observed_map[bar.open_time] = observed_at
@@ -396,14 +402,22 @@ class VirtualExecutionSession:
         # Phase 2: Incorporate current bar close into causal history and evaluate strategy.
         self._clock.advance_to(bar.close_time)
         self._history.append(bar)
-        self._record_event(bar.close_time, TimeEventKind.BAR_CLOSE, {"close": bar.close})
+        close_ev_ts = (
+            max(bar.close_time, self._events[-1].timestamp)
+            if self._events
+            else bar.close_time
+        )
+        close_detail: dict[str, object] = {"close": bar.close}
+        if close_ev_ts > bar.close_time:
+            close_detail["bar_close_time"] = bar.close_time.isoformat()
+        self._record_event(close_ev_ts, TimeEventKind.BAR_CLOSE, close_detail)
 
         step_signal: Signal | None = None
         queued_order: OrderIntent | None = None
-        valuation_time = bar.close_time
+        valuation_time = close_ev_ts
 
         if avail is not None:
-            as_of = target_eval_time
+            as_of = decision_eval_time
             self._clock.advance_to(as_of)
             valuation_time = as_of
             if (
@@ -489,6 +503,12 @@ class VirtualExecutionSession:
                         "target_weight": queued_order.target_weight,
                     },
                 )
+            elif (
+                self._pending_order is not None
+                and desired_weight == _ZERO
+                and self._wallet.position.quantity == _ZERO
+            ):
+                self._pending_order = None
 
         # Phase 3: Mark-to-market valuation at bar evaluation checkpoint.
         point = self._wallet.equity_point(valuation_time, bar.close)
