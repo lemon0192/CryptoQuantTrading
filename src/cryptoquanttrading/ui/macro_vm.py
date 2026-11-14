@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,12 @@ _DEFAULT_TICKERS: dict[str, tuple[Decimal, str]] = {
     "BTCUSDT": (Decimal("91420.00"), "+1.82%"),
     "ETHUSDT": (Decimal("3185.00"), "+2.45%"),
     "SOLUSDT": (Decimal("214.60"), "+3.10%"),
+}
+logger = logging.getLogger(__name__)
+_DATA_ORIGIN_LABELS: dict[str, str] = {
+    "LIVE": "🟢 LIVE",
+    "SNAPSHOT": "📦 SNAPSHOT",
+    "DEMO": "⚠️ DEMO (가상)",
 }
 
 
@@ -131,9 +138,13 @@ class MacroCockpitViewModel:
         http_get: HttpTextGetter | None = None,
         llm_transport: JsonHttpTransport | None = None,
         candle_fetcher: Callable[[Market, Timeframe, datetime, datetime], list[Candle]] | None = None,
+        allow_demo_data: bool = False,
     ) -> None:
         self._data_dir = Path(data_dir)
         self._paper_vm = paper_vm
+        self._allow_demo_data = bool(allow_demo_data)
+        self._data_origin = "DEMO"
+        self._data_load_error = ""
         self._llm_store = LLMConfigStore(self._data_dir)
         self._llm_config: LLMProviderConfig = self._llm_store.load_or_default()
         self._llm_transport = llm_transport
@@ -192,7 +203,8 @@ class MacroCockpitViewModel:
         return max(Decimal("-1"), min(Decimal("1"), (pct * Decimal("10")).quantize(Decimal("0.01"))))
 
     def _load_or_seed_candles(self, symbol: str, timeframe: Timeframe) -> list[Candle]:
-        """Try loading latest matching local snapshot candles; else deterministic seed."""
+        """Try loading latest matching local snapshot candles; else explicit DEMO seed."""
+        self._data_load_error = ""
         try:
             catalog = SQLiteCatalog(self._data_dir)
             if catalog.db_path.exists():
@@ -201,11 +213,22 @@ class MacroCockpitViewModel:
                         str(snap.get("symbol", "")).upper() == symbol
                         and str(snap.get("timeframe", "")) == timeframe.value
                     ):
-                        _, candles, _ = load_snapshot_candles(catalog, str(snap["snapshot_id"]))
+                        _, candles, _ = load_snapshot_candles(catalog, str(snap["id"]))
                         if candles:
+                            self._data_origin = "SNAPSHOT"
                             return list(candles[-120:])
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "Macro cockpit snapshot load failed for %s (%s): %s",
+                symbol,
+                timeframe.value,
+                exc,
+                exc_info=True,
+            )
+            self._data_load_error = (
+                f"로컬 스냅샷 로드 실패 ({type(exc).__name__}: {exc}) — DEMO(가상) 시세 표시 중"
+            )
+        self._data_origin = "DEMO"
         return _generate_seed_candles(symbol, timeframe, datetime.now(tz=UTC))
 
     # ---- Getters ----
@@ -251,6 +274,10 @@ class MacroCockpitViewModel:
             "latest_price": f"${latest.close:,.2f}",
             "price_change_pct": f"{chg_pct:+.2f}%",
             "price_positive": chg_pct >= Decimal("0"),
+            "data_origin": self._data_origin,
+            "data_origin_label": _DATA_ORIGIN_LABELS.get(self._data_origin, self._data_origin),
+            "is_demo_data": self._data_origin == "DEMO",
+            "data_load_error": self._data_load_error,
             "liquidity_headline": self._liquidity_headline,
             "diplomacy_headline": self._diplomacy_headline,
             "news_headline": self._news_headline,
@@ -306,6 +333,9 @@ class MacroCockpitViewModel:
             candles = list(source.fetch_candles(market, self._timeframe, start_dt, end_dt))
         if not candles:
             raise DataSourceError(f"Bybit에서 {self._symbol} 캔들을 가져오지 못했습니다")
+        self._data_origin = "LIVE"
+        self._data_load_error = ""
+        self._ai_status_note = None
         self._candles = list(candles[-120:])
         self._chart_frame = build_cockpit_chart_frame(self._candles)
         self.recompute_verdict(use_llm=False)
@@ -407,6 +437,25 @@ class MacroCockpitViewModel:
     def recompute_verdict(self, *, use_llm: bool = True) -> MacroVerdict:
         llm = MultiProviderMacroLLM(self._llm_config, transport=self._llm_transport)
         trend = self._compute_trend_score()
+        if use_llm and self._data_origin == "DEMO" and not self._allow_demo_data:
+            if self._auto_weight_mode:
+                from cryptoquanttrading.core.research.macro import suggest_dynamic_regime_weights
+
+                self._weights, self._weight_reason = suggest_dynamic_regime_weights(
+                    self._items, self._anchor_weights
+                )
+            self._verdict = synthesize_macro_verdict(
+                self._items,
+                self._weights,
+                symbol=self._symbol,
+                timeframe=self._timeframe.value,
+                market_trend_score=trend,
+                model_label=f"{self._llm_config.provider.value}:{self._llm_config.model_name}",
+            )
+            self._ai_status_note = (
+                "DEMO(가상) 시세 상태 — Bybit 시세 동기화 또는 스냅샷 로드 후 원격 AI 분석을 호출합니다 (로컬 가중치 미리보기)"
+            )
+            return self._verdict
         if use_llm:
             verdict, note, eff_weights, weight_reason = llm.synthesize_with_mode(
                 self._items,
@@ -478,8 +527,21 @@ class MacroCockpitViewModel:
         self._copilot_messages.append({"role": "ai", "text": answer})
         return answer
 
-    def apply_recommended_weight(self) -> CockpitWalletState:
+    def apply_recommended_weight(self, *, allow_demo_data: bool = False) -> CockpitWalletState:
         now_label = datetime.now(tz=UTC).strftime("%H:%M:%S")
+        if self._data_origin == "DEMO" and not (allow_demo_data or self._allow_demo_data):
+            self._audit_logs.insert(
+                0,
+                {
+                    "status": "차단됨",
+                    "time": now_label,
+                    "detail": (
+                        "DEMO(가상) 시세 상태에서는 비중 반영이 차단됩니다 — "
+                        "Bybit 시세 동기화 또는 로컬 스냅샷을 먼저 불러오세요."
+                    ),
+                },
+            )
+            return self._wallet
         if self._paper_vm.risk_gate.is_emergency_stop_active:
             self._audit_logs.insert(
                 0,

@@ -15,6 +15,7 @@ from cryptoquanttrading.adapters.ai import (
     LLMProviderKind,
     MultiProviderMacroLLM,
 )
+from cryptoquanttrading.adapters.exchanges.bybit import KlineBatch, RawPage
 from cryptoquanttrading.adapters.macro import (
     MacroFeedCollector,
     parse_fred_liquidity_csv,
@@ -37,11 +38,14 @@ from cryptoquanttrading.core.research import (
 )
 from cryptoquanttrading.domain.models import (
     AvailabilityMode,
+    Candle,
     Exchange,
     Market,
     MarketKind,
     Timeframe,
 )
+from cryptoquanttrading.storage.catalog import SQLiteCatalog
+from cryptoquanttrading.storage.snapshots import create_snapshot
 from cryptoquanttrading.ui.bridge import ResearchAppController, create_qml_engine
 from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
@@ -247,9 +251,52 @@ def test_macro_feed_collector_parses_rss_and_fred_csv() -> None:
 
 def test_macro_cockpit_viewmodel_and_riskgate_block(tmp_path: Path) -> None:
     paper_vm = PaperRiskViewModel(tmp_path)
-    vm = MacroCockpitViewModel(tmp_path, paper_vm)
+    llm_calls: list[str] = []
+
+    def _spy_transport(url: str, headers: dict[str, str], body: dict[str, object], timeout: float) -> dict[str, object]:
+        del headers, body, timeout
+        llm_calls.append(url)
+        return {}
+
+    def _fake_fetcher(
+        market: Market, timeframe: Timeframe, start: datetime, end: datetime
+    ) -> list[Candle]:
+        del timeframe, start, end
+        base = datetime(2026, 11, 14, 0, 0, tzinfo=UTC)
+        return [
+            Candle(
+                market=market,
+                timeframe=Timeframe.HOUR_4,
+                open_time=base + timedelta(hours=4 * i),
+                open=Decimal("3200"),
+                high=Decimal("3300"),
+                low=Decimal("3190"),
+                close=Decimal(str(3210 + i * 10)),
+                volume=Decimal("100"),
+                available_at=base + timedelta(hours=4 * (i + 1)),
+            )
+            for i in range(6)
+        ]
+
+    vm = MacroCockpitViewModel(
+        tmp_path,
+        paper_vm,
+        llm_transport=_spy_transport,
+        candle_fetcher=_fake_fetcher,
+    )
 
     assert vm.symbol == "BTCUSDT"
+    assert vm.summary_payload()["data_origin"] == "DEMO"
+    assert vm.summary_payload()["is_demo_data"] is True
+
+    # In DEMO mode, remote LLM must not be called and allocation must be blocked by default
+    vm.recompute_verdict(use_llm=True)
+    assert llm_calls == []
+    assert "DEMO" in str(vm.summary_payload()["ai_status_note"])
+    blocked_demo = vm.apply_recommended_weight()
+    assert blocked_demo.current_weight_pct == 0
+    assert vm.audit_rows()[0]["status"] == "차단됨"
+
     vm.set_global_context("ETHUSDT", "4h")
     assert vm.symbol == "ETHUSDT"
     assert vm.timeframe is Timeframe.HOUR_4
@@ -277,7 +324,11 @@ def test_macro_cockpit_viewmodel_and_riskgate_block(tmp_path: Path) -> None:
     assert summary_manual["auto_weight_mode"] is False
     assert vm.weights.diplomacy == anchor_diplomacy
 
-    # Normal apply passes through RiskGate policy limit (<= 50%)
+    # Syncing live candles unlocks LIVE origin and passes through RiskGate policy limit (<= 50%)
+    loaded = vm.fetch_live_candles()
+    assert loaded == 6
+    assert vm.summary_payload()["data_origin"] == "LIVE"
+    assert vm.summary_payload()["is_demo_data"] is False
     wallet = vm.apply_recommended_weight()
     assert 0 <= wallet.current_weight_pct <= 50
 
@@ -288,6 +339,63 @@ def test_macro_cockpit_viewmodel_and_riskgate_block(tmp_path: Path) -> None:
     blocked = vm.apply_recommended_weight()
     assert blocked.current_weight_pct == prev_pct
     assert vm.audit_rows()[0]["status"] == "차단됨"
+
+
+def test_p9_h4_snapshot_load_vs_corrupt_snapshot_visibility(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    catalog = SQLiteCatalog(tmp_path)
+    market = Market(Exchange.BYBIT, MarketKind.SPOT, "BTCUSDT")
+    base = datetime(2026, 11, 13, 0, 0, tzinfo=UTC)
+    candles = [
+        Candle(
+            market=market,
+            timeframe=Timeframe.HOUR_1,
+            open_time=base + timedelta(hours=i),
+            open=Decimal("90000"),
+            high=Decimal("90500"),
+            low=Decimal("89900"),
+            close=Decimal(str(90100 + i * 50)),
+            volume=Decimal("12"),
+            available_at=base + timedelta(hours=i + 1),
+        )
+        for i in range(4)
+    ]
+    batch = KlineBatch(
+        tuple(candles),
+        (
+            RawPage(
+                base,
+                base + timedelta(hours=4),
+                base + timedelta(hours=4, minutes=1),
+                "https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT",
+                {"retCode": 0, "result": {"category": "spot", "symbol": "BTCUSDT", "list": []}},
+            ),
+        ),
+    )
+    catalog.save_batch(market, Timeframe.HOUR_1, batch)
+    record, _ = create_snapshot(catalog, market, Timeframe.HOUR_1, base, base + timedelta(hours=4))
+
+    vm_ok = MacroCockpitViewModel(tmp_path, PaperRiskViewModel(tmp_path))
+    summary_ok = vm_ok.summary_payload()
+    assert summary_ok["data_origin"] == "SNAPSHOT"
+    assert summary_ok["is_demo_data"] is False
+    assert summary_ok["data_load_error"] == ""
+    assert summary_ok["latest_price"] == "$90,250.00"
+
+    # Corrupt snapshot bytes -> integrity failure must be logged and exposed in summary_payload
+    snap_path = tmp_path / str(record["relative_path"])
+    snap_path.write_bytes(b"corrupted-parquet-bytes")
+    with caplog.at_level("WARNING"):
+        vm_bad = MacroCockpitViewModel(tmp_path, PaperRiskViewModel(tmp_path))
+    summary_bad = vm_bad.summary_payload()
+    assert summary_bad["data_origin"] == "DEMO"
+    assert summary_bad["is_demo_data"] is True
+    assert "DataIntegrityError" in str(summary_bad["data_load_error"])
+    assert any("snapshot load failed" in rec.message for rec in caplog.records)
+    blocked = vm_bad.apply_recommended_weight()
+    assert blocked.current_weight_pct == 0
+    assert vm_bad.audit_rows()[0]["status"] == "차단됨"
 
 
 def test_cockpit_qml_ui_renders_without_warnings(tmp_path: Path) -> None:

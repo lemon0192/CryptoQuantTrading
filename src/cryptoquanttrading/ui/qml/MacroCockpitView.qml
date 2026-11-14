@@ -404,10 +404,16 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 6
                             Ui.CqtTag {
                                 theme: cockpitRoot.theme
                                 tone: summary.price_positive ? "positive" : "negative"
                                 text: (summary.latest_price || "$91,420") + " (" + (summary.price_change_pct || "+0.00%") + ")"
+                            }
+                            Ui.CqtTag {
+                                theme: cockpitRoot.theme
+                                tone: summary.is_demo_data ? "warning" : "accent"
+                                text: summary.data_origin_label || "⚠️ DEMO (가상)"
                             }
                             Item { Layout.fillWidth: true }
                             Ui.CqtButton {
@@ -417,6 +423,15 @@ Item {
                                 text: "🌐 Bybit 최신 시세 동기화"
                                 onClicked: ctrl.fetchLiveCandles()
                             }
+                        }
+
+                        Text {
+                            visible: (summary.data_load_error || "").length > 0
+                            Layout.fillWidth: true
+                            text: "⚠️ " + (summary.data_load_error || "")
+                            color: theme.warning
+                            font.pixelSize: theme.weak_font_px
+                            wrapMode: Text.WordWrap
                         }
 
                         Rectangle {
