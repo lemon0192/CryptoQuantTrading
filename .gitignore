@@ -17,6 +17,8 @@ build/
 .env.*
 !.env.example
 llm_provider_config.json
+.llm_secret.dpapi
+*.dpapi
 ui_settings.json
 *.sqlite3
 *.db

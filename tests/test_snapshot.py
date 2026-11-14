@@ -1,16 +1,22 @@
 """Requires actual PyArrow and DuckDB; tests run on standard installed environments."""
 
+import hashlib
 import json
 import os
 import shutil
 import sqlite3
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 from cryptoquanttrading.errors import DataIntegrityError, StorageError
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
-from cryptoquanttrading.storage.snapshots import create_snapshot, query_snapshot
+from cryptoquanttrading.storage.snapshots import (
+    _streaming_sha256,
+    create_snapshot,
+    query_snapshot,
+)
 from phase12_helpers import BASE, MARKET, TF, batch, candle
 from test_cli import invoke
 
@@ -182,3 +188,21 @@ def test_empty_snapshot_and_offline_query(tmp_path, monkeypatch):
     assert meta['missing_count'] == 2
     res = query_snapshot(store, meta['id'])
     assert res['rows'] == []
+
+
+def test_p9_h6_streaming_sha256_avoids_full_read_bytes_and_enforces_size_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"chunked-parquet-payload-" * 500
+    target = tmp_path / "sample.parquet"
+    target.write_bytes(payload)
+    expected = hashlib.sha256(payload).hexdigest()
+
+    def _forbid_read_bytes(self: Path) -> bytes:
+        raise AssertionError(f"read_bytes() should not be called on {self}")
+
+    monkeypatch.setattr(Path, "read_bytes", _forbid_read_bytes)
+    assert _streaming_sha256(target, chunk_size=128) == expected
+
+    with pytest.raises(DataIntegrityError, match="maximum allowed size"):
+        _streaming_sha256(target, chunk_size=128, max_bytes=len(payload) - 1)

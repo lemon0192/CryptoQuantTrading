@@ -21,6 +21,28 @@ from cryptoquanttrading.storage.catalog import (
 )
 
 _PARQUET_SCHEMA_VERSION = 1
+_SHA256_CHUNK_SIZE = 1024 * 1024
+_MAX_SNAPSHOT_PARQUET_BYTES = 512 * 1024 * 1024
+
+
+def _streaming_sha256(
+    path: Path,
+    *,
+    chunk_size: int = _SHA256_CHUNK_SIZE,
+    max_bytes: int | None = _MAX_SNAPSHOT_PARQUET_BYTES,
+) -> str:
+    """Compute SHA256 over a file in bounded chunks without loading it all into RAM."""
+    hasher = hashlib.sha256()
+    total = 0
+    with path.open("rb") as fh:
+        while chunk := fh.read(chunk_size):
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise DataIntegrityError(
+                    f"snapshot Parquet file exceeds maximum allowed size ({max_bytes} bytes)"
+                )
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def _dependencies():
@@ -41,7 +63,7 @@ def _verified_path(catalog: SQLiteCatalog, record: dict[str, Any]) -> Path:
         raise DataIntegrityError("unsafe snapshot path stored in catalog")
     if not target.is_file():
         raise StorageError("snapshot parquet file is missing")
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    digest = _streaming_sha256(target)
     if digest != record["parquet_sha256"]:
         raise DataIntegrityError("snapshot Parquet SHA256 mismatch")
     return target
@@ -156,7 +178,7 @@ def create_snapshot(
         finally:
             if temp_name and os.path.exists(temp_name):
                 os.unlink(temp_name)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = _streaming_sha256(path)
     record = {
         "id": snapshot_id,
         "exchange": market.exchange.value,

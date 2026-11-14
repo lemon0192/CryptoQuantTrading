@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -127,7 +128,11 @@ def test_macro_weighted_verdict_contrasts_facts_vs_rumors() -> None:
     assert outcome.forecast.probabilities["up"] > outcome.forecast.probabilities["down"]
 
 
-def test_multi_provider_llm_gemini_openai_ollama_and_safe_fallback(tmp_path: Path) -> None:
+def test_multi_provider_llm_gemini_openai_ollama_and_safe_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for env_key in ("CQT_LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
     store = LLMConfigStore(tmp_path)
     cfg = LLMProviderConfig(
         provider=LLMProviderKind.GEMINI,
@@ -136,6 +141,9 @@ def test_multi_provider_llm_gemini_openai_ollama_and_safe_fallback(tmp_path: Pat
     )
     saved_path = store.save(cfg)
     assert saved_path.exists()
+    raw_saved = saved_path.read_text(encoding="utf-8")
+    assert "secret-key-xyz" not in raw_saved
+    assert "llm_secret" not in raw_saved
     masked = store.load_or_default().masked_summary()
     assert masked["has_key"] is True
     assert "secret-key-xyz" not in str(masked["masked_key"])
@@ -396,6 +404,49 @@ def test_p9_h4_snapshot_load_vs_corrupt_snapshot_visibility(
     blocked = vm_bad.apply_recommended_weight()
     assert blocked.current_weight_pct == 0
     assert vm_bad.audit_rows()[0]["status"] == "차단됨"
+
+
+def test_p9_h6_secret_env_priority_legacy_migration_and_masking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for env_key in ("CQT_LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    store = LLMConfigStore(tmp_path)
+    legacy_payload = {
+        "provider": "openai",
+        "model_name": "gpt-4o-mini",
+        "endpoint_url": "https://api.openai.com/v1/chat/completions",
+        "llm_secret": "legacy-plain-secret-9876",
+        "timeout_seconds": 15.0,
+    }
+    store.path.write_text(json.dumps(legacy_payload, indent=2), encoding="utf-8")
+
+    # Loading legacy plaintext config must migrate the secret out of llm_provider_config.json
+    migrated = store.load_or_default()
+    assert migrated.resolved_secret() == "legacy-plain-secret-9876"
+    assert "legacy-plain-secret" not in repr(migrated)
+
+    rewritten_text = store.path.read_text(encoding="utf-8")
+    assert "legacy-plain-secret" not in rewritten_text
+    assert "llm_secret" not in json.loads(rewritten_text)
+    assert (tmp_path / store.SECRET_FILENAME).exists()
+
+    # Reloading reads protected secret without plaintext in JSON
+    reloaded = store.load_or_default()
+    assert reloaded.resolved_secret() == "legacy-plain-secret-9876"
+    assert reloaded.masked_summary()["secret_source"] == "protected_store"
+
+    # OS environment variable must take precedence over stored secret
+    monkeypatch.setenv("OPENAI_API_KEY", "env-openai-override-5555")
+    assert reloaded.resolved_secret() == "env-openai-override-5555"
+    summary_env = reloaded.masked_summary()
+    assert summary_env["secret_source"] == "env:OPENAI_API_KEY"
+    assert "env-openai-override" not in str(summary_env["masked_key"])
+
+    monkeypatch.setenv("CQT_LLM_API_KEY", "env-universal-override-7777")
+    assert reloaded.resolved_secret() == "env-universal-override-7777"
+    assert reloaded.masked_summary()["secret_source"] == "env:CQT_LLM_API_KEY"
 
 
 def test_cockpit_qml_ui_renders_without_warnings(tmp_path: Path) -> None:
