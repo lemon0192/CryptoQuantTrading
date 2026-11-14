@@ -277,6 +277,67 @@ class AIStrategyCoordinator:
         fc_horizon = horizon if horizon is not None else obs.timeframe.duration
         forecast_id = f"fc-{cycle_id}"
 
+        if view.latest_bar is None or not obs.candles:
+            dec = Decision(
+                decision_id=f"dec-{forecast_id}",
+                forecast_id=forecast_id,
+                as_of=view.as_of,
+                kind=DecisionKind.WAIT,
+                selected_strategy_id=None,
+                target_weight=_ZERO,
+                rationale="Abstained: no observed candles available at as_of",
+                risk_policy_version=self._policy_version,
+            )
+            fc = Forecast(
+                forecast_id=forecast_id,
+                as_of=view.as_of,
+                market=obs.market,
+                horizon=fc_horizon,
+                target="return_class",
+                thresholds=self._thresholds,
+                probabilities={"up": _ZERO, "flat": _ONE, "down": _ZERO},
+                evidence_refs=(
+                    Evidence(
+                        evidence_id=f"mkt-{cycle_id}",
+                        kind=EvidenceKind.VERIFIED_MARKET_DATA,
+                        source="observation_gate",
+                        summary="No observed candle available at step as_of",
+                        available_at=view.as_of,
+                        observed_at=view.as_of,
+                        snapshot_id=obs.snapshot_id or f"gate-{view.step_index}",
+                    ),
+                ),
+                scenarios=(
+                    Scenario("bull", "Await observed candle", "No observed data", "neutral"),
+                    Scenario("bear", "Await observed candle", "No observed data", "neutral"),
+                    Scenario("sideways", "Await observed candle", "No observed data", "neutral"),
+                ),
+                invalidation="Observed candle becomes available",
+                decision=dec,
+                model_version="observation-gate-withheld",
+                risk_policy_version=self._policy_version,
+                prompt_version=None,
+            )
+            return DecisionProposal(
+                cycle_id=cycle_id,
+                as_of=view.as_of,
+                mode=self._mode,
+                decision_kind=DecisionKind.WAIT,
+                selected_strategy_id=None,
+                proposed_weight=_ZERO,
+                rationale=dec.rationale,
+                forecast=fc,
+                analyst_status=AnalystOutcomeStatus.ABSTAINED_ON_POLICY_ERROR,
+                input_snapshot_digest=input_digest,
+                model_version=fc.model_version,
+                prompt_version=None,
+                policy_version=self._policy_version,
+                latest_data_at=view.as_of,
+                strategy_signal=None,
+                rumor_weight_used=_ZERO,
+                prior_knowledge_risk_flagged=self._prior_knowledge_flagged,
+            )
+
         # Mode 0: AI disabled -> deterministic baseline rule strategy only
         if self._mode is CoordinatorMode.RULE_ONLY:
             strat = self._catalog.get(self._default_rule_id)

@@ -342,6 +342,7 @@ def sanitize_evidence_view(view: GateStepView) -> SanitizedEvidenceView:
         admissible_evidence=tuple(clean_records),
         excluded_evidence_count=view.excluded_evidence_count + len(quarantined_ids),
         remaining_steps=view.remaining_steps,
+        current_bar_observed=view.current_bar_observed,
     )
     return SanitizedEvidenceView(
         clean_view=clean_view,

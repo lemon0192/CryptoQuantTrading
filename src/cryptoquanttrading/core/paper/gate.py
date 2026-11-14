@@ -89,11 +89,12 @@ class GateStepView:
 
     step_index: int
     as_of: datetime
-    latest_bar: Candle
+    latest_bar: Candle | None
     observation: Observation
     admissible_evidence: tuple[EvidenceRecord, ...]
     excluded_evidence_count: int
     remaining_steps: int
+    current_bar_observed: bool = True
 
     def ui_safe_summary(self) -> dict[str, object]:
         """Serialize strictly revealed state with zero future price/candle/evidence leakage."""
@@ -102,9 +103,14 @@ class GateStepView:
             "as_of": self.as_of.isoformat(),
             "symbol": self.observation.market.symbol,
             "timeframe": self.observation.timeframe.value,
+            "availability_mode": self.observation.availability_mode.value,
+            "current_bar_observed": self.current_bar_observed,
+            "has_observed_bar": self.latest_bar is not None,
             "visible_candle_count": len(self.observation.candles),
-            "latest_close": str(self.latest_bar.close),
-            "latest_close_time": self.latest_bar.close_time.isoformat(),
+            "latest_close": str(self.latest_bar.close) if self.latest_bar is not None else None,
+            "latest_close_time": (
+                self.latest_bar.close_time.isoformat() if self.latest_bar is not None else None
+            ),
             "visible_evidence_ids": [rec.evidence_id for rec in self.admissible_evidence],
             "excluded_evidence_count": self.excluded_evidence_count,
             "remaining_steps": self.remaining_steps,
@@ -308,20 +314,25 @@ class ObservationGate:
         if next_idx >= len(self._hidden_candles):
             raise SimulationError("ObservationGate has reached the end of replay dataset")
         next_bar = self._hidden_candles[next_idx]
-        eval_ts = self._effective_release_time(next_bar)
+        raw_eval_ts = self._effective_release_time(next_bar)
+        eval_ts = max(self._clock.now, raw_eval_ts)
         self._clock.advance_step(next_idx, eval_ts)
 
         obs = self.observation(eval_ts)
+        rel_t = self._release_times[next_idx]
+        current_bar_observed = rel_t is not None and rel_t <= eval_ts
+        latest_bar = obs.candles[-1] if obs.candles else None
         admissible = self.visible_evidence(eval_ts)
         excluded = self._evidence_ledger.excluded_for(eval_ts, mode=self._mode)
         view = GateStepView(
             step_index=next_idx,
             as_of=eval_ts,
-            latest_bar=next_bar,
+            latest_bar=latest_bar,
             observation=obs,
             admissible_evidence=admissible,
             excluded_evidence_count=len(excluded),
             remaining_steps=len(self._hidden_candles) - next_idx - 1,
+            current_bar_observed=current_bar_observed,
         )
         self.assert_no_future_leak(view.ui_safe_summary(), as_of=eval_ts)
         return view

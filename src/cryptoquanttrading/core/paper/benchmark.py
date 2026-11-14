@@ -244,6 +244,8 @@ def run_controlled_replay_comparison(
     while gate.has_next:
         view = gate.advance_next()
         bar = view.latest_bar
+        if bar is None or not view.current_bar_observed:
+            continue
         obs_t = (
             observed_at_by_open_time.get(bar.open_time)
             if observed_at_by_open_time is not None

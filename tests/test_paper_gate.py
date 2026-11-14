@@ -133,3 +133,171 @@ def test_observation_gate_blocks_future_candles_evidence_and_caches() -> None:
     leaked["sneaky_future"] = candles[3].close_time.isoformat()
     with pytest.raises(SimulationError, match="future timestamp leak"):
         ObservationGate.assert_no_future_leak(leaked, as_of=step0.as_of)
+
+
+def test_strict_observed_unobserved_bars_do_not_leak_latest_bar_or_close() -> None:
+    candles = _candles(5)
+    gate = ObservationGate(
+        candles,
+        market=_BTC,
+        timeframe=_TF,
+        availability_mode=AvailabilityMode.STRICT_OBSERVED,
+        observed_at_by_open_time=None,
+    )
+    view0 = gate.advance_next()
+    assert len(view0.observation.candles) == 0
+    assert view0.latest_bar is None
+    assert view0.current_bar_observed is False
+    summary0 = view0.ui_safe_summary()
+    assert summary0["availability_mode"] == AvailabilityMode.STRICT_OBSERVED.value
+    assert summary0["current_bar_observed"] is False
+    assert summary0["has_observed_bar"] is False
+    assert summary0["latest_close"] is None
+    assert summary0["latest_close_time"] is None
+
+
+def test_strict_observed_partial_delayed_and_out_of_order_observations() -> None:
+    candles = _candles(4)
+    # Bar 0 observed late (+4h), Bar 1 unobserved, Bar 2 observed at +3h, Bar 3 observed at +4h
+    obs_map = {
+        candles[0].open_time: candles[0].close_time + timedelta(hours=4),
+        candles[2].open_time: candles[2].close_time,
+        candles[3].open_time: candles[3].close_time,
+    }
+    gate = ObservationGate(
+        candles,
+        market=_BTC,
+        timeframe=_TF,
+        availability_mode=AvailabilityMode.STRICT_OBSERVED,
+        observed_at_by_open_time=obs_map,
+    )
+    step0 = gate.advance_next()
+    assert step0.current_bar_observed is True
+    assert step0.latest_bar == candles[3]  # bars 2 (+3h) & 3 (+4h) already observed by +5h
+    assert candles[1] not in step0.observation.candles
+
+    step1 = gate.advance_next()
+    assert step1.current_bar_observed is False
+    # Never leaks unobserved candles[1]
+    assert step1.latest_bar != candles[1]
+    assert candles[1] not in step1.observation.candles
+
+    step2 = gate.advance_next()
+    assert step2.current_bar_observed is True
+    step3 = gate.advance_next()
+    assert step3.current_bar_observed is True
+    assert step3.latest_bar == candles[3]
+
+
+def test_blind_replay_blocks_prediction_lock_on_unobserved_bar() -> None:
+    from cryptoquanttrading.core.forecasts import (
+        Decision,
+        DecisionKind,
+        Evidence,
+        EvidenceKind,
+        Forecast,
+        Scenario,
+    )
+    from cryptoquanttrading.core.paper import BlindReplaySession, BlindTargetMask
+
+    candles = _candles(3)
+    obs_map = {candles[1].open_time: candles[1].close_time, candles[2].open_time: candles[2].close_time}
+    gate = ObservationGate(
+        candles,
+        market=_BTC,
+        timeframe=_TF,
+        availability_mode=AvailabilityMode.STRICT_OBSERVED,
+        observed_at_by_open_time=obs_map,
+    )
+    session = BlindReplaySession(
+        gate,
+        blind_mask=BlindTargetMask(enabled=True, prior_knowledge_risk_flagged=False),
+        require_prediction_before_reveal=True,
+    )
+    start_res = session.start()
+    assert start_res.revealed_view.latest_bar is None
+    assert start_res.masked_display["latest_close"] is None
+    assert start_res.masked_display["current_bar_observed"] is False
+
+    dec = Decision(
+        decision_id="dec-unobs",
+        forecast_id="fc-unobs",
+        as_of=start_res.revealed_view.as_of,
+        kind=DecisionKind.WAIT,
+        selected_strategy_id=None,
+        target_weight=Decimal("0"),
+        rationale="wait",
+        risk_policy_version="policy-v1",
+    )
+    fc = Forecast(
+        forecast_id="fc-unobs",
+        as_of=start_res.revealed_view.as_of,
+        market=_BTC,
+        horizon=timedelta(hours=1),
+        target="return_class",
+        thresholds={"down_below": Decimal("-0.005"), "up_above": Decimal("0.005")},
+        probabilities={"up": Decimal("0.4"), "flat": Decimal("0.2"), "down": Decimal("0.4")},
+        evidence_refs=(
+            Evidence(
+                evidence_id="ev-0",
+                kind=EvidenceKind.VERIFIED_MARKET_DATA,
+                source="gate",
+                summary="test",
+                available_at=start_res.revealed_view.as_of,
+                observed_at=start_res.revealed_view.as_of,
+            ),
+        ),
+        scenarios=(
+            Scenario("bull", "up", "down", "bullish"),
+            Scenario("bear", "down", "up", "bearish"),
+            Scenario("sideways", "flat", "move", "neutral"),
+        ),
+        invalidation="break",
+        decision=dec,
+        model_version="test-v1",
+        risk_policy_version="policy-v1",
+    )
+    with pytest.raises(SimulationError, match="cannot lock prediction"):
+        session.lock_prediction(fc)
+
+    # Can advance past unobserved bar 0 to observed bar 1 without stalling
+    step1 = session.reveal_next_bar_and_evaluate()
+    assert step1.revealed_view.current_bar_observed is True
+    assert step1.revealed_view.latest_bar == candles[1]
+
+
+def test_coordinator_abstains_without_calling_ai_when_latest_bar_is_none() -> None:
+    from cryptoquanttrading.core.forecasts import DecisionKind
+    from cryptoquanttrading.core.paper import (
+        AIStrategyCoordinator,
+        ApprovedStrategyCatalog,
+        CoordinatorMode,
+    )
+    from cryptoquanttrading.core.research import MockContextAnalyst
+
+    candles = _candles(3)
+    gate = ObservationGate(
+        candles,
+        market=_BTC,
+        timeframe=_TF,
+        availability_mode=AvailabilityMode.STRICT_OBSERVED,
+        observed_at_by_open_time=None,
+    )
+    view = gate.advance_next()
+    assert view.latest_bar is None
+
+    called = False
+
+    def _boom(_ctx):
+        nonlocal called
+        called = True
+        raise AssertionError("analyst must not be invoked when no bar is observed")
+
+    cat = ApprovedStrategyCatalog.from_registered_ids(
+        ("sma_cross",), availability_mode=AvailabilityMode.STRICT_OBSERVED
+    )
+    coord = AIStrategyCoordinator(cat, analyst=MockContextAnalyst(_boom), mode=CoordinatorMode.HYBRID)
+    prop = coord.propose(view, cycle_id="unobs-0")
+    assert called is False
+    assert prop.decision_kind is DecisionKind.WAIT
+    assert prop.proposed_weight == Decimal("0")

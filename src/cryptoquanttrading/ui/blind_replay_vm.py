@@ -203,6 +203,8 @@ class BlindReplayViewModel:
             raise ValidationError("horizon_bars must be >= 1")
 
         view = self._session.current_view
+        if view.latest_bar is None or not view.current_bar_observed:
+            raise SimulationError("cannot lock prediction before current bar is observed")
         p_up = _parse_dec(up_prob_text, "up_prob")
         p_down = _parse_dec(down_prob_text, "down_prob")
         p_flat = _parse_dec(flat_prob_text, "flat_prob")

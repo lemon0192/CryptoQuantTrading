@@ -55,16 +55,23 @@ class BlindTargetMask:
             return base
 
         shifted = self.anchor_epoch + (view.as_of - origin_as_of)
-        shifted_close = self.anchor_epoch + (view.latest_bar.close_time - origin_as_of)
+        shifted_close = (
+            self.anchor_epoch + (view.latest_bar.close_time - origin_as_of)
+            if view.latest_bar is not None
+            else None
+        )
         return {
             "blind_mode": True,
             "step_index": view.step_index,
             "as_of": shifted.isoformat(),
             "symbol": self.blind_asset_label,
             "timeframe": view.observation.timeframe.value,
+            "availability_mode": view.observation.availability_mode.value,
+            "current_bar_observed": view.current_bar_observed,
+            "has_observed_bar": view.latest_bar is not None,
             "visible_candle_count": len(view.observation.candles),
-            "latest_close": str(view.latest_bar.close),
-            "latest_close_time": shifted_close.isoformat(),
+            "latest_close": str(view.latest_bar.close) if view.latest_bar is not None else None,
+            "latest_close_time": shifted_close.isoformat() if shifted_close is not None else None,
             "visible_evidence_ids": [rec.evidence_id for rec in view.admissible_evidence],
             "excluded_evidence_count": view.excluded_evidence_count,
             "remaining_steps": view.remaining_steps,
@@ -216,6 +223,10 @@ class BlindReplaySession:
                 f"ObservationGate.as_of ({self._current_view.as_of.isoformat()})"
             )
 
+        if self._current_view.latest_bar is None or not self._current_view.current_bar_observed:
+            raise SimulationError(
+                "cannot lock prediction before current bar is observed and available"
+            )
         rev_entry = self._revision_log.lock_initial(
             forecast,
             locked_at=self._current_view.as_of,
@@ -248,7 +259,12 @@ class BlindReplaySession:
             raise SimulationError("call start() before reveal_next_bar_and_evaluate()")
         if self._phase is BlindReplayPhase.COMPLETED or not self._gate.has_next:
             raise SimulationError("no remaining future bars to reveal")
-        if self._require_lock and self._phase is not BlindReplayPhase.LOCKED_READY_TO_REVEAL:
+        if (
+            self._require_lock
+            and self._current_view is not None
+            and self._current_view.current_bar_observed
+            and self._phase is not BlindReplayPhase.LOCKED_READY_TO_REVEAL
+        ):
             raise SimulationError(
                 "must lock pre-outcome prediction before revealing the next bar"
             )
@@ -258,27 +274,28 @@ class BlindReplaySession:
 
         newly_resolved: list[ForecastOutcome] = []
         bar = next_view.latest_bar
-        for fid in self._ordered_ids:
-            entry = self._predictions[fid]
-            if entry.revealed_outcome is not None:
-                continue
-            fc = entry.forecast
-            if bar.close_time >= fc.expires_at and next_view.as_of >= fc.expires_at:
-                outcome = resolve_forecast_outcome(
-                    fc,
-                    entry_price=entry.anchor_price,
-                    resolution_bar=bar,
-                    observed_at=next_view.as_of,
-                    mode=self._gate._mode,
-                )
-                sealed_entry = replace(
-                    entry,
-                    revealed_outcome=outcome,
-                    outcome_revealed_at=next_view.as_of,
-                )
-                self._predictions[fid] = sealed_entry
-                self._sealed_ids.add(fid)
-                newly_resolved.append(outcome)
+        if bar is not None and next_view.current_bar_observed:
+            for fid in self._ordered_ids:
+                entry = self._predictions[fid]
+                if entry.revealed_outcome is not None:
+                    continue
+                fc = entry.forecast
+                if bar.close_time >= fc.expires_at and next_view.as_of >= fc.expires_at:
+                    outcome = resolve_forecast_outcome(
+                        fc,
+                        entry_price=entry.anchor_price,
+                        resolution_bar=bar,
+                        observed_at=next_view.as_of,
+                        mode=self._gate._mode,
+                    )
+                    sealed_entry = replace(
+                        entry,
+                        revealed_outcome=outcome,
+                        outcome_revealed_at=next_view.as_of,
+                    )
+                    self._predictions[fid] = sealed_entry
+                    self._sealed_ids.add(fid)
+                    newly_resolved.append(outcome)
 
         self._phase = (
             BlindReplayPhase.AWAITING_PREDICTION_LOCK

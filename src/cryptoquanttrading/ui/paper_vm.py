@@ -241,6 +241,8 @@ class PaperRiskViewModel:
         while gate.has_next and processed < max_steps:
             view = gate.advance_next()
             bar = view.latest_bar
+            if bar is None or not view.current_bar_observed:
+                continue
             if last_open is not None and bar.open_time <= last_open:
                 continue
 
