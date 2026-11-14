@@ -16,6 +16,8 @@ build/
 .env
 .env.*
 !.env.example
+llm_provider_config.json
+ui_settings.json
 *.sqlite3
 *.db
 *.db-wal

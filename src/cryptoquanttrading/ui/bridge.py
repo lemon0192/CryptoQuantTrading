@@ -42,6 +42,7 @@ from cryptoquanttrading.ui.design_system import (
     WorkspaceTab,
     theme_for_variant,
 )
+from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
@@ -969,10 +970,223 @@ class PaperRiskController(QObject):
         self.paperChanged.emit()
 
 
+class MacroCockpitController(QObject):
+    """QML controller bridging MacroCockpitViewModel (OpenBB + TradingView + Koyfin)."""
+
+    cockpitChanged = Signal()
+
+    def __init__(self, app_controller: ResearchAppController, paper_ctrl: PaperRiskController) -> None:
+        super().__init__(app_controller)
+        self._app = app_controller
+        self._paper_ctrl = paper_ctrl
+        self._vm = MacroCockpitViewModel(
+            app_controller._config.data_dir,
+            paper_ctrl.view_model,
+        )
+        self._feed_filter = "all"
+        self._plot_item: FinancialPlotItem | None = None
+
+    @property
+    def view_model(self) -> MacroCockpitViewModel:
+        return self._vm
+
+    @Property("QVariantMap", notify=cockpitChanged)
+    def summary(self) -> dict[str, object]:
+        return self._vm.summary_payload()
+
+    @Property("QVariantList", notify=cockpitChanged)
+    def feedRows(self) -> list[dict[str, object]]:
+        return self._vm.feed_rows(self._feed_filter)
+
+    @Property(str, notify=cockpitChanged)
+    def feedFilter(self) -> str:
+        return self._feed_filter
+
+    @Property("QVariantList", notify=cockpitChanged)
+    def copilotHistory(self) -> list[dict[str, str]]:
+        return self._vm.copilot_history()
+
+    @Property("QVariantList", notify=cockpitChanged)
+    def auditLogs(self) -> list[dict[str, str]]:
+        return self._vm.audit_rows()
+
+    @Property("QVariantList", notify=cockpitChanged)
+    def macroPins(self) -> list[dict[str, object]]:
+        return self._vm.macro_pins()
+
+    @Property(float, notify=cockpitChanged)
+    def chartAxisMin(self) -> float:
+        return self._vm.chart_frame.min_price
+
+    @Property(float, notify=cockpitChanged)
+    def chartAxisMax(self) -> float:
+        return self._vm.chart_frame.max_price
+
+    @Slot(QObject)
+    def bindPlot(self, plot_item: QObject | None) -> None:
+        self._plot_item = plot_item if isinstance(plot_item, FinancialPlotItem) else None
+        self._push_chart()
+
+    def _push_chart(self) -> None:
+        if self._plot_item is not None:
+            self._plot_item.set_frame(self._vm.chart_frame)
+
+    @Slot(str, str)
+    def setGlobalContext(self, symbol: str, timeframe: str) -> None:
+        try:
+            self._vm.set_global_context(symbol, timeframe)
+        except ValidationError as exc:
+            self._app.reportError("종목/봉 설정 오류", str(exc))
+            return
+        self._push_chart()
+        self.cockpitChanged.emit()
+
+    @Slot(str)
+    def setFeedFilter(self, domain_filter: str) -> None:
+        self._feed_filter = domain_filter.strip().lower() or "all"
+        self.cockpitChanged.emit()
+
+    @Slot(int, int, int, int)
+    def setWeights(self, liquidity: int, diplomacy: int, news: int, market: int) -> None:
+        try:
+            self._vm.set_weights(liquidity, diplomacy, news, market)
+        except ValidationError as exc:
+            self._app.reportError("가중치 설정 오류", str(exc))
+            return
+        self.cockpitChanged.emit()
+
+    @Slot(bool)
+    def setAutoWeightMode(self, enabled: bool) -> None:
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, "가중치 모드 전환 및 AI 맥락 재계산 중...")
+            return self._vm.set_auto_weight_mode(bool(enabled))
+
+        def _done(_v) -> None:
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("매크로 가중치 모드 전환", _run, on_success=_done)
+
+    @Slot()
+    def refreshAutoFeeds(self) -> None:
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 2, "무료 공개 RSS · FRED 유동성 지표 수집 중...")
+            snap = self._vm.collect_macro_feeds()
+            report(2, 2, "AI 맥락 재해석 완료")
+            return len(snap.items)
+
+        def _done(_count: int) -> None:
+            self._push_chart()
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("매크로 RSS·유동성 자동 수집", _run, on_success=_done)
+
+    @Slot()
+    def fetchLiveCandles(self) -> None:
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, f"Bybit에서 {self._vm.symbol} 최신 시세 불러오는 중...")
+            return self._vm.fetch_live_candles()
+
+        def _done(_count: int) -> None:
+            self._push_chart()
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task(f"{self._vm.symbol} 실시간 캔들 갱신", _run, on_success=_done)
+
+    @Slot(str, str, bool, str)
+    def addQuickIntel(self, summary: str, domain: str, is_rumor: bool, direction: str) -> None:
+        clean = summary.strip()
+        if not clean:
+            self._app.reportError("내용 없음", "첩보 또는 뉴스 문장을 입력해 주세요.")
+            return
+
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, "새 정보·첩보 반영 및 AI 맥락 판독 중...")
+            return self._vm.add_user_intel(
+                summary=clean,
+                domain_text=domain,
+                is_rumor=bool(is_rumor),
+                direction_text=direction,
+            )
+
+        def _done(_item) -> None:
+            self._push_chart()
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("첩보 등록 및 AI 재분석", _run, on_success=_done)
+
+    @Slot(str, str, str, str)
+    def configureLlm(self, provider: str, model_name: str, endpoint_url: str, llm_secret: str) -> None:
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, f"AI 엔진({provider}) 설정 저장 및 맥락 재분석 중...")
+            return self._vm.configure_llm(
+                provider_text=provider,
+                model_name=model_name,
+                endpoint_url=endpoint_url,
+                llm_secret=llm_secret,
+            )
+
+        def _done(_cfg) -> None:
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("AI 모델 · API 키 적용", _run, on_success=_done)
+
+    @Slot(str)
+    def askCopilot(self, question: str) -> None:
+        clean = question.strip()
+        if not clean:
+            return
+
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, "AI 참모가 매크로 맥락을 답변하는 중...")
+            return self._vm.ask_copilot(clean)
+
+        def _done(_answer: str) -> None:
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("AI 참모 질문", _run, on_success=_done)
+
+    @Slot()
+    def recomputeVerdict(self) -> None:
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, "AI 매크로 맥락 재해석 중...")
+            return self._vm.recompute_verdict(use_llm=True)
+
+        def _done(_v) -> None:
+            self.cockpitChanged.emit()
+
+        self._app.run_async_task("AI 맥락 판단 생성", _run, on_success=_done)
+
+    @Slot()
+    def applyRecommendedWeight(self) -> None:
+        self._vm.apply_recommended_weight()
+        self.cockpitChanged.emit()
+
+    @Slot()
+    def stepSimulatedBar(self) -> None:
+        self._vm.step_simulated_bar()
+        self.cockpitChanged.emit()
+
+    @Slot()
+    def toggleEmergencyStop(self) -> None:
+        if self._paper_ctrl.emergencyStopActive:
+            self._paper_ctrl.clearEmergencyStop("human_risk_owner")
+        else:
+            self._paper_ctrl.triggerEmergencyStop("상황실 수동 비상 정지")
+        self.cockpitChanged.emit()
+
+
 class ResearchAppController(QObject):
     """QML-facing controller separating view state from background compute/storage."""
 
     activeTabChanged = Signal()
+    cockpitModeChanged = Signal()
     settingsChanged = Signal()
     statusChanged = Signal()
     workerStateChanged = Signal()
@@ -1023,7 +1237,36 @@ class ResearchAppController(QObject):
         self._research_ctrl = ResearchController(self)
         self._blind_replay_ctrl = BlindReplayController(self)
         self._paper_ctrl = PaperRiskController(self)
+        self._cockpit_ctrl = MacroCockpitController(self, self._paper_ctrl)
+        self._cockpit_mode = True
+        self._advanced_mode = False
         self._backtest_ctrl.runCompleted.connect(self._charts_ctrl.register_run)
+
+    @Property(QObject, constant=True)
+    def cockpit(self) -> MacroCockpitController:
+        return self._cockpit_ctrl
+
+    @Property(bool, notify=cockpitModeChanged)
+    def cockpitMode(self) -> bool:
+        return self._cockpit_mode
+
+    @Property(bool, notify=cockpitModeChanged)
+    def advancedMode(self) -> bool:
+        return self._advanced_mode
+
+    @Slot(bool)
+    def setCockpitMode(self, enabled: bool) -> None:
+        next_val = bool(enabled)
+        if self._cockpit_mode != next_val:
+            self._cockpit_mode = next_val
+            self.cockpitModeChanged.emit()
+
+    @Slot(bool)
+    def setAdvancedMode(self, enabled: bool) -> None:
+        next_val = bool(enabled)
+        if self._advanced_mode != next_val:
+            self._advanced_mode = next_val
+            self.cockpitModeChanged.emit()
 
     @Property(QObject, constant=True)
     def catalog(self) -> DataCatalogController:
@@ -1177,6 +1420,9 @@ class ResearchAppController(QObject):
         except ValidationError as exc:
             self._set_status(UIStatusState.error("Invalid workspace tab", detail=str(exc)))
             return
+        if self._cockpit_mode:
+            self._cockpit_mode = False
+            self.cockpitModeChanged.emit()
         if tab is self._settings.active_tab:
             return
         self._update_settings(

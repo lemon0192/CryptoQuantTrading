@@ -114,14 +114,44 @@ ApplicationWindow {
 
                         Rectangle { width: 1; height: 20; color: theme.border_soft }
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: currentTabMeta.stepBadge + " " + currentTabMeta.label + "  ·  " + mainWindow.shortHeaderHint(appController.activeTabIndex)
-                            color: theme.text_secondary
-                            font.family: theme.sans_font_family
-                            font.pixelSize: theme.help_font_px
-                            elide: Text.ElideRight
+                        // Global Ticker & Timeframe Anchor (TradingView Master Sync)
+                        Ui.CqtComboBox {
+                            id: globalTickerCombo
+                            objectName: "globalTickerCombo"
+                            theme: mainWindow.theme
+                            implicitWidth: 140
+                            implicitHeight: 32
+                            model: ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+                            currentIndex: Math.max(0, model.indexOf(appController.cockpit.summary.symbol || "BTCUSDT"))
+                            displayText: currentText === "BTCUSDT" ? "₿ BTCUSDT" : (currentText === "ETHUSDT" ? "Ξ ETHUSDT" : "◎ SOLUSDT")
+                            onActivated: appController.cockpit.setGlobalContext(currentText, globalTfCombo.currentText)
                         }
+
+                        Ui.CqtComboBox {
+                            id: globalTfCombo
+                            objectName: "globalTfCombo"
+                            theme: mainWindow.theme
+                            implicitWidth: 88
+                            implicitHeight: 32
+                            model: ["1h", "4h", "1d"]
+                            currentIndex: Math.max(0, model.indexOf(appController.cockpit.summary.timeframe || "1h"))
+                            displayText: currentText === "1h" ? "1시간" : (currentText === "4h" ? "4시간" : "일봉")
+                            onActivated: appController.cockpit.setGlobalContext(globalTickerCombo.currentText, currentText)
+                        }
+
+                        Ui.CqtButton {
+                            id: aiKeyHeaderBtn
+                            objectName: "aiKeyHeaderButton"
+                            theme: mainWindow.theme
+                            reduceMotion: appController.reduceMotion
+                            controlHeight: 32
+                            variant: "standard"
+                            text: "🧠 " + ((appController.cockpit.summary.llm && appController.cockpit.summary.llm.model_name) || "Gemini") + " · 키"
+                            helpText: "Gemini / OpenAI / 로컬 Ollama AI 모델 및 API 키를 설정합니다"
+                            onClicked: macroCockpitView.openAiSettings()
+                        }
+
+                        Item { Layout.fillWidth: true }
                     }
                 }
 
@@ -237,12 +267,22 @@ ApplicationWindow {
                 controller: appController
             }
 
-            // ---- Primary Workspace Stack ----
+            // ---- Primary Workspace: One-Screen Macro Cockpit OR Tabbed Views ----
+            MacroCockpitView {
+                id: macroCockpitView
+                objectName: "macroCockpitView"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: appController.cockpitMode
+                controller: appController
+            }
+
             StackLayout {
                 id: workspaceStack
                 objectName: "workspaceStack"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: !appController.cockpitMode
                 currentIndex: appController.activeTabIndex
 
                 DataCatalogView {
@@ -296,16 +336,58 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 spacing: 6
 
+                // Primary 1-Screen Cockpit Pill
+                Rectangle {
+                    id: cockpitPill
+                    objectName: "cockpitTabPill"
+                    readonly property bool selected: appController.cockpitMode
+                    implicitHeight: 46
+                    implicitWidth: Math.max(146, cockpitPillRow.implicitWidth + 24)
+                    radius: height / 2
+                    color: selected
+                           ? theme.selected_panel_strong
+                           : (cockpitMouse.containsMouse ? theme.surface_hover : "transparent")
+                    border.width: selected ? 1.5 : 0
+                    border.color: selected ? theme.accent : "transparent"
+
+                    RowLayout {
+                        id: cockpitPillRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            text: "① 매크로 상황실"
+                            color: cockpitPill.selected ? theme.text_primary : theme.text_secondary
+                            font.family: theme.sans_font_family
+                            font.pixelSize: theme.description_font_px
+                            font.bold: cockpitPill.selected
+                        }
+                    }
+
+                    ToolTip.visible: cockpitMouse.containsMouse
+                    ToolTip.text: "뉴스·통화량·외교 첩보 수집, AI 맥락 판독, AI 참모 채팅, 모의 계좌를 한 화면에서 실행합니다."
+                    ToolTip.delay: 350
+
+                    MouseArea {
+                        id: cockpitMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: appController.setCockpitMode(true)
+                    }
+                }
+
                 Repeater {
                     model: appController.workspaceTabs
 
                     Rectangle {
                         id: tabPill
                         required property var modelData
-                        readonly property bool selected: appController.activeTabIndex === modelData.index
+                        readonly property bool isCoreSimpleTab: modelData.index === 1 || modelData.index === 2
+                        readonly property bool selected: !appController.cockpitMode && appController.activeTabIndex === modelData.index
 
+                        visible: appController.advancedMode || isCoreSimpleTab
                         implicitHeight: 46
-                        implicitWidth: Math.max(118, pillContent.implicitWidth + 22)
+                        implicitWidth: visible ? Math.max(106, pillContent.implicitWidth + 20) : 0
                         radius: height / 2
                         color: tabPill.selected
                                ? theme.selected_panel_strong
@@ -353,6 +435,20 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                Rectangle { width: 1; height: 24; color: theme.border_soft }
+
+                Ui.CqtButton {
+                    id: advModePill
+                    objectName: "advancedModeToggle"
+                    theme: mainWindow.theme
+                    reduceMotion: appController.reduceMotion
+                    controlHeight: 36
+                    variant: appController.advancedMode ? "selected" : "quiet"
+                    text: appController.advancedMode ? "🔬 고급 모드 ON" : "🔬 고급 연구"
+                    helpText: "켜면 데이터 스냅샷·AI 원장·블라인드 훈련·모의투자 감사 상세 탭이 함께 표시됩니다."
+                    onClicked: appController.setAdvancedMode(!appController.advancedMode)
+                }
             }
         }
 
@@ -385,7 +481,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "처음 사용하시나요? 6단계 연구 흐름 · 단축키 안내"
+                    text: "처음 사용하시나요? 매크로 상황실 & 연구 흐름 안내"
                     color: theme.text_primary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.section_title_px
@@ -418,12 +514,9 @@ ApplicationWindow {
                     color: theme.text_primary
                     font.family: theme.sans_font_family
                     font.pixelSize: theme.description_font_px
-                    text: "① 데이터: 종목과 기간을 골라 과거 캔들 스냅샷을 저장합니다.\n"
-                          + "② 백테스트: 위 스냅샷을 선택해 전략(매수후보유 / 이평선교차)과 수수료로 수익률을 검증합니다.\n"
-                          + "③ 차트·비교: 캔들과 매매 타점, 자산 곡선, 최대 낙폭(MDD)을 GPU 차트로 비교합니다.\n"
-                          + "④ AI 리서치: 실험 기록을 보관하고 팩트/루머 분리 근거로 상승·하락·횡보 시나리오를 만듭니다.\n"
-                          + "⑤ 블라인드: 미래 가격과 종목명을 가린 채 예측을 먼저 잠그며 실전 감각을 훈련합니다.\n"
-                          + "⑥ 모의투자: 100% 가상 지갑과 3중 안전장치(비상 정지 포함)로 전략 신호를 점검합니다."
+                    text: "① 매크로 상황실: 상단에서 종목(BTC/ETH/SOL)을 고르고 무료 RSS·유동성 자동 수집, 첩보 1줄 입력, 통화/외교 가중치 조절로 AI 맥락 판단과 모의 계좌 반영을 한 화면에서 실행합니다.\n"
+                          + "② 백테스트 · ③ 차트: 필요할 때 과거 캔들 스냅샷으로 전략 수익률과 GPU 차트를 비교합니다.\n"
+                          + "🔬 고급 연구 모드: 하단 스위치를 켜면 데이터 스냅샷 관리, 근거 원장, 미래 차단 블라인드 훈련, 상세 모의투자 감사 탭이 추가로 열립니다."
                 }
             }
 

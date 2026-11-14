@@ -34,6 +34,7 @@ _SQLITE_DB_FILES = (
 _OPTIONAL_JSON_FILES = ("ui_settings.json",)
 _REQUIRED_QML_FILES = (
     "Main.qml",
+    "MacroCockpitView.qml",
     "DataCatalogView.qml",
     "BacktestView.qml",
     "ChartsView.qml",

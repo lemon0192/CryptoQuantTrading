@@ -50,6 +50,16 @@ from cryptoquanttrading.core.research.grid_search import (
     GridSearchReport,
     run_bounded_grid_search,
 )
+from cryptoquanttrading.core.research.macro import (
+    MacroDirection,
+    MacroDomain,
+    MacroDomainWeights,
+    MacroIntelItem,
+    MacroVerdict,
+    MacroWeightedFallbackAnalyst,
+    suggest_dynamic_regime_weights,
+    synthesize_macro_verdict,
+)
 from cryptoquanttrading.core.research.scenarios import (
     ForecastRevisionLog,
     RevisionEntry,
@@ -88,6 +98,12 @@ __all__ = [
     "HypothesisStatus",
     "InMemoryExperimentLedger",
     "LedgerClaimCategory",
+    "MacroDirection",
+    "MacroDomain",
+    "MacroDomainWeights",
+    "MacroIntelItem",
+    "MacroVerdict",
+    "MacroWeightedFallbackAnalyst",
     "MockContextAnalyst",
     "RevisionEntry",
     "RuleBasedContextAnalyst",
@@ -98,6 +114,8 @@ __all__ = [
     "StrategyCandidateProposal",
     "StrategyComparisonReport",
     "StrategyComparisonRow",
+    "suggest_dynamic_regime_weights",
+    "synthesize_macro_verdict",
     "WalkForwardFoldResult",
     "WalkForwardReport",
     "build_registered_strategy",
