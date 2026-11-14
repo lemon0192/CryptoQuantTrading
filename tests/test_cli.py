@@ -35,7 +35,7 @@ def test_doctor_does_not_write_files(tmp_path: Path) -> None:
     result = invoke(["doctor", "--json"], tmp_path)
     assert result.returncode == 0
     report = json.loads(result.stdout)
-    assert report["phase"] == 9
+    assert report["phase"] == 10
     assert report["live_trading_enabled"] is False
     assert report["python_supported"] is True
     assert not (tmp_path / "my_data").exists()

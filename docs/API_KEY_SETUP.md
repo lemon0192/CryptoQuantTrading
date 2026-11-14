@@ -2,7 +2,7 @@
 
 이 문서는 **CryptoQuantTrading (Phase 10 · 매크로 인텔리전스 콕핏)**에서 AI 리서치 기능을 사용하기 위해 LLM API 키를 등록하는 방법을 안내합니다.
 
-> **중요 보안 원칙:** 이 앱의 API 키 설정(`LLMConfigStore`)은 실거래 주문용 거래소 키가 아닌 **리서치 전용**이며, `ui_settings.json`과 분리된 로컬 전용 파일(`llm_provider_config.json`)에만 저장됩니다.
+> **중요 보안 원칙:** 이 앱의 API 키 설정(`LLMConfigStore`)은 실거래 주문용 거래소 키가 아닌 **리서치 전용**입니다. 설정 메타데이터(`llm_provider_config.json`)에는 평문 API 키를 저장하지 않으며, UI에서 입력한 키는 Windows DPAPI 보호 저장소(`.llm_secret.dpapi`, 현재 사용자/PC 바인딩 암호화)로 분리 보관됩니다. 과거 버전에서 평문 `llm_secret`가 포함된 설정 파일을 불러올 경우 자동으로 보호 저장소로 이관(migration)하고 JSON 파일의 평문 키는 즉시 삭제합니다.
 
 ---
 
@@ -29,11 +29,13 @@ Windows PowerShell에서 프로젝트 루트(`f:\QuantTrading`)로 이동한 뒤
    - **LLM API 키**: 발급받은 API 키 입력 (비밀번호 형태로 마스킹 처리됨)
 
 ### 저장 위치
-설정을 저장하면 아래 경로에 JSON 파일로 보관됩니다.
-- 기본 경로(Windows): `%LOCALAPPDATA%\CryptoQuantTrading\llm_provider_config.json`
-- 사용자 지정 경로: 환경 변수 `CQT_DATA_DIR`이 설정된 경우 `<CQT_DATA_DIR>\llm_provider_config.json`
+설정을 저장하면 아래 경로에 메타데이터와 보호된 시크릿이 분리 보관됩니다.
+- 기본 경로(Windows):
+  - 설정 메타데이터(비비밀): `%LOCALAPPDATA%\CryptoQuantTrading\llm_provider_config.json`
+  - 암호화된 API 키(Windows DPAPI): `%LOCALAPPDATA%\CryptoQuantTrading\.llm_secret.dpapi`
+- 사용자 지정 경로: 환경 변수 `CQT_DATA_DIR`이 설정된 경우 `<CQT_DATA_DIR>\llm_provider_config.json` 및 `.llm_secret.dpapi`
 
-> 키 입력란을 비워두고 저장하면 기존에 저장된 키 또는 아래 4번의 환경 변수를 사용합니다.
+> 키 입력란을 비워두고 저장하면 기존 보호 저장소의 키가 유지되며, UI 입력란을 비운 채 삭제/해제하려면 아래 4번의 환경 변수 방식을 사용하는 것이 권장됩니다.
 
 ---
 
@@ -63,11 +65,14 @@ Windows PowerShell에서 프로젝트 루트(`f:\QuantTrading`)로 이동한 뒤
 
 ---
 
-## 4. 환경 변수로 등록하기 (선택)
+## 4. 환경 변수로 등록하기 (최우선 권장)
 
-GUI 설정 파일에 키를 저장하지 않고 OS/터미널 환경 변수로만 주입할 수도 있습니다.
+디스크에 키를 남기지 않고 OS/터미널 환경 변수로 주입할 수 있습니다. **OS 환경 변수가 설정되어 있으면 로컬 저장소 값보다 항상 우선 적용됩니다.**
 
 ```powershell
+# 모든 제공자 공통 최우선 오버라이드 (선택)
+$env:CQT_LLM_API_KEY = "발급받은_API_키"
+
 # OpenAI 호환 (FactChat 포함) 사용 시
 $env:OPENAI_API_KEY = "발급받은_API_키"
 
@@ -75,7 +80,7 @@ $env:OPENAI_API_KEY = "발급받은_API_키"
 $env:GEMINI_API_KEY = "발급받은_API_키"
 ```
 
-- `llm_provider_config.json`에 키가 저장되어 있으면 저장된 키가 우선 적용되고, 비어 있을 때 위 환경 변수를 자동으로 읽습니다.
+- 우선순위: `CQT_LLM_API_KEY` → 제공자별 환경 변수(`OPENAI_API_KEY` / `GEMINI_API_KEY`) → DPAPI 보호 저장소(`.llm_secret.dpapi`).
 
 ---
 

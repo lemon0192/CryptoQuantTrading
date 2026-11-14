@@ -14,7 +14,7 @@
 - **불변 데이터 카탈로그 & Point-in-Time 경계:** Bybit 공개 캔들 API(GET 전용) 수집 → SQLite WAL + PyArrow Parquet 스냅샷(SHA256 무결성 검증) → DuckDB 조회 → `STRICT_OBSERVED` / `THEORETICAL_RECONSTRUCTION` 가용성 분리.
 - **T+1 현물 Long/Flat 실행 & 원장 정밀도:** `Decimal` 기반 정산, 수수료·슬리피지·최소주문금액·수량 스텝 반영, 사후 데이터 스파이크에도 과거 시그널 불변성(Lookahead Invariance) 보장.
 - **블라인드 리플레이 & 독립 RiskGate:** 미래 봉/Y축 스케일 차단(`ObservationGate`), 예측 잠금 전 결과 공개 금지, 프롬프트 인젝션 격리·모델 드리프트(`Brier`/ECE) 감지 시 안전 `WAIT` 강등.
-- **PySide6/QML 데스크톱 UI (`cqt ui`):** 한국어 친화적 6개 연구 탭(데이터/스냅샷, 백테스트, 차트/비교, 리서치, 블라인드 리플레이, 모의실행/리스크), 워커 스레드 격리, OHLC/LTTB 다운샘플링 + GPU SceneGraph 렌더링.
+- **PySide6/QML 데스크톱 UI (`cqt ui`):** 한국어 친화적 연구 UI — Phase 10 **매크로 인텔리전스 콕핏 & Multi-LLM AI 참모**(기본 화면)와 고급 연구 탭(데이터/스냅샷, 백테스트, 차트/비교, 리서치, 블라인드 리플레이, 모의실행/리스크), 워커 스레드 격리, OHLC/LTTB 다운샘플링 + GPU SceneGraph 렌더링, `LIVE` / `SNAPSHOT` / `DEMO` 시세 출처 배지 및 Windows DPAPI API 키 보호.
 - **포터블 오프라인 번들 & 크래시 복구:** 네트워크가 없는 PC로 스냅샷·설정·DB를 무결성 검증과 함께 이전할 수 있는 `offline-export` / `offline-import` 지원.
 
 ---
@@ -104,5 +104,7 @@ cqt release-manifest --verify .\release_manifest.json --json
 - [데이터 계약 (DATA_CONTRACT.md)](file:///F:/QuantTrading/docs/DATA_CONTRACT.md)
 - [개발 로드맵 (ROADMAP.md)](file:///F:/QuantTrading/docs/ROADMAP.md)
 - [Phase 9 승인 보고서 (PHASE9_ACCEPTANCE.md)](file:///F:/QuantTrading/docs/PHASE9_ACCEPTANCE.md)
+- [P9-H 안정화 패치 보고서 (P9H_STABILIZATION_REPORT.md)](file:///F:/QuantTrading/docs/P9H_STABILIZATION_REPORT.md)
+- [LLM API 키 설정 가이드 (API_KEY_SETUP.md)](file:///F:/QuantTrading/docs/API_KEY_SETUP.md)
 - [v1.0.0 릴리즈 노트 (RELEASE_NOTES_v1.0.0.md)](file:///F:/QuantTrading/docs/RELEASE_NOTES_v1.0.0.md)
 - [ADR-0010: Phase 9 v1.0.0 릴리즈 준비 (0010-phase9-v1-release-readiness.md)](file:///F:/QuantTrading/docs/decisions/0010-phase9-v1-release-readiness.md)

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cryptoquanttrading"
 version = "1.0.0"
-description = "Local-first cryptocurrency quantitative research platform (Phases 0-9)"
+description = "Local-first cryptocurrency quantitative research and Macro Cockpit platform (Phases 0-10)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary - All Rights Reserved" }
