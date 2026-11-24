@@ -170,7 +170,7 @@ def verify_release_manifest(
     *,
     package_root: Path | None = None,
 ) -> ManifestVerificationReport:
-    """Verify packaged code & QML files match every SHA256 digest in manifest JSON."""
+    """Verify packaged code & web static files match every SHA256 digest in manifest JSON."""
     mpath = Path(manifest_path)
     if not mpath.is_file():
         raise StorageError(f"release manifest not found: {mpath}")

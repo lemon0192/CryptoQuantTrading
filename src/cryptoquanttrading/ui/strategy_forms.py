@@ -1,6 +1,6 @@
 """Korean per-strategy numeric input forms composed into `parameters_text` (UI 3B).
 
-QML renders one numeric field per entry and passes raw strings back; this module
+The web UI renders one numeric field per entry and passes raw strings back; this module
 validates them and composes the exact ``key=value, key=value`` text consumed by
 ``BacktestViewModel`` so the engine contract stays 100% unchanged.
 """

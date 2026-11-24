@@ -1,6 +1,6 @@
 # ADR-0009: Phase 8 PySide6/QML 윈도우 연구 UI & GPU 차트/성능 격리 아키텍처
 
-- 상태: 승인됨 (Phase 8 `v0.8.0`)
+- 상태: 대체됨 (Superseded by [ADR-0011](./0011-web-ui-fastapi-react.md); Phase 8 `v0.8.0`에서 승인되었으나 웹 워크스테이션 전환으로 PySide6/QML 계층은 제거됨)
 - 날짜: 2026-11-13
 - 관련 문서: [ARCHITECTURE.md](../ARCHITECTURE.md), [BACKTEST_SPEC.md](../BACKTEST_SPEC.md), [0008-phase7-blind-replay-and-paper-trading.md](./0008-phase7-blind-replay-and-paper-trading.md)
 
