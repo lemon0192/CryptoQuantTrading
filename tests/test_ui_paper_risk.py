@@ -1,16 +1,13 @@
-"""Tests for P8-G PaperRiskViewModel, Coordinator modes, RiskGate vetoes & PaperRiskView QML."""
+"""Tests for P8-G PaperRiskViewModel, Coordinator modes & RiskGate vetoes."""
 
 from __future__ import annotations
 
-import os
-import time
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.core.paper import CoordinatorMode, FailureCategory
 from cryptoquanttrading.core.research import (
     EvidenceLedger,
@@ -21,7 +18,7 @@ from cryptoquanttrading.core.research import (
 from cryptoquanttrading.errors import SimulationError
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from cryptoquanttrading.storage.snapshots import create_snapshot
-from cryptoquanttrading.ui import PaperRiskViewModel, UIStatusKind
+from cryptoquanttrading.ui import PaperRiskViewModel
 from phase12_helpers import BASE, MARKET, TF, batch, candle
 
 
@@ -31,21 +28,6 @@ def _seed_snapshot(data_dir: Path, closes: list[str]) -> str:
     cat.save_batch(MARKET, TF, batch(*bars))
     record, _ = create_snapshot(cat, MARKET, TF, BASE, BASE + TF.duration * len(closes))
     return str(record["id"])
-
-
-def _require_qt():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtCore import QCoreApplication, QObject
-        from PySide6.QtGui import QGuiApplication
-    except ImportError as exc:
-        if os.environ.get("CQT_REQUIRE_UI_DEPS") == "1":
-            pytest.fail(f"PySide6-Essentials is required when CQT_REQUIRE_UI_DEPS=1: {exc}")
-        pytest.skip(f"PySide6-Essentials not installed: {exc}")
-    app = QGuiApplication.instance()
-    if app is None:
-        app = QGuiApplication(["pytest-ui-paper-risk"])
-    return app, QCoreApplication, QObject
 
 
 def test_paper_vm_restart_recovery_mode_switch_and_risk_gate_hardening(tmp_path: Path) -> None:
@@ -143,69 +125,6 @@ def test_paper_vm_restart_recovery_mode_switch_and_risk_gate_hardening(tmp_path:
     assert es_rows[0]["approved_weight"] == "0"
     vm_restarted.clear_emergency_stop("human_risk_owner")
     assert vm_restarted.risk_gate.is_emergency_stop_active is False
-
-
-def test_qml_paper_risk_view_safety_mode_controls_and_outage_monitor(tmp_path: Path) -> None:
-    _, qcore, qobject = _require_qt()
-    from cryptoquanttrading.ui.bridge import ResearchAppController, create_qml_engine
-
-    cfg_app = AppConfig(data_dir=tmp_path / "data", log_dir=tmp_path / "logs")
-    snap = _seed_snapshot(cfg_app.data_dir, ["100", "104", "108", "112", "116", "120"])
-
-    ctrl = ResearchAppController(config=cfg_app)
-    engine, _ = create_qml_engine(config=cfg_app, controller=ctrl)
-    try:
-        win = engine.rootObjects()[0]
-        ctrl.selectTab(5)
-        qcore.processEvents()
-
-        safety_badge = win.findChild(qobject, "paperSafetyBadgeText")
-        health_txt = win.findChild(qobject, "paperConnectionHealthText")
-        wallet_txt = win.findChild(qobject, "paperWalletMetricsText")
-        assert safety_badge is not None
-        assert health_txt is not None
-        assert wallet_txt is not None
-
-        assert ctrl.liveTradingEnabled is False
-        assert ctrl.paper.liveOrderControlsPresent is False
-        assert "모의투자 전용" in safety_badge.property("text")
-
-        # Step 2 closed bars under rule_only mode
-        ctrl.paper.setCoordinatorMode("rule_only")
-        ctrl.paper.stepSnapshot(snap, 2, 0)
-        deadline = time.monotonic() + 5.0
-        while ctrl.busy and time.monotonic() < deadline:
-            qcore.processEvents()
-            time.sleep(0.01)
-
-        assert ctrl.statusKind == UIStatusKind.READY.value
-        assert len(ctrl.paper.decisionHistory) == 2
-
-        # Switching mode preserves prior decisions
-        ctrl.paper.setCoordinatorMode("ai_advisory")
-        assert ctrl.paper.coordinatorMode == "ai_advisory"
-        assert len(ctrl.paper.decisionHistory) == 2
-
-        # Simulate feed outage -> feed transitions OFFLINE + logs safe WAIT fallback
-        ctrl.paper.simulateOutage("bybit_rest", "503 Service Unavailable")
-        qcore.processEvents()
-        assert ctrl.paper.health["exchange_feed_status"] == "OFFLINE"
-        assert "시세 피드: 연결 끊김" in health_txt.property("text")
-        assert len(ctrl.paper.decisionHistory) == 3
-
-        # Emergency stop toggle & AI clear block vs human clear
-        ctrl.paper.triggerEmergencyStop("QML operator test")
-        qcore.processEvents()
-        assert "비상 정지 활성" in safety_badge.property("text")
-        ctrl.paper.clearEmergencyStop("ai_bot")
-        assert ctrl.statusKind == UIStatusKind.ERROR.value
-        ctrl.clearStatus()
-        ctrl.paper.clearEmergencyStop("human_risk_owner")
-        qcore.processEvents()
-        assert ctrl.paper.emergencyStopActive is False
-    finally:
-        ctrl.shutdown()
-        del engine
 
 
 def test_p9_h5_daily_loss_baseline_tracks_utc_day_and_survives_restart(tmp_path: Path) -> None:

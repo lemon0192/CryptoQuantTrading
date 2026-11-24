@@ -1,0 +1,104 @@
+:root,
+[data-theme="dark_slate"] {
+  --bg-canvas: #090d14;
+  --bg-surface: #0f1622;
+  --bg-panel: #141d2c;
+  --bg-elevated: #1a2538;
+  --bg-hover: #213048;
+  --border-subtle: #243247;
+  --border-strong: #354966;
+
+  --text-primary: #e8eff8;
+  --text-secondary: #9eb0c7;
+  --text-muted: #6f839d;
+
+  --accent: #38bdf8;
+  --accent-strong: #0ea5e9;
+  --accent-bg: rgba(56, 189, 248, 0.14);
+
+  --bull: #10b981;
+  --bull-bg: rgba(16, 185, 129, 0.14);
+  --bear: #f43f5e;
+  --bear-bg: rgba(244, 63, 94, 0.14);
+  --warn: #f59e0b;
+  --warn-bg: rgba(245, 158, 11, 0.15);
+
+  --sim-banner-bg: #102a24;
+  --sim-banner-border: #1e5f4f;
+  --sim-banner-text: #6ee7b7;
+
+  --font-scale: 1;
+  --font-sans: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --transition-fast: 120ms ease;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f2f5f9;
+  --bg-surface: #ffffff;
+  --bg-panel: #f8fafc;
+  --bg-elevated: #eef2f7;
+  --bg-hover: #e2e8f0;
+  --border-subtle: #cbd5e1;
+  --border-strong: #94a3b8;
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-bg: rgba(2, 132, 199, 0.12);
+
+  --bull: #059669;
+  --bull-bg: rgba(5, 150, 105, 0.12);
+  --bear: #dc2626;
+  --bear-bg: rgba(220, 38, 38, 0.12);
+  --warn: #d97706;
+  --warn-bg: rgba(217, 119, 6, 0.12);
+
+  --sim-banner-bg: #ecfdf5;
+  --sim-banner-border: #6ee7b7;
+  --sim-banner-text: #065f46;
+}
+
+[data-theme="high_contrast"] {
+  --bg-canvas: #000000;
+  --bg-surface: #07090e;
+  --bg-panel: #0d111a;
+  --bg-elevated: #161d2b;
+  --bg-hover: #253147;
+  --border-subtle: #6b84a8;
+  --border-strong: #a7c0e2;
+
+  --text-primary: #ffffff;
+  --text-secondary: #e2e8f0;
+  --text-muted: #cbd5e1;
+
+  --accent: #38bdf8;
+  --accent-strong: #7dd3fc;
+  --accent-bg: rgba(56, 189, 248, 0.25);
+
+  --bull: #34d399;
+  --bull-bg: rgba(52, 211, 153, 0.22);
+  --bear: #fb7185;
+  --bear-bg: rgba(251, 113, 133, 0.22);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.22);
+
+  --sim-banner-bg: #052e16;
+  --sim-banner-border: #4ade80;
+  --sim-banner-text: #bbf7d0;
+}
+
+[data-reduce-motion="true"] {
+  --transition-fast: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0ms;
+  }
+}

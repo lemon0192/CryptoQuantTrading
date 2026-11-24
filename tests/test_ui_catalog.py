@@ -1,17 +1,14 @@
-"""Tests for P8-B DataCatalogViewModel, CLI parity, and QML DataCatalogView."""
+"""Tests for P8-B DataCatalogViewModel and CLI parity."""
 
 from __future__ import annotations
 
 import json
-import os
-import time
 from pathlib import Path
 
 import pytest
 
-from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.errors import DataIntegrityError, ValidationError
-from cryptoquanttrading.ui import DataCatalogViewModel, UIStatusKind
+from cryptoquanttrading.ui import DataCatalogViewModel
 from phase12_helpers import BASE, TF, batch, candle
 from test_cli import invoke
 
@@ -25,21 +22,6 @@ class _StubSource:
     def fetch_batch(self, market, timeframe, start, stop):
         del market, timeframe, start, stop
         return batch(*(candle(i) for i in self._indices))
-
-
-def _require_qt():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtCore import QCoreApplication, QObject
-        from PySide6.QtGui import QGuiApplication
-    except ImportError as exc:
-        if os.environ.get("CQT_REQUIRE_UI_DEPS") == "1":
-            pytest.fail(f"PySide6-Essentials is required when CQT_REQUIRE_UI_DEPS=1: {exc}")
-        pytest.skip(f"PySide6-Essentials not installed: {exc}")
-    app = QGuiApplication.instance()
-    if app is None:
-        app = QGuiApplication(["pytest-ui-catalog"])
-    return app, QCoreApplication, QObject
 
 
 def test_catalog_viewmodel_matches_cli_quality_and_snapshot_outputs(tmp_path: Path) -> None:
@@ -130,52 +112,3 @@ def test_catalog_viewmodel_enforces_range_validation_and_gap_policy(tmp_path: Pa
     )
     assert allowed["quality"]["missing_count"] == 1
     assert vm.list_snapshots()[0]["missing_count"] == 1
-
-
-def test_qml_data_catalog_view_collects_and_queries_in_background(tmp_path: Path) -> None:
-    _, qcore, qobject = _require_qt()
-    from cryptoquanttrading.ui.bridge import ResearchAppController, create_qml_engine
-
-    cfg = AppConfig(data_dir=tmp_path / "data", log_dir=tmp_path / "logs")
-    ctrl = ResearchAppController(
-        config=cfg,
-        catalog_source_factory=lambda: _StubSource((0, 1, 2)),
-    )
-    engine, _ = create_qml_engine(config=cfg, controller=ctrl)
-    try:
-        win = engine.rootObjects()[0]
-        snap_list = win.findChild(qobject, "snapshotListView")
-        quality_txt = win.findChild(qobject, "qualitySummaryText")
-        assert snap_list is not None
-        assert quality_txt is not None
-
-        ctrl.catalog.collectAndSnapshot(
-            "BTCUSDT",
-            "1h",
-            BASE.isoformat(),
-            (BASE + TF.duration * 3).isoformat(),
-            False,
-        )
-        deadline = time.monotonic() + 5.0
-        while (ctrl.busy or not ctrl.catalog.snapshots) and time.monotonic() < deadline:
-            qcore.processEvents()
-            time.sleep(0.01)
-
-        assert ctrl.statusKind == UIStatusKind.READY.value
-        assert len(ctrl.catalog.snapshots) == 1
-        assert len(ctrl.catalog.snapshotChoices) == 1
-        assert "1시간봉" in str(ctrl.catalog.snapshotChoices[0]["display_label"])
-        assert len(ctrl.catalog.previewRows) == 3
-        assert "품질 통과" in str(quality_txt.property("text"))
-
-        rng = ctrl.catalog.presetUtcRange(7)
-        assert rng["start"].endswith("Z") and rng["end"].endswith("Z")
-
-        snap_id = str(ctrl.catalog.snapshots[0]["snapshot_id"])
-        ctrl.navigateWithSnapshot(1, snap_id)
-        qcore.processEvents()
-        assert ctrl.activeTabIndex == 1
-        assert ctrl.catalog.selectedSnapshotId == snap_id
-    finally:
-        ctrl.shutdown()
-        del engine

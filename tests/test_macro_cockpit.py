@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -22,7 +21,6 @@ from cryptoquanttrading.adapters.macro import (
     parse_fred_liquidity_csv,
     parse_rss_feed_xml,
 )
-from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.core.research import (
     AIContextAnalyst,
     AnalysisRequest,
@@ -47,7 +45,6 @@ from cryptoquanttrading.domain.models import (
 )
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from cryptoquanttrading.storage.snapshots import create_snapshot
-from cryptoquanttrading.ui.bridge import ResearchAppController, create_qml_engine
 from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 
@@ -447,39 +444,3 @@ def test_p9_h6_secret_env_priority_legacy_migration_and_masking(
     monkeypatch.setenv("CQT_LLM_API_KEY", "env-universal-override-7777")
     assert reloaded.resolved_secret() == "env-universal-override-7777"
     assert reloaded.masked_summary()["secret_source"] == "env:CQT_LLM_API_KEY"
-
-
-def test_cockpit_qml_ui_renders_without_warnings(tmp_path: Path) -> None:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtCore import QCoreApplication, QObject
-        from PySide6.QtGui import QGuiApplication
-    except ImportError as exc:
-        if os.environ.get("CQT_REQUIRE_UI_DEPS") == "1":
-            pytest.fail(f"PySide6 required: {exc}")
-        pytest.skip(f"PySide6 missing: {exc}")
-
-    if QGuiApplication.instance() is None:
-        QGuiApplication(["pytest-cockpit"])
-
-    cfg = AppConfig(data_dir=tmp_path / "data", log_dir=tmp_path / "logs")
-    ctrl = ResearchAppController(config=cfg)
-    engine, _ = create_qml_engine(config=cfg, controller=ctrl)
-    try:
-        win = engine.rootObjects()[0]
-        cockpit_view = win.findChild(QObject, "macroCockpitView")
-        cockpit_plot = win.findChild(QObject, "cockpitCandlePlot")
-        assert cockpit_view is not None
-        assert cockpit_plot is not None
-        assert ctrl.cockpitMode is True
-
-        ctrl.cockpit.setGlobalContext("SOLUSDT", "1d")
-        QCoreApplication.processEvents()
-        assert ctrl.cockpit.summary["symbol"] == "SOLUSDT"
-
-        ctrl.setAdvancedMode(True)
-        QCoreApplication.processEvents()
-        assert ctrl.advancedMode is True
-    finally:
-        ctrl.shutdown()
-        del engine

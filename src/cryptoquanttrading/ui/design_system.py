@@ -10,7 +10,7 @@ from cryptoquanttrading.errors import ValidationError
 
 
 class ThemeVariant(StrEnum):
-    """Supported visual contrast themes for desktop QML workstation."""
+    """Supported visual contrast themes for the research workstation UI."""
 
     DARK_SLATE = "dark_slate"
     LIGHT = "light"
@@ -108,7 +108,7 @@ class UIStatusKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class KeyboardShortcutSpec:
-    """Single discoverable keyboard shortcut bound in Main.qml."""
+    """Single discoverable keyboard shortcut bound in the web workspace."""
 
     action_id: str
     shortcut: str
@@ -187,7 +187,7 @@ def validate_font_scale(scale: float) -> float:
 
 @dataclass(frozen=True, slots=True)
 class AccessibilitySpec:
-    """User accessibility configuration enforced consistently across QML controls."""
+    """User accessibility configuration enforced consistently across UI controls."""
 
     high_contrast: bool = False
     reduce_motion: bool = False
@@ -200,7 +200,7 @@ class AccessibilitySpec:
 
 @dataclass(frozen=True, slots=True)
 class ThemeTokens:
-    """Visual color, contrast, typography, and spacing tokens bound into QML."""
+    """Visual color, contrast, typography, and spacing tokens bound into the UI."""
 
     variant: ThemeVariant
     background: str

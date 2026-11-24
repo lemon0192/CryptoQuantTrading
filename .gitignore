@@ -38,3 +38,10 @@ secrets/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Web frontend
+web/node_modules/
+src/cryptoquanttrading/web/static/
+web/test-results/
+web/playwright-report/
+
