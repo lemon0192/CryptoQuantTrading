@@ -24,5 +24,13 @@ export default defineConfig({
     outDir: "../src/cryptoquanttrading/web/static",
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          charts: ["lightweight-charts"],
+          vendor: ["react", "react-dom", "react-router-dom", "@tanstack/react-query", "zustand"],
+        },
+      },
+    },
   },
 });
