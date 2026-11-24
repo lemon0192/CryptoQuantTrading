@@ -64,6 +64,10 @@ _FORBIDDEN_CORE_TOP_LEVEL = frozenset(
         "PySide6",
         "PyQt5",
         "PyQt6",
+        "fastapi",
+        "starlette",
+        "uvicorn",
+        "websockets",
         "socket",
         "subprocess",
     }
@@ -72,6 +76,7 @@ _FORBIDDEN_CORE_INTERNAL_PREFIXES = (
     "cryptoquanttrading.adapters",
     "cryptoquanttrading.storage",
     "cryptoquanttrading.ui",
+    "cryptoquanttrading.web",
     "cryptoquanttrading.cli",
     "cryptoquanttrading.release",
 )
