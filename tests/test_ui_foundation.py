@@ -1,8 +1,7 @@
-"""Tests for P8-A QML design system, settings, accessibility, workers, and live Qt bridge."""
+"""Tests for P8-A design system, settings, accessibility, workers, and web UI smoke launch."""
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from pathlib import Path
@@ -25,21 +24,6 @@ from cryptoquanttrading.ui import (
     theme_for_variant,
     validate_font_scale,
 )
-
-
-def _require_qt() -> tuple[object, object, object]:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtCore import QCoreApplication, QObject
-        from PySide6.QtGui import QGuiApplication
-    except ImportError as exc:
-        if os.environ.get("CQT_REQUIRE_UI_DEPS") == "1":
-            pytest.fail(f"PySide6-Essentials is required when CQT_REQUIRE_UI_DEPS=1: {exc}")
-        pytest.skip(f"PySide6-Essentials not installed: {exc}")
-    app = QGuiApplication.instance()
-    if app is None:
-        app = QGuiApplication(["pytest-ui"])
-    return app, QCoreApplication, QObject
 
 
 def test_design_system_tokens_shortcuts_and_accessibility_bounds() -> None:
@@ -145,109 +129,15 @@ def test_background_worker_runs_off_main_thread_and_cancels_cooperatively() -> N
     runner.shutdown(wait=True)
 
 
-def test_qml_engine_loads_main_window_shortcuts_worker_and_cli_smoke(
+def test_web_ui_smoke_launch_and_cli_entrypoint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, qcore, qobject = _require_qt()
-    from cryptoquanttrading.ui.bridge import (
-        ResearchAppController,
-        create_qml_engine,
-        launch_ui,
-    )
+    from cryptoquanttrading.web.server import launch_web_ui
 
     cfg = AppConfig(data_dir=tmp_path / "data", log_dir=tmp_path / "logs")
-    ctrl = ResearchAppController(config=cfg)
-    engine, _ = create_qml_engine(config=cfg, controller=ctrl)
-    try:
-        roots = engine.rootObjects()
-        assert len(roots) == 1
-        win = roots[0]
-
-        assert ctrl.liveTradingEnabled is False
-        sim_badge = win.findChild(qobject, "simulationOnlyBadge")
-        stack = win.findChild(qobject, "workspaceStack")
-        assert sim_badge is not None
-        assert stack is not None
-        assert stack.property("currentIndex") == 0
-
-        # Switch tab, Malbit beige theme & accessibility settings via controller slots -> verifies QML bindings & persistence
-        assert win.findChild(qobject, "highContrastButton") is not None
-        assert win.findChild(qobject, "themeBeigeButton") is not None
-        assert win.findChild(qobject, "quickActionsButton") is not None
-        assert win.findChild(qobject, "fontDecreaseButton") is not None
-        assert win.findChild(qobject, "fontIncreaseButton") is not None
-        assert win.findChild(qobject, "reduceMotionCheck") is not None
-
-        ctrl.setThemeVariant("beige")
-        qcore.processEvents()
-        assert ctrl.themeVariant == "beige"
-        assert ctrl.themeTokens["is_beige"] is True
-        assert ctrl.themeTokens["background"] == "#EFE7DA"
-
-        ctrl.selectTab(WorkspaceTab.BLIND_REPLAY.index)
-        ctrl.toggleHighContrast()
-        ctrl.adjustFontScale(0.2)
-        qcore.processEvents()
-
-        assert stack.property("currentIndex") == WorkspaceTab.BLIND_REPLAY.index
-        assert ctrl.highContrast is True
-        assert ctrl.fontScale == 1.2
-
-        reloaded = UISettingsStore(cfg.data_dir).load()
-        assert reloaded.active_tab is WorkspaceTab.BLIND_REPLAY
-        assert reloaded.high_contrast is True
-        assert reloaded.font_scale == 1.2
-
-        # Run non-blocking background worker via controller and verify state marshalling
-        done_values: list[object] = []
-        ctrl.run_async_task(
-            "VerifyWorker",
-            lambda _tok, rep: (rep(1, 1, "done"), 42)[1],
-            on_success=done_values.append,
-        )
-        deadline = time.monotonic() + 3.0
-        while not done_values and time.monotonic() < deadline:
-            qcore.processEvents()
-            time.sleep(0.01)
-        assert done_values == [42]
-        assert ctrl.busy is False
-        assert ctrl.statusKind == UIStatusKind.READY.value
-
-        ctrl.reportError("Simulated failure", "detail text")
-        assert ctrl.statusKind == UIStatusKind.ERROR.value
-        ctrl.clearStatus()
-        assert ctrl.statusKind == UIStatusKind.READY.value
-    finally:
-        ctrl.shutdown()
-        del engine
-
-    import cryptoquanttrading.ui.bridge as ui_bridge
-
-    seen_visibility: list[bool] = []
-    captured_windows: list[object] = []
-    orig_create = ui_bridge.create_qml_engine
-    orig_process = ui_bridge.QCoreApplication.processEvents
-
-    def _spy_create(**kwargs):
-        eng, ctrl_obj = orig_create(**kwargs)
-        captured_windows.append(eng.rootObjects()[0])
-        return eng, ctrl_obj
-
-    def _spy_process(*args, **kwargs):
-        res = orig_process(*args, **kwargs)
-        if captured_windows:
-            seen_visibility.append(bool(captured_windows[-1].property("visible")))
-        return res
-
-    monkeypatch.setattr(ui_bridge, "create_qml_engine", _spy_create)
-    monkeypatch.setattr(ui_bridge.QCoreApplication, "processEvents", _spy_process)
-
     monkeypatch.setenv("CQT_DATA_DIR", str(cfg.data_dir))
     monkeypatch.setenv("CQT_LOG_DIR", str(cfg.log_dir))
-    assert launch_ui(cfg, smoke_test=True) == 0
-    assert seen_visibility[-1] is False
-    assert launch_ui(cfg, smoke_test=False) == 0
-    assert seen_visibility[-1] is True
+
+    assert launch_web_ui(cfg, smoke_test=True) == 0
     assert cli_main(["ui", "--smoke"]) == 0
-    assert seen_visibility[-1] is False

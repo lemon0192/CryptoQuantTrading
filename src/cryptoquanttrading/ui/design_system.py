@@ -108,7 +108,7 @@ class UIStatusKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class KeyboardShortcutSpec:
-    """Single discoverable keyboard shortcut bound in Main.qml."""
+    """Single discoverable keyboard shortcut bound in the web workspace."""
 
     action_id: str
     shortcut: str

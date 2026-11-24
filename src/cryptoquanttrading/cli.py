@@ -38,7 +38,11 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "phase": 10,
         "pyarrow_available": importlib.util.find_spec("pyarrow") is not None,
         "duckdb_available": importlib.util.find_spec("duckdb") is not None,
-        "pyside6_available": importlib.util.find_spec("PySide6") is not None,
+        "web_ui_available": (
+            importlib.util.find_spec("fastapi") is not None
+            and importlib.util.find_spec("uvicorn") is not None
+        ),
+        "web_static_built": (Path(__file__).resolve().parent / "web" / "static" / "index.html").is_file(),
         "live_trading_enabled": False,
     }
 
@@ -135,11 +139,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=AvailabilityMode.THEORETICAL_RECONSTRUCTION.value,
     )
     rep.add_argument("--json", action="store_true")
-    ui_cmd = actions.add_parser("ui", help="Launch PySide6/QML desktop research UI")
+    ui_cmd = actions.add_parser("ui", help="Launch local-only FastAPI + React web research UI")
     ui_cmd.add_argument(
         "--smoke",
         action="store_true",
-        help="Verify QML load and exit cleanly without interactive loop",
+        help="Start local web server, verify health/app endpoints, and exit cleanly",
+    )
+    ui_cmd.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Local 127.0.0.1 port to bind (default: 8765)",
+    )
+    ui_cmd.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the default browser",
     )
 
     vr = actions.add_parser(
@@ -225,12 +240,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "ui":
             try:
-                from cryptoquanttrading.ui.bridge import launch_ui
+                from cryptoquanttrading.web.server import launch_web_ui
             except ImportError as exc:
                 raise ConfigError(
-                    "UI extra not installed. Run `pip install -e .[ui]` to install PySide6-Essentials."
+                    "Web UI dependencies not installed. Run `pip install -e .[web]`."
                 ) from exc
-            return launch_ui(config, smoke_test=bool(args.smoke))
+            return launch_web_ui(
+                config,
+                port=int(args.port),
+                open_browser=not bool(args.no_browser),
+                smoke_test=bool(args.smoke),
+            )
 
         if args.command == "verify-recovery":
             from cryptoquanttrading.release.recovery import recover_and_verify_workspace

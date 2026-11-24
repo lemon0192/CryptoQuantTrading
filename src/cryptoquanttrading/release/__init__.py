@@ -25,14 +25,14 @@ from cryptoquanttrading.release.manifest import (
 from cryptoquanttrading.release.migration import (
     CURRENT_WORKSPACE_SCHEMA_VERSION,
     OfflineBundleReport,
-    QmlResourceReport,
+    WebResourceReport,
     WorkspaceBackupReport,
     WorkspaceMigrationReport,
     backup_workspace,
     export_offline_bundle,
     import_offline_bundle,
     migrate_workspace,
-    verify_packaged_qml_resources,
+    verify_packaged_web_resources,
 )
 from cryptoquanttrading.release.recovery import (
     RecoveryAuditReport,
@@ -47,11 +47,11 @@ __all__ = [
     "EndToEndAuditResult",
     "ManifestVerificationReport",
     "OfflineBundleReport",
-    "QmlResourceReport",
     "RecoveryAuditReport",
     "ReleaseManifest",
     "ReleaseManifestEntry",
     "ScaleBenchmarkReport",
+    "WebResourceReport",
     "WorkspaceBackupReport",
     "WorkspaceMigrationReport",
     "audit_codebase_invariants",
@@ -64,6 +64,6 @@ __all__ = [
     "run_end_to_end_pipeline_audit",
     "run_scale_benchmark",
     "seed_sample_workspace",
-    "verify_packaged_qml_resources",
+    "verify_packaged_web_resources",
     "verify_release_manifest",
 ]

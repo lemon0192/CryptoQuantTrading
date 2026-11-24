@@ -1,4 +1,4 @@
-"""PySide6/QML desktop research UI package (Phase 8)."""
+"""Headless UI ViewModels, design tokens, and settings for the web UI."""
 
 from __future__ import annotations
 

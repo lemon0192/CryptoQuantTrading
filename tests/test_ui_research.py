@@ -1,15 +1,10 @@
-"""Tests for P8-E ResearchViewModel, EvidenceLedger filtering, revisions, export & ResearchView QML."""
+"""Tests for P8-E ResearchViewModel, EvidenceLedger filtering, revisions, and export."""
 
 from __future__ import annotations
 
-import os
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
-
-from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.core.research import (
     AnalystOutcomeStatus,
     LedgerClaimCategory,
@@ -21,7 +16,6 @@ from cryptoquanttrading.ui import (
     BacktestRunConfig,
     BacktestViewModel,
     ResearchViewModel,
-    UIStatusKind,
 )
 from phase12_helpers import BASE, MARKET, TF, batch, candle
 
@@ -32,21 +26,6 @@ def _seed_snapshot(data_dir: Path, closes: list[str]) -> str:
     cat.save_batch(MARKET, TF, batch(*bars))
     record, _ = create_snapshot(cat, MARKET, TF, BASE, BASE + TF.duration * len(closes))
     return str(record["id"])
-
-
-def _require_qt():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtCore import QCoreApplication, QObject
-        from PySide6.QtGui import QGuiApplication
-    except ImportError as exc:
-        if os.environ.get("CQT_REQUIRE_UI_DEPS") == "1":
-            pytest.fail(f"PySide6-Essentials is required when CQT_REQUIRE_UI_DEPS=1: {exc}")
-        pytest.skip(f"PySide6-Essentials not installed: {exc}")
-    app = QGuiApplication.instance()
-    if app is None:
-        app = QGuiApplication(["pytest-ui-research"])
-    return app, QCoreApplication, QObject
 
 
 def test_research_viewmodel_experiment_persistence_evidence_and_revisions(tmp_path: Path) -> None:
@@ -161,86 +140,3 @@ def test_research_viewmodel_experiment_persistence_evidence_and_revisions(tmp_pa
     assert Path(exported["summary_csv"]).exists()
     assert Path(exported["equity_csv"]).exists()
     assert Path(exported["trades_csv"]).exists()
-
-
-def test_qml_research_view_archive_thesis_revision_and_export(tmp_path: Path) -> None:
-    _, qcore, qobject = _require_qt()
-    from cryptoquanttrading.ui.bridge import ResearchAppController, create_qml_engine
-
-    cfg_app = AppConfig(data_dir=tmp_path / "data", log_dir=tmp_path / "logs")
-    snap = _seed_snapshot(cfg_app.data_dir, ["100", "105", "112", "118", "124", "130"])
-
-    ctrl = ResearchAppController(config=cfg_app)
-    engine, _ = create_qml_engine(config=cfg_app, controller=ctrl)
-    try:
-        win = engine.rootObjects()[0]
-        ctrl.selectTab(3)
-        qcore.processEvents()
-
-        status_txt = win.findChild(qobject, "analystStatusText")
-        rev_header = win.findChild(qobject, "revisionChainHeaderText")
-        assert status_txt is not None
-        assert rev_header is not None
-
-        def _wait_ready() -> None:
-            deadline = time.monotonic() + 5.0
-            while ctrl.busy and time.monotonic() < deadline:
-                qcore.processEvents()
-                time.sleep(0.01)
-
-        ctrl.backtest.executeBacktest(snap, "buy_and_hold", "", "1", "10000", "10", "5", True)
-        _wait_ready()
-
-        ctrl.research.archiveLatestBacktest("ui-archive", "rule-v1", "p-v1")
-        _wait_ready()
-        assert ctrl.statusKind == UIStatusKind.READY.value
-        assert len(ctrl.research.experiments) == 1
-
-        ctrl.research.addEvidenceItem(
-            "ev-qml-fact",
-            "verified_fact",
-            "Bybit Spot",
-            "Verified OHLCV breakout",
-            "",
-            snap,
-            "2026-01-04T00:00:00Z",
-            "2026-01-04T00:05:00Z",
-        )
-        ctrl.research.addEvidenceItem(
-            "ev-qml-rumor",
-            "unconfirmed_rumor",
-            "Anonymous",
-            "Rumor should be flagged excluded",
-            "https://example.com/r",
-            "",
-            "2026-01-04T12:00:00Z",
-            "2026-01-04T12:00:00Z",
-        )
-        ctrl.research.runScenarioAnalysis("fc-qml-1", "2026-01-05T00:00:00Z", "BTCUSDT", "bullish")
-        _wait_ready()
-        assert len(ctrl.research.scenarioTriadRows) == 3
-        assert len(ctrl.research.evidenceRows) == 2
-        badges = {r["evidence_id"]: r["status_badge"] for r in ctrl.research.evidenceRows}
-        assert badges == {"ev-qml-fact": "ADMISSIBLE", "ev-qml-rumor": "EXCLUDED"}
-        assert "분석 수용됨" in status_txt.property("text")
-
-        ctrl.research.reviseActiveForecast(
-            "Adjust risk stance",
-            "NO_TRADE",
-            "",
-            "0",
-            "2026-01-05T12:00:00Z",
-        )
-        qcore.processEvents()
-        assert len(ctrl.research.revisionHistoryRows) == 2
-        assert "총 2회 수정" in rev_header.property("text")
-
-        export_dir = tmp_path / "qml_exports"
-        ctrl.research.exportLatestReports(str(export_dir), "qml_audit")
-        _wait_ready()
-        assert "json" in ctrl.research.lastExportPaths
-        assert Path(ctrl.research.lastExportPaths["json"]).exists()
-        assert Path(ctrl.research.lastExportPaths["stress_csv"]).exists()
-    finally:
-        ctrl.shutdown()
-        del engine

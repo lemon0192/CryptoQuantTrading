@@ -1,4 +1,4 @@
-"""Workspace backup, idempotent schema migration, offline bundles, and QML checks (P9-D)."""
+"""Workspace backup, idempotent schema migration, offline bundles, and web UI checks (P9-D)."""
 
 from __future__ import annotations
 
@@ -32,30 +32,7 @@ _SQLITE_DB_FILES = (
     "research_ledger.sqlite3",
 )
 _OPTIONAL_JSON_FILES = ("ui_settings.json",)
-_REQUIRED_QML_FILES = (
-    "Main.qml",
-    "MacroCockpitView.qml",
-    "DataCatalogView.qml",
-    "BacktestView.qml",
-    "ChartsView.qml",
-    "ResearchView.qml",
-    "BlindReplayView.qml",
-    "PaperRiskView.qml",
-    "StateBanner.qml",
-    "components/CqtButton.qml",
-    "components/CqtCard.qml",
-    "components/CqtCheckBox.qml",
-    "components/CqtComboBox.qml",
-    "components/CqtEmptyState.qml",
-    "components/CqtMetricTile.qml",
-    "components/CqtQuickActionsMenu.qml",
-    "components/CqtSplitPane.qml",
-    "components/CqtStepFlowChip.qml",
-    "components/CqtSwitch.qml",
-    "components/CqtTabIcon.qml",
-    "components/CqtTag.qml",
-    "components/CqtTextField.qml",
-)
+_REQUIRED_WEB_FILES = ("index.html",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +98,8 @@ class OfflineBundleReport:
 
 
 @dataclass(frozen=True, slots=True)
-class QmlResourceReport:
-    """Check ensuring packaged QML assets are available on Windows/Linux installs."""
+class WebResourceReport:
+    """Check ensuring built React web static assets are available in package or wheel."""
 
     verified: bool
     missing_files: tuple[str, ...]
@@ -578,8 +555,8 @@ def import_offline_bundle(
     )
 
 
-def verify_packaged_qml_resources(wheel_path: Path | None = None) -> QmlResourceReport:
-    """Verify all required QML UI entrypoints/components exist in package or built wheel."""
+def verify_packaged_web_resources(wheel_path: Path | None = None) -> WebResourceReport:
+    """Verify required built web UI static assets exist in package or built wheel."""
     if wheel_path is not None:
         whl = Path(wheel_path)
         if not whl.is_file():
@@ -588,21 +565,21 @@ def verify_packaged_qml_resources(wheel_path: Path | None = None) -> QmlResource
             names = set(zf.namelist())
         missing = [
             rel
-            for rel in _REQUIRED_QML_FILES
-            if f"cryptoquanttrading/ui/qml/{rel}" not in names
+            for rel in _REQUIRED_WEB_FILES
+            if f"cryptoquanttrading/web/static/{rel}" not in names
         ]
-        return QmlResourceReport(
+        return WebResourceReport(
             verified=not missing,
             missing_files=tuple(missing),
-            checked_files=_REQUIRED_QML_FILES,
+            checked_files=_REQUIRED_WEB_FILES,
             source=str(whl),
         )
 
-    qml_root = resources.files("cryptoquanttrading.ui").joinpath("qml")
-    missing = [rel for rel in _REQUIRED_QML_FILES if not qml_root.joinpath(rel).is_file()]
-    return QmlResourceReport(
+    static_root = resources.files("cryptoquanttrading.web").joinpath("static")
+    missing = [rel for rel in _REQUIRED_WEB_FILES if not static_root.joinpath(rel).is_file()]
+    return WebResourceReport(
         verified=not missing,
         missing_files=tuple(missing),
-        checked_files=_REQUIRED_QML_FILES,
-        source=str(qml_root),
+        checked_files=_REQUIRED_WEB_FILES,
+        source=str(static_root),
     )

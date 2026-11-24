@@ -102,7 +102,9 @@ def _sha256_file(path: Path) -> str:
 def _should_include(path: Path) -> bool:
     if "__pycache__" in path.parts:
         return False
-    if path.suffix in {".py", ".qml"} or path.name == "qmldir":
+    if path.suffix == ".py":
+        return True
+    if "static" in path.parts and path.suffix in {".html", ".js", ".css", ".woff", ".woff2", ".svg"}:
         return True
     return False
 
@@ -123,7 +125,7 @@ def generate_release_manifest(
     version: str | None = None,
     output_path: Path | None = None,
 ) -> ReleaseManifest:
-    """Compute SHA256 release inventory across all source and QML asset files."""
+    """Compute SHA256 release inventory across all source and built web static files."""
     root = _default_package_root() if package_root is None else Path(package_root)
     if not root.is_dir():
         raise StorageError(f"package root directory not found: {root}")

@@ -18,11 +18,10 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Private :: Do Not Upload",
 ]
-dependencies = ["pyarrow>=18,<24", "duckdb>=1.2,<2"]
+dependencies = ["pyarrow>=18,<24", "duckdb>=1.2,<2", "fastapi>=0.115,<1", "uvicorn[standard]>=0.32,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<10", "ruff>=0.11,<1", "httpx>=0.27,<1"]
-ui = ["PySide6-Essentials>=6.8,<7"]
 web = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.32,<1"]
 
 [project.scripts]
@@ -32,7 +31,7 @@ cqt = "cryptoquanttrading.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"cryptoquanttrading.ui" = ["qml/*.qml", "qml/components/*.qml", "qml/**/*.qml", "qml/qmldir"]
+"cryptoquanttrading.web" = ["static/*", "static/**/*"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"

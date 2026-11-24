@@ -30,7 +30,7 @@ from cryptoquanttrading.release import (
     export_offline_bundle,
     import_offline_bundle,
     migrate_workspace,
-    verify_packaged_qml_resources,
+    verify_packaged_web_resources,
 )
 from cryptoquanttrading.release.integrity_audit import (
     DeterministicBatchSource,
@@ -247,14 +247,13 @@ def test_p9d_offline_bundle_export_import_reproduces_pipeline_and_blocks_tamper(
         import_offline_bundle(evil_zip, tmp_path / "reject_evil")
 
 
-def test_p9d_qml_package_resources_and_pyproject_globs() -> None:
-    report = verify_packaged_qml_resources()
-    assert report.verified is True, f"Missing QML files: {report.missing_files}"
-    assert "Main.qml" in report.checked_files
-    assert "components/CqtButton.qml" in report.checked_files
+def test_p9d_web_package_resources_and_pyproject_globs() -> None:
+    report = verify_packaged_web_resources()
+    assert report.verified is True, f"Missing web static files: {report.missing_files}"
+    assert "index.html" in report.checked_files
 
     repo_root = Path(__file__).resolve().parents[1]
     pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
-    pkg_globs = pyproject["tool"]["setuptools"]["package-data"]["cryptoquanttrading.ui"]
-    assert "qml/*.qml" in pkg_globs
-    assert "qml/components/*.qml" in pkg_globs
+    pkg_globs = pyproject["tool"]["setuptools"]["package-data"]["cryptoquanttrading.web"]
+    assert "static/*" in pkg_globs
+    assert "static/**/*" in pkg_globs

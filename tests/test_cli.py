@@ -38,6 +38,8 @@ def test_doctor_does_not_write_files(tmp_path: Path) -> None:
     assert report["phase"] == 10
     assert report["live_trading_enabled"] is False
     assert report["python_supported"] is True
+    assert report["web_ui_available"] is True
+    assert "pyside6_available" not in report
     assert not (tmp_path / "my_data").exists()
 
 

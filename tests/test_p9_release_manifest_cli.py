@@ -45,7 +45,7 @@ def test_p9g_release_manifest_generation_and_tamper_detection(tmp_path: Path) ->
     assert manifest.simulation_only is True
     assert manifest.file_count > 40
     assert any(e.path == "cli.py" for e in manifest.entries)
-    assert any(e.path == "ui/qml/Main.qml" for e in manifest.entries)
+    assert any(e.path == "web/app.py" for e in manifest.entries)
     assert all("__pycache__" not in e.path for e in manifest.entries)
 
     verified = verify_release_manifest(manifest_file, package_root=src_copy)
@@ -61,11 +61,11 @@ def test_p9g_release_manifest_generation_and_tamper_detection(tmp_path: Path) ->
     assert tampered.verified is False
     assert "__init__.py" in tampered.mismatches
 
-    # Delete a QML file -> missing file flagged
-    (src_copy / "ui" / "qml" / "Main.qml").unlink()
+    # Delete a web backend module -> missing file flagged
+    (src_copy / "web" / "app.py").unlink()
     missing_rep = verify_release_manifest(manifest_file, package_root=src_copy)
     assert missing_rep.verified is False
-    assert "ui/qml/Main.qml" in missing_rep.missing_files
+    assert "web/app.py" in missing_rep.missing_files
 
 
 def test_p9g_cli_ops_commands_roundtrip(tmp_path: Path) -> None:
