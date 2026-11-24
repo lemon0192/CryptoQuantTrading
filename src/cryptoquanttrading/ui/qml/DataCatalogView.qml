@@ -283,19 +283,10 @@ Item {
                     theme: viewRoot.theme
                     reduceMotion: controller.reduceMotion
                     badgeSymbol: "①"
-                    title: "저장된 스냅샷이 아직 없습니다"
-                    description: "위에서 '최근 7일'을 누른 뒤 '시세 수집 · 스냅샷 생성'을 실행하면 첫 시세 데이터가 만들어집니다."
-                    actionText: "최근 7일 BTC 수집 시작 ▶"
-                    onActionClicked: {
-                        viewRoot.applyRangePreset(7)
-                        catalogCtrl.collectAndSnapshot(
-                            symbolField.text || "BTCUSDT",
-                            timeframeBox.currentText || "1h",
-                            startField.text,
-                            endField.text,
-                            allowGapsCheck.checked
-                        )
-                    }
+                    title: "아직 저장된 시세 데이터가 없습니다"
+                    description: "인터넷 없이 바로 체험하려면 '샘플 데이터로 바로 시작하기'를 누르세요. 실제 시세는 위에서 기간을 고른 뒤 '시세 수집 · 스냅샷 생성'으로 받아옵니다."
+                    actionText: "샘플 데이터로 바로 시작하기 ▶"
+                    onActionClicked: catalogCtrl.createSampleSnapshot()
                 }
 
                 ListView {
@@ -374,6 +365,7 @@ Item {
                 }
 
                 Ui.CqtButton {
+                    objectName: "catalogToBacktestButton"
                     visible: catalogCtrl.selectedSnapshotId.length > 0
                     Layout.fillWidth: true
                     theme: viewRoot.theme
@@ -382,6 +374,42 @@ Item {
                     text: "② 이 데이터로 전략 백테스트 하기 →"
                     helpText: "선택한 스냅샷을 가지고 백테스트 탭으로 즉시 이동합니다"
                     onClicked: controller.navigateWithSnapshot(1, catalogCtrl.selectedSnapshotId)
+                }
+
+                RowLayout {
+                    visible: catalogCtrl.selectedSnapshotId.length > 0
+                    Layout.fillWidth: true
+                    spacing: theme.spacing_xs
+                    Ui.CqtButton {
+                        objectName: "catalogToBlindButton"
+                        Layout.fillWidth: true
+                        theme: viewRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        text: "⑤ 블라인드 훈련 →"
+                        onClicked: controller.navigateWithSnapshot(4, catalogCtrl.selectedSnapshotId)
+                    }
+                    Ui.CqtButton {
+                        objectName: "catalogToPaperButton"
+                        Layout.fillWidth: true
+                        theme: viewRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "standard"
+                        text: "⑥ 모의투자 →"
+                        onClicked: controller.navigateWithSnapshot(5, catalogCtrl.selectedSnapshotId)
+                    }
+                }
+
+                Ui.CqtButton {
+                    objectName: "catalogSampleButton"
+                    visible: catalogCtrl.snapshots.length > 0
+                    Layout.fillWidth: true
+                    theme: viewRoot.theme
+                    reduceMotion: controller.reduceMotion
+                    variant: "quiet"
+                    text: "오프라인 샘플 데이터 추가 (SAMPLEUSDT)"
+                    enabled: !controller.busy
+                    onClicked: catalogCtrl.createSampleSnapshot()
                 }
             }
 

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from cryptoquanttrading.adapters.exchanges.bybit import BybitKlineSource
+from cryptoquanttrading.adapters.exchanges.bybit import BybitKlineSource, KlineBatch, RawPage
 from cryptoquanttrading.data.ingest import collect
 from cryptoquanttrading.data.quality import inspect_candles, validate_range
-from cryptoquanttrading.domain.models import Exchange, Market, MarketKind, Timeframe
+from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 from cryptoquanttrading.errors import ValidationError
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from cryptoquanttrading.storage.snapshots import create_snapshot, query_snapshot
@@ -88,6 +89,31 @@ class SnapshotSummaryRow:
 
 
 SourceFactory = Callable[[], BybitKlineSource]
+
+SAMPLE_SYMBOL = "SAMPLEUSDT"
+SAMPLE_BAR_COUNT = 480
+SAMPLE_START = datetime(2025, 1, 1, tzinfo=UTC)
+
+
+def build_sample_candles(market: Market, timeframe: Timeframe, count: int) -> list[Candle]:
+    """Deterministic trend + cycle price path (pure integer math, reproducible hash)."""
+    out: list[Candle] = []
+    prev_close = Decimal("100.00")
+    for i in range(count):
+        # Piecewise waves: rising, falling, ranging segments so every strategy trades.
+        phase = i % 96
+        wave = phase if phase < 48 else 96 - phase
+        trend = Decimal(i // 96 % 2 * 2 - 1) * Decimal("0.05") * Decimal(i % 96)
+        close = (Decimal("100") + Decimal(wave) * Decimal("0.6") + trend).quantize(Decimal("0.01"))
+        open_ = prev_close
+        high = max(open_, close) + Decimal("0.35")
+        low = min(open_, close) - Decimal("0.35")
+        volume = Decimal(10 + (i * 7) % 23)
+        out.append(
+            Candle(market, timeframe, SAMPLE_START + timeframe.duration * i, open_, high, low, close, volume)
+        )
+        prev_close = close
+    return out
 
 
 class DataCatalogViewModel:
@@ -189,6 +215,36 @@ class DataCatalogViewModel:
             payload["snapshot_id"] = snap_record["id"]
             payload["parquet_sha256"] = snap_record["parquet_sha256"]
         return payload
+
+    def create_sample_snapshot(self, *, bars: int = SAMPLE_BAR_COUNT) -> dict[str, object]:
+        """Create a deterministic offline sample snapshot (no network) for first-run onboarding.
+
+        Uses the dedicated ``SAMPLEUSDT`` symbol so real exchange data is never overwritten.
+        Re-running is idempotent: identical candles produce an identical Parquet hash.
+        """
+        count = max(60, min(5000, int(bars)))
+        market = Market(Exchange.BYBIT, MarketKind.SPOT, SAMPLE_SYMBOL)
+        tf = Timeframe.HOUR_1
+        candles = build_sample_candles(market, tf, count)
+        start = candles[0].open_time
+        end = candles[-1].open_time + tf.duration
+        page = RawPage(
+            start,
+            end,
+            end,
+            "offline://sample-data/deterministic",
+            {"retCode": 0, "result": {"category": "spot", "symbol": SAMPLE_SYMBOL, "list": []}},
+        )
+        catalog = self._catalog()
+        inserted = catalog.save_batch(market, tf, KlineBatch(tuple(candles), (page,)))
+        snap_record, quality = create_snapshot(catalog, market, tf, start, end)
+        return {
+            "snapshot_id": str(snap_record["id"]),
+            "parquet_sha256": str(snap_record["parquet_sha256"]),
+            "inserted_candles": int(inserted),
+            "row_count": count,
+            "quality": quality.as_dict() if hasattr(quality, "as_dict") else dict(quality),
+        }
 
     def query_snapshot(self, snapshot_id: str, *, limit: int = 20) -> dict[str, object]:
         """Verify Parquet SHA256 and inspect snapshot rows via read-only DuckDB."""

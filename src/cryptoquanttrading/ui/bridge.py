@@ -46,6 +46,7 @@ from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
+from cryptoquanttrading.ui.strategy_forms import build_parameters_text, strategy_form_rows
 from cryptoquanttrading.ui.workers import (
     BackgroundTaskRunner,
     WorkerProgress,
@@ -235,6 +236,30 @@ class DataCatalogController(QObject):
 
         self._app.run_async_task("스냅샷 미리보기 조회", _run, on_success=_done)
 
+    @Slot()
+    def createSampleSnapshot(self) -> None:
+        """1-click offline deterministic sample snapshot for first-run onboarding."""
+
+        def _run(token, report):
+            token.raise_if_cancelled()
+            report(1, 1, "오프라인 샘플 시세(SAMPLEUSDT · 1시간봉)를 만드는 중입니다")
+            return self._vm.create_sample_snapshot()
+
+        def _done(payload: dict[str, object]) -> None:
+            snap_id = str(payload.get("snapshot_id", ""))
+            self._selected_snapshot_id = snap_id
+            self._snapshots = self._vm.list_snapshots()
+            self._quality_summary = (
+                f"샘플 스냅샷 {snap_id} · 총 {payload['row_count']}봉 · "
+                "오프라인 결정적 데이터(실제 시세 아님)"
+            )
+            if snap_id:
+                preview = self._vm.query_snapshot(snap_id, limit=20)
+                self._preview_rows = list(preview["rows"])
+            self.catalogChanged.emit()
+
+        self._app.run_async_task("샘플 데이터 생성", _run, on_success=_done)
+
     @Slot(str)
     def selectSnapshot(self, snapshot_id: str) -> None:
         clean_id = snapshot_id.strip()
@@ -267,6 +292,54 @@ class BacktestController(QObject):
     @Property("QVariantList", constant=True)
     def strategies(self) -> list[dict[str, object]]:
         return self._strategies
+
+    @Property("QVariantList", constant=True)
+    def strategyForms(self) -> list[dict[str, object]]:
+        """Korean numeric-input form specs, one per registered strategy (same order)."""
+        return strategy_form_rows([str(s["strategy_id"]) for s in self._strategies])
+
+    @Slot(str, "QVariantMap", result=str)
+    def previewParametersText(self, strategy_id: str, values: dict[str, object]) -> str:
+        """Compose parameters_text for live preview; returns Korean error text prefixed '⚠'."""
+        try:
+            return build_parameters_text(strategy_id, dict(values or {}))
+        except ValidationError as exc:
+            return f"⚠ {exc}"
+
+    @Slot(str, str, "QVariantMap", str, str, str, str, bool)
+    def executeBacktestWithForm(
+        self,
+        snapshot_id: str,
+        strategy_id: str,
+        values: dict[str, object],
+        max_weight: str,
+        initial_cash: str,
+        fee_bps: str,
+        slippage_bps: str,
+        include_stress: bool,
+    ) -> None:
+        """Build parameters_text from Korean numeric form and delegate to executeBacktest."""
+        if not snapshot_id.strip():
+            self._app.reportError(
+                "스냅샷 미선택",
+                "① 데이터 탭에서 스냅샷을 만들거나 '샘플 데이터로 바로 시작하기'를 눌러 주세요.",
+            )
+            return
+        try:
+            params = build_parameters_text(strategy_id, dict(values or {}))
+        except ValidationError as exc:
+            self._app.reportError("전략 설정 값 오류", str(exc))
+            return
+        self.executeBacktest(
+            snapshot_id,
+            strategy_id,
+            params,
+            max_weight,
+            initial_cash,
+            fee_bps,
+            slippage_bps,
+            include_stress,
+        )
 
     @Property("QVariantMap", notify=backtestChanged)
     def summaryMetrics(self) -> dict[str, object]:
@@ -503,6 +576,8 @@ class ResearchController(QObject):
         self._analyst_status_text = "아직 시나리오 분석을 실행하지 않았습니다"
         self._active_forecast_id = ""
         self._last_export_paths: dict[str, str] = {}
+        self._evidence_seq = 0
+        self._forecast_ids: list[str] = []
 
     @property
     def view_model(self) -> ResearchViewModel:
@@ -523,6 +598,75 @@ class ResearchController(QObject):
     @Property("QVariantList", notify=researchChanged)
     def evidenceRows(self) -> list[dict[str, object]]:
         return self._evidence_rows
+
+    @Property("QVariantList", notify=researchChanged)
+    def factEvidenceRows(self) -> list[dict[str, object]]:
+        """Admissible verified facts usable for probability/scenario reasoning."""
+        return [r for r in self._evidence_rows if r.get("admissible")]
+
+    @Property("QVariantList", notify=researchChanged)
+    def rumorEvidenceRows(self) -> list[dict[str, object]]:
+        """Excluded rumors / future-dated items (never feed into probabilities)."""
+        return [r for r in self._evidence_rows if not r.get("admissible")]
+
+    @Property(str, notify=researchChanged)
+    def suggestedForecastId(self) -> str:
+        return f"예측_{len(self._forecast_ids) + 1:02d}"
+
+    @Property(str, notify=researchChanged)
+    def suggestedExperimentName(self) -> str:
+        latest = self._app.backtest.latest_output
+        base = latest.strategy_id if latest is not None else "전략실험"
+        return f"{base}_실험{len(self._experiments) + 1:02d}"
+
+    @staticmethod
+    def _now_iso() -> str:
+        return datetime.now(UTC).isoformat(timespec="microseconds")
+
+    def _refresh_evidence(self, as_of: datetime) -> None:
+        adm, exc = self._vm.inspect_evidence(as_of)
+        self._evidence_rows = [*adm, *exc]
+
+    @Slot(str, str, bool, str)
+    def addQuickEvidence(self, summary: str, source_name: str, is_fact: bool, source_url: str = "") -> None:
+        """Register one evidence item observed now with an auto id (fact vs. rumor)."""
+        if not summary.strip():
+            self._app.reportError("근거 내용 필요", "근거 요약을 한 줄 이상 입력해 주세요.")
+            return
+        self._evidence_seq += 1
+        prefix = "사실" if is_fact else "루머"
+        now = datetime.now(UTC)
+        try:
+            self._vm.add_evidence_record(
+                evidence_id=f"{prefix}-{now.strftime('%H%M%S')}-{self._evidence_seq:03d}",
+                category=(
+                    LedgerClaimCategory.VERIFIED_FACT if is_fact else LedgerClaimCategory.UNCONFIRMED_RUMOR
+                ),
+                source_name=source_name.strip() or ("직접 확인" if is_fact else "출처 미상"),
+                summary=summary,
+                source_url=source_url,
+                snapshot_id=self._app.catalog.selectedSnapshotId or None,
+                published_at=now,
+                observed_at=now,
+            )
+        except (ValueError, ValidationError) as exc:
+            self._app.reportError("근거 항목 형식 오류", str(exc))
+            return
+        self._refresh_evidence(now)
+        self.researchChanged.emit()
+
+    @Slot(str, str)
+    def runScenarioAnalysisNow(self, forecast_id: str, trend_direction: str = "neutral") -> None:
+        """Run analysis at the current UTC instant using all evidence observed so far."""
+        fid = forecast_id.strip() or self.suggestedForecastId
+        self.runScenarioAnalysis(fid, self._now_iso(), "BTCUSDT", trend_direction)
+
+    @Slot(str, str, str)
+    def reviseActiveForecastNow(self, reason: str, decision_kind: str, weight_text: str = "0") -> None:
+        if not reason.strip():
+            self._app.reportError("수정 사유 필요", "예측을 수정하는 이유를 입력해 주세요.")
+            return
+        self.reviseActiveForecast(reason, decision_kind, "", weight_text or "0", self._now_iso())
 
     @Property("QVariantList", notify=researchChanged)
     def scenarioTriadRows(self) -> list[dict[str, object]]:
@@ -578,7 +722,7 @@ class ResearchController(QObject):
                 "실험 기록을 남기려면 먼저 '전략 백테스트' 탭에서 백테스트를 1회 실행해 주세요.",
             )
             return
-        name_clean = experiment_name.strip() or f"exp-{latest.strategy_id}"
+        name_clean = experiment_name.strip() or self.suggestedExperimentName
 
         def _run(token, report):
             return self._vm.record_backtest_experiment(
@@ -624,10 +768,8 @@ class ResearchController(QObject):
                 published_at=pub_dt,
                 observed_at=obs_dt,
             )
-            ref_as_of = obs_dt or pub_dt
-            if ref_as_of is not None:
-                adm, exc = self._vm.inspect_evidence(ref_as_of)
-                self._evidence_rows = [*adm, *exc]
+            ref_as_of = obs_dt or pub_dt or datetime.now(UTC)
+            self._refresh_evidence(ref_as_of)
             self.researchChanged.emit()
         except (ValueError, ValidationError) as exc:
             self._app.reportError("근거 항목 형식 오류", str(exc))
@@ -656,6 +798,8 @@ class ResearchController(QObject):
 
         def _done(res: AnalysisRunResult) -> None:
             self._active_forecast_id = res.outcome.forecast.forecast_id
+            if self._active_forecast_id not in self._forecast_ids:
+                self._forecast_ids.append(self._active_forecast_id)
             status_val = res.outcome.status.value
             status_labels = {
                 "accepted": "분석 수용됨",
@@ -907,6 +1051,26 @@ class PaperRiskController(QObject):
     @Property(bool, constant=True)
     def liveOrderControlsPresent(self) -> bool:
         return False
+
+    @Property("QVariantList", notify=paperChanged)
+    def modeCards(self) -> list[dict[str, object]]:
+        """Korean decision-mode cards (no raw enum codes shown to the user)."""
+        current = self._vm.coordinator_mode.value
+        specs = (
+            ("rule_only", "규칙 기반 전용", "검증된 전략 규칙만으로 판단합니다. AI는 관여하지 않습니다."),
+            ("hybrid", "규칙 + AI 검수", "규칙 신호를 AI가 검토해 위험하면 보류(WAIT)로 낮춥니다."),
+            ("ai_advisory", "AI 참고 + 위험한도 강제", "AI 의견을 참고하되 위험 한도(RiskGate)는 항상 강제 적용됩니다."),
+        )
+        return [
+            {"mode": code, "title": title, "description": desc, "selected": code == current}
+            for code, title, desc in specs
+        ]
+
+    @Property(str, notify=paperChanged)
+    def emergencyStatusText(self) -> str:
+        if self._vm.risk_gate.is_emergency_stop_active:
+            return "비상 정지 중 · 모든 모의 주문이 차단됩니다 (해제는 담당자 확인 후 가능)"
+        return "정상 운영 · 위험 한도 안에서만 모의 체결됩니다"
 
     @Slot(str)
     def setCoordinatorMode(self, mode_text: str) -> None:

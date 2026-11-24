@@ -10,20 +10,28 @@ Item {
     readonly property var catalogCtrl: controller.catalog
     readonly property var theme: controller.themeTokens
 
+    property var formValues: ({})
+
+    function currentForm() {
+        var forms = btCtrl.strategyForms
+        var i = strategyBox.currentIndex
+        return (i >= 0 && i < forms.length) ? forms[i] : null
+    }
+
     function strategyDisplayTitle(strategyId) {
-        if (strategyId === "buy_and_hold")
-            return "매수 후 보유 (Buy & Hold · 기준 전략)"
-        if (strategyId === "sma_cross")
-            return "이동평균선 교차 (SMA Cross · 추세 추종)"
-        return strategyId || "-"
+        var f = currentForm()
+        return f ? f.title : (strategyId || "-")
     }
 
     function strategyHelpDescription(strategyId) {
-        if (strategyId === "buy_and_hold")
-            return "첫 봉에서 최대 투자 비중만큼 매수해 끝까지 보유하는 기준(벤치마크) 전략입니다. 별도 파라미터가 필요 없습니다."
-        if (strategyId === "sma_cross")
-            return "단기 이동평균선(fast)이 장기 이동평균선(slow)을 상향 돌파할 때 매수하고, 하향 이탈하면 전량 청산합니다."
-        return "등록된 퀀트 전략을 T+1 종가·시가 인과 규칙으로 백테스트합니다."
+        var f = currentForm()
+        return f ? f.description : "등록된 퀀트 전략을 T+1 종가·시가 인과 규칙으로 백테스트합니다."
+    }
+
+    function setFormValue(key, text) {
+        var v = Object.assign({}, formValues)
+        v[key] = text
+        formValues = v
     }
 
     function selectedSnapshotIndex() {
@@ -39,9 +47,7 @@ Item {
     function effectiveParametersText() {
         if (manualParamsSwitch.checked)
             return paramsField.text
-        if (strategyBox.currentText === "sma_cross")
-            return "fast_period=" + fastPeriodField.text.trim() + ", slow_period=" + slowPeriodField.text.trim()
-        return paramsField.text
+        return btCtrl.previewParametersText(strategyBox.currentText, formValues)
     }
 
     Ui.CqtSplitPane {
@@ -147,13 +153,7 @@ Item {
                         textRole: "strategy_id"
                         displayText: btRoot.strategyDisplayTitle(strategyBox.currentText)
                         helpText: "실행할 매매 알고리즘을 선택합니다"
-                        onCurrentTextChanged: {
-                            if (!manualParamsSwitch.checked) {
-                                paramsField.text = currentText === "sma_cross"
-                                                   ? ("fast_period=" + fastPeriodField.text + ", slow_period=" + slowPeriodField.text)
-                                                   : ""
-                            }
-                        }
+                        onCurrentTextChanged: btRoot.formValues = ({})
                     }
 
                     Rectangle {
@@ -176,42 +176,34 @@ Item {
                         }
                     }
 
-                    // 3. Dynamic Korean Strategy Parameters
-                    ColumnLayout {
-                        visible: strategyBox.currentText === "sma_cross"
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        RowLayout {
+                    // 3. Dynamic Korean Strategy Parameters (generated from strategyForms)
+                    Repeater {
+                        model: (manualParamsSwitch.checked || !btRoot.currentForm()) ? [] : btRoot.currentForm().fields
+                        delegate: ColumnLayout {
+                            required property var modelData
                             Layout.fillWidth: true
-                            spacing: theme.spacing_sm
-
-                            ColumnLayout {
+                            spacing: 3
+                            Text { text: modelData.label; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px }
+                            Ui.CqtTextField {
                                 Layout.fillWidth: true
-                                spacing: 3
-                                Text { text: "단기 이평 기간 (봉)"; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px }
-                                Ui.CqtTextField {
-                                    id: fastPeriodField
-                                    Layout.fillWidth: true
-                                    theme: btRoot.theme
-                                    text: "5"
-                                    helpText: "단기 이동평균 계산 봉 수 (예: 5)"
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 3
-                                Text { text: "장기 이평 기간 (봉)"; color: theme.text_secondary; font.family: theme.sans_font_family; font.pixelSize: theme.weak_font_px }
-                                Ui.CqtTextField {
-                                    id: slowPeriodField
-                                    Layout.fillWidth: true
-                                    theme: btRoot.theme
-                                    text: "20"
-                                    helpText: "장기 이동평균 계산 봉 수 (예: 20)"
-                                }
+                                theme: btRoot.theme
+                                text: btRoot.formValues[modelData.key] !== undefined ? btRoot.formValues[modelData.key] : modelData.default
+                                helpText: modelData.help_text
+                                onTextEdited: btRoot.setFormValue(modelData.key, text)
                             }
                         }
+                    }
+
+                    Text {
+                        objectName: "btParamPreviewText"
+                        visible: !manualParamsSwitch.checked && btRoot.currentForm() !== null && btRoot.currentForm().fields.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        property string preview: btCtrl.previewParametersText(strategyBox.currentText, btRoot.formValues)
+                        text: preview.indexOf("⚠") === 0 ? preview : "적용될 설정: " + preview
+                        color: preview.indexOf("⚠") === 0 ? theme.warning : theme.text_secondary
+                        font.family: theme.mono_font_family
+                        font.pixelSize: theme.weak_font_px
                     }
 
                     RowLayout {
@@ -308,10 +300,19 @@ Item {
                             text: "백테스트 실행 ▶"
                             enabled: !controller.busy
                             helpText: "별도 백그라운드 스레드에서 과거 시뮬레이션을 시작합니다"
-                            onClicked: btCtrl.executeBacktest(
+                            onClicked: manualParamsSwitch.checked ? btCtrl.executeBacktest(
                                 snapIdField.text,
                                 strategyBox.currentText,
-                                btRoot.effectiveParametersText(),
+                                paramsField.text,
+                                weightField.text,
+                                cashField.text,
+                                feeField.text,
+                                slipField.text,
+                                false
+                            ) : btCtrl.executeBacktestWithForm(
+                                snapIdField.text,
+                                strategyBox.currentText,
+                                btRoot.formValues,
                                 weightField.text,
                                 cashField.text,
                                 feeField.text,

@@ -9,6 +9,8 @@ Item {
     readonly property var researchCtrl: controller.research
     readonly property var theme: controller.themeTokens
     property string selectedBias: "bullish"
+    property string reviseDecision: "WAIT"
+    property bool evidenceIsFact: true
 
     function scenarioTitle(name) {
         var n = String(name || "").toLowerCase()
@@ -55,7 +57,7 @@ Item {
                         Layout.preferredWidth: 168
                         theme: researchRoot.theme
                         mono: false
-                        text: "비트코인_전략실험_01"
+                        text: researchCtrl.suggestedExperimentName
                         placeholderText: "예: 이평선교차_테스트"
                         helpText: "재현 가능한 실험 보관함에 저장할 이름입니다"
                     }
@@ -83,8 +85,8 @@ Item {
                         objectName: "researchForecastIdField"
                         Layout.preferredWidth: 124
                         theme: researchRoot.theme
-                        text: "예측_01"
-                        placeholderText: "예측_01"
+                        text: researchCtrl.suggestedForecastId
+                        placeholderText: "자동 번호"
                         helpText: "생성할 예측 체인의 고유 식별자입니다"
                     }
                 }
@@ -127,10 +129,8 @@ Item {
                     text: "AI 근거·시나리오 분석"
                     enabled: !controller.busy
                     helpText: "미확인 루머와 미래 시점 자료를 자동 배제하고 상승/하락/횡보 시나리오를 만듭니다"
-                    onClicked: researchCtrl.runScenarioAnalysis(
+                    onClicked: researchCtrl.runScenarioAnalysisNow(
                         forecastIdField.text,
-                        "2026-01-05T00:00:00Z",
-                        "BTCUSDT",
                         researchRoot.selectedBias
                     )
                 }
@@ -293,7 +293,56 @@ Item {
                         reduceMotion: controller.reduceMotion
                         badgeSymbol: "✓"
                         title: "아직 분류된 근거 항목이 없습니다"
-                        description: "위의 'AI 근거·시나리오 분석'을 누르면 등록된 근거들을 팩트와 루머로 자동 판별해 분류합니다."
+                        description: "아래 입력칸에 근거를 직접 추가한 뒤 'AI 근거·시나리오 분석'을 누르면 팩트와 루머로 판별해 분류합니다."
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Ui.CqtStepFlowChip {
+                            theme: researchRoot.theme
+                            reduceMotion: controller.reduceMotion
+                            selected: researchRoot.evidenceIsFact
+                            text: "확인된 사실"
+                            onClicked: researchRoot.evidenceIsFact = true
+                        }
+                        Ui.CqtStepFlowChip {
+                            theme: researchRoot.theme
+                            reduceMotion: controller.reduceMotion
+                            selected: !researchRoot.evidenceIsFact
+                            text: "미확인 루머"
+                            onClicked: researchRoot.evidenceIsFact = false
+                        }
+                        Ui.CqtTextField {
+                            id: evidenceSummaryField
+                            objectName: "evidenceSummaryField"
+                            Layout.fillWidth: true
+                            theme: researchRoot.theme
+                            mono: false
+                            placeholderText: "근거 한 줄 요약 (예: 현물 ETF 순유입 발표)"
+                            helpText: "루머로 표시한 항목은 확률 계산에서 자동 제외됩니다"
+                        }
+                        Ui.CqtTextField {
+                            id: evidenceSourceField
+                            Layout.preferredWidth: 120
+                            theme: researchRoot.theme
+                            mono: false
+                            placeholderText: "출처"
+                            helpText: "출처 이름 (비우면 자동 입력)"
+                        }
+                        Ui.CqtButton {
+                            objectName: "addEvidenceButton"
+                            theme: researchRoot.theme
+                            reduceMotion: controller.reduceMotion
+                            variant: "standard"
+                            text: "근거 추가"
+                            enabled: !controller.busy
+                            onClicked: {
+                                researchCtrl.addQuickEvidence(evidenceSummaryField.text, evidenceSourceField.text, researchRoot.evidenceIsFact, "")
+                                evidenceSummaryField.text = ""
+                            }
+                        }
                     }
 
                     ListView {
@@ -405,7 +454,7 @@ Item {
                 // Immutable Forecast Revision History
                 Ui.CqtCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 138
+                    Layout.preferredHeight: 190
                     theme: researchRoot.theme
                     cardPadding: theme.spacing_md
                     headerSpacing: 6
@@ -417,6 +466,48 @@ Item {
                         font.family: theme.sans_font_family
                         font.bold: true
                         font.pixelSize: theme.description_font_px
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { code: "WAIT", label: "관망" },
+                                { code: "NO_TRADE", label: "거래 안 함" },
+                                { code: "REDUCE_RISK", label: "위험 축소" }
+                            ]
+                            delegate: Ui.CqtStepFlowChip {
+                                required property var modelData
+                                theme: researchRoot.theme
+                                reduceMotion: controller.reduceMotion
+                                selected: researchRoot.reviseDecision === modelData.code
+                                text: modelData.label
+                                onClicked: researchRoot.reviseDecision = modelData.code
+                            }
+                        }
+                        Ui.CqtTextField {
+                            id: reviseReasonField
+                            objectName: "reviseReasonField"
+                            Layout.fillWidth: true
+                            theme: researchRoot.theme
+                            mono: false
+                            placeholderText: "수정 사유 (필수)"
+                            helpText: "수정은 기존 기록을 지우지 않고 새 버전으로 해시 체인에 추가됩니다"
+                        }
+                        Ui.CqtButton {
+                            objectName: "reviseForecastButton"
+                            theme: researchRoot.theme
+                            reduceMotion: controller.reduceMotion
+                            variant: "standard"
+                            text: "예측 수정"
+                            enabled: !controller.busy && researchCtrl.activeForecastId.length > 0
+                            onClicked: {
+                                researchCtrl.reviseActiveForecastNow(reviseReasonField.text, researchRoot.reviseDecision, "0")
+                                reviseReasonField.text = ""
+                            }
+                        }
                     }
 
                     ListView {

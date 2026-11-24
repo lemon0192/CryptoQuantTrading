@@ -133,33 +133,51 @@ Item {
                         font.bold: true
                     }
 
-                    RowLayout {
+                    ColumnLayout {
+                        objectName: "paperModeCards"
                         Layout.fillWidth: true
                         spacing: theme.spacing_xs
 
-                        Ui.CqtButton {
-                            Layout.fillWidth: true
-                            theme: paperRoot.theme
-                            reduceMotion: controller.reduceMotion
-                            variant: paperCtrl.coordinatorMode === "rule_only" ? "selected" : "standard"
-                            text: "규칙 전용"
-                            onClicked: paperCtrl.setCoordinatorMode("rule_only")
-                        }
-                        Ui.CqtButton {
-                            Layout.fillWidth: true
-                            theme: paperRoot.theme
-                            reduceMotion: controller.reduceMotion
-                            variant: paperCtrl.coordinatorMode === "hybrid" ? "selected" : "standard"
-                            text: "규칙+AI 검수"
-                            onClicked: paperCtrl.setCoordinatorMode("hybrid")
-                        }
-                        Ui.CqtButton {
-                            Layout.fillWidth: true
-                            theme: paperRoot.theme
-                            reduceMotion: controller.reduceMotion
-                            variant: paperCtrl.coordinatorMode === "ai_advisory" ? "selected" : "standard"
-                            text: "AI 자문"
-                            onClicked: paperCtrl.setCoordinatorMode("ai_advisory")
+                        Repeater {
+                            model: paperCtrl.modeCards
+
+                            Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: modeCol.implicitHeight + 14
+                                radius: theme.radius_control
+                                color: modelData.selected ? theme.accent_soft : theme.surface_sunken
+                                border.color: modelData.selected ? theme.accent : theme.border_soft
+                                border.width: modelData.selected ? 2 : 1
+
+                                ColumnLayout {
+                                    id: modeCol
+                                    anchors.fill: parent
+                                    anchors.margins: 7
+                                    spacing: 2
+                                    Text {
+                                        text: (modelData.selected ? "● " : "○ ") + modelData.title
+                                        color: modelData.selected ? theme.accent : theme.text_primary
+                                        font.family: theme.sans_font_family
+                                        font.pixelSize: theme.help_font_px
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.description
+                                        color: theme.text_secondary
+                                        font.family: theme.sans_font_family
+                                        font.pixelSize: theme.weak_font_px
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: paperCtrl.setCoordinatorMode(modelData.mode)
+                                }
+                            }
                         }
                     }
 
@@ -190,6 +208,16 @@ Item {
                                 catalogCtrl.selectSnapshot(row.snapshot_id)
                             }
                         }
+                    }
+
+                    Ui.CqtButton {
+                        visible: catalogCtrl.snapshotChoices.length === 0
+                        Layout.fillWidth: true
+                        theme: paperRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "selected"
+                        text: "스냅샷이 없습니다 · ① 데이터 탭으로 이동 →"
+                        onClicked: controller.selectTab(0)
                     }
 
                     Ui.CqtTextField {
@@ -225,6 +253,16 @@ Item {
                         font.bold: true
                     }
 
+                    Text {
+                        objectName: "paperEmergencyStatusText"
+                        Layout.fillWidth: true
+                        text: paperCtrl.emergencyStatusText
+                        color: paperCtrl.emergencyStopActive ? theme.danger : theme.positive
+                        font.family: theme.sans_font_family
+                        font.pixelSize: theme.weak_font_px
+                        wrapMode: Text.WordWrap
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: theme.spacing_sm
@@ -235,7 +273,8 @@ Item {
                             theme: paperRoot.theme
                             reduceMotion: controller.reduceMotion
                             variant: "danger"
-                            text: "비상 정지"
+                            text: "🛑 비상 정지"
+                            enabled: !paperCtrl.emergencyStopActive
                             helpText: "모든 신규 포지션 진입을 즉시 차단합니다"
                             onClicked: paperCtrl.triggerEmergencyStop("관리자 RiskGate 수동 비상 정지")
                         }
@@ -245,11 +284,22 @@ Item {
                             theme: paperRoot.theme
                             reduceMotion: controller.reduceMotion
                             variant: "standard"
-                            text: "정지 해제 (관리자)"
+                            text: "🔓 정지 해제 (담당자)"
                             enabled: paperCtrl.emergencyStopActive
-                            helpText: "사람 관리자(human_risk_owner)만 비상 정지를 해제할 수 있습니다"
+                            helpText: "사람 담당자만 비상 정지를 해제할 수 있습니다 (AI는 해제 불가)"
                             onClicked: paperCtrl.clearEmergencyStop("human_risk_owner")
                         }
+                    }
+
+                    Ui.CqtButton {
+                        objectName: "simulateOutageButton"
+                        Layout.fillWidth: true
+                        theme: paperRoot.theme
+                        reduceMotion: controller.reduceMotion
+                        variant: "quiet"
+                        text: "통신 장애 상황 연습 (시세 피드 끊김 기록)"
+                        helpText: "시세 피드 장애를 가상으로 기록해 RiskGate가 신규 진입을 막는지 확인합니다"
+                        onClicked: paperCtrl.simulateOutage("exchange_feed", "사용자 장애 대응 연습")
                     }
                 }
             }
@@ -289,7 +339,7 @@ Item {
                         text: "연결 상태  ·  시세 피드: " + paperRoot.feedStatusLabel(paperCtrl.health.exchange_feed_status)
                               + "  |  AI 분석기: " + paperRoot.feedStatusLabel(paperCtrl.health.ai_coordinator_status)
                               + "  |  지연: " + paperCtrl.health.staleness_seconds + "초"
-                              + "  |  모드: " + paperCtrl.health.coordinator_mode
+                              + "  |  모드: " + paperRoot.modeDescription(paperCtrl.health.coordinator_mode).split(":")[0]
                               + "  |  정책: " + paperCtrl.health.policy_version
                               + (paperCtrl.wallet.restored_from_checkpoint ? "  |  SQLite 체크포인트에서 복구됨" : "")
                         color: (paperCtrl.health.exchange_feed_status !== "OK"
