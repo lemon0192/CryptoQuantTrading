@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Database, Play } from "lucide-react";
-import { api } from "../api/client";
-import type { RenderCandle } from "../api/types";
-import { useTaskRunner } from "../api/ws";
-import { EmptyState } from "../components/EmptyState";
-import { SnapshotCandleChart } from "../components/FinancialCharts";
-import { NextStepButton } from "../components/NextStepButton";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { formatNum, formatUtcShort, timeframeLabel } from "../utils/labels";
+import { api } from "../../api/client";
+import type { RenderCandle } from "../../api/types";
+import { useTaskRunner } from "../../api/ws";
+import { EmptyState } from "../../components/EmptyState";
+import { SnapshotCandleChart } from "../../components/FinancialCharts";
+import { NextStepButton } from "../../components/NextStepButton";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { formatNum, formatUtcShort, timeframeLabel } from "../../utils/labels";
 
 export function DataCatalogPage() {
   const queryClient = useQueryClient();

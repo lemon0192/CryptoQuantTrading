@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Compass, FileText, MessageSquare, RotateCcw, Send, Sliders } from "lucide-react";
-import { ApiClientError, api } from "../api/client";
-import { directionPillClass } from "../utils/situationFormat";
+import { ApiClientError, api } from "../../api/client";
+import { directionPillClass } from "../../utils/situationFormat";
 
 const PRESET_QUESTIONS = [
   "현재 공직자 발언 속뜻과 차트 거래량 흔적이 서로 일치하나요?",

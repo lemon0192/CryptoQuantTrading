@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, ShieldAlert, ShieldCheck, WifiOff } from "lucide-react";
-import { api } from "../api/client";
-import { useTaskRunner } from "../api/ws";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { decisionLabel, formatNum, formatUsdt, healthStatusLabel } from "../utils/labels";
+import { api } from "../../api/client";
+import { useTaskRunner } from "../../api/ws";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { decisionLabel, formatNum, formatUsdt, healthStatusLabel } from "../../utils/labels";
 
 export function PaperRiskPage() {
   const queryClient = useQueryClient();

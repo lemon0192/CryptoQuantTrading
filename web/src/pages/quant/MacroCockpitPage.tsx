@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Send, ShieldAlert, Sliders, Sparkles } from "lucide-react";
-import { api } from "../api/client";
-import { useTaskRunner } from "../api/ws";
-import { CandleOnlyChart } from "../components/FinancialCharts";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { dataOriginFriendly, domainLabel } from "../utils/labels";
+import { api } from "../../api/client";
+import { useTaskRunner } from "../../api/ws";
+import { CandleOnlyChart } from "../../components/FinancialCharts";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { dataOriginFriendly, domainLabel } from "../../utils/labels";
 
 const SAMPLE_QUESTIONS = [
   "지금 시장 분위기는 매수 쪽인가요, 조심해야 하나요?",

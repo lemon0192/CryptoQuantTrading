@@ -10,14 +10,14 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { api } from "../../api/client";
 import {
   alertSeverityPillClass,
   directionPillClass,
   formatUsdPrice,
   postureToneClass,
   trustTierPillClass,
-} from "../utils/situationFormat";
+} from "../../utils/situationFormat";
 
 export function ExecutiveBriefPage() {
   const { data, isLoading, error } = useQuery({

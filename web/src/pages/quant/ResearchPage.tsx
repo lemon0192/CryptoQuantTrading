@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Download, FileCheck2, ShieldAlert } from "lucide-react";
-import { api } from "../api/client";
-import { useTaskRunner } from "../api/ws";
-import { NextStepButton } from "../components/NextStepButton";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { decisionLabel, strategyTitle } from "../utils/labels";
+import { api } from "../../api/client";
+import { useTaskRunner } from "../../api/ws";
+import { NextStepButton } from "../../components/NextStepButton";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { decisionLabel, strategyTitle } from "../../utils/labels";
 
 export function ResearchPage() {
   const queryClient = useQueryClient();

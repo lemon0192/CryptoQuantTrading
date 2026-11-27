@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { ChartSurveillancePage } from "./pages/ChartSurveillancePage";
-import { ExecutiveBriefPage } from "./pages/ExecutiveBriefPage";
-import { IntelVerificationPage } from "./pages/IntelVerificationPage";
-import { ScenarioCommandPage } from "./pages/ScenarioCommandPage";
+import { ChartSurveillancePage } from "./pages/situation/ChartSurveillancePage";
+import { ExecutiveBriefPage } from "./pages/situation/ExecutiveBriefPage";
+import { IntelVerificationPage } from "./pages/situation/IntelVerificationPage";
+import { ScenarioCommandPage } from "./pages/situation/ScenarioCommandPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {

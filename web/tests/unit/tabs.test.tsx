@@ -4,10 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { SituationRoomPayload } from "../../src/api/types";
 import { SettingsModal } from "../../src/components/SettingsModal";
-import { ChartSurveillancePage } from "../../src/pages/ChartSurveillancePage";
-import { ExecutiveBriefPage } from "../../src/pages/ExecutiveBriefPage";
-import { IntelVerificationPage } from "../../src/pages/IntelVerificationPage";
-import { ScenarioCommandPage } from "../../src/pages/ScenarioCommandPage";
+import { ChartSurveillancePage } from "../../src/pages/situation/ChartSurveillancePage";
+import { ExecutiveBriefPage } from "../../src/pages/situation/ExecutiveBriefPage";
+import { IntelVerificationPage } from "../../src/pages/situation/IntelVerificationPage";
+import { ScenarioCommandPage } from "../../src/pages/situation/ScenarioCommandPage";
 import { useWorkspaceStore } from "../../src/store/useWorkspaceStore";
 
 function wrap(ui: React.ReactElement) {

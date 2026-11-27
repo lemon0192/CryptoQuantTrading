@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Radar } from "lucide-react";
-import { api } from "../api/client";
-import { SituationTechnicalChart } from "../components/SituationTechnicalChart";
-import { alertSeverityPillClass, formatUsdPrice } from "../utils/situationFormat";
+import { api } from "../../api/client";
+import { SituationTechnicalChart } from "../../components/SituationTechnicalChart";
+import { alertSeverityPillClass, formatUsdPrice } from "../../utils/situationFormat";
 
 export function ChartSurveillancePage() {
   const { data, isLoading, error } = useQuery({

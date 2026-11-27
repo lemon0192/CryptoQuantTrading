@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Lock, Play } from "lucide-react";
-import { api } from "../api/client";
-import { EmptyState } from "../components/EmptyState";
-import { CandleOnlyChart } from "../components/FinancialCharts";
-import { NextStepButton } from "../components/NextStepButton";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { blindOutcomeLabel, blindPhaseLabel } from "../utils/labels";
+import { api } from "../../api/client";
+import { EmptyState } from "../../components/EmptyState";
+import { CandleOnlyChart } from "../../components/FinancialCharts";
+import { NextStepButton } from "../../components/NextStepButton";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { blindOutcomeLabel, blindPhaseLabel } from "../../utils/labels";
 
 export function BlindReplayPage() {
   const queryClient = useQueryClient();

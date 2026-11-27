@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
-import { api } from "../api/client";
-import type { BacktestRunSummary } from "../api/types";
-import { useTaskRunner } from "../api/ws";
-import { EmptyState } from "../components/EmptyState";
-import { NextStepButton } from "../components/NextStepButton";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { formatNum, formatUsdt, strategyBeginnerTip, strategyTitle } from "../utils/labels";
+import { api } from "../../api/client";
+import type { BacktestRunSummary } from "../../api/types";
+import { useTaskRunner } from "../../api/ws";
+import { EmptyState } from "../../components/EmptyState";
+import { NextStepButton } from "../../components/NextStepButton";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { formatNum, formatUsdt, strategyBeginnerTip, strategyTitle } from "../../utils/labels";
 
 export function BacktestPage() {
   const queryClient = useQueryClient();

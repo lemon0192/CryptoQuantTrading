@@ -14,10 +14,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
-import { useTaskRunner } from "../api/ws";
-import { SingleChart, SnapshotCandleChart } from "../components/FinancialCharts";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
+import { api } from "../../api/client";
+import { useTaskRunner } from "../../api/ws";
+import { SingleChart, SnapshotCandleChart } from "../../components/FinancialCharts";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import {
   domainLabel,
   formatNum,
@@ -25,7 +25,7 @@ import {
   modeLabel,
   strategyTitle,
   timeframeLabel,
-} from "../utils/labels";
+} from "../../utils/labels";
 
 export function DashboardPage() {
   const navigate = useNavigate();

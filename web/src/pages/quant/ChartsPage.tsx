@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
-import { api } from "../api/client";
-import { EmptyState } from "../components/EmptyState";
-import { ThreeTierCharts } from "../components/FinancialCharts";
-import { NextStepButton } from "../components/NextStepButton";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { formatUsdt, strategyTitle } from "../utils/labels";
+import { api } from "../../api/client";
+import { EmptyState } from "../../components/EmptyState";
+import { ThreeTierCharts } from "../../components/FinancialCharts";
+import { NextStepButton } from "../../components/NextStepButton";
+import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { formatUsdt, strategyTitle } from "../../utils/labels";
 
 export function ChartsPage() {
   const activeRunId = useWorkspaceStore((s) => s.activeRunId);
