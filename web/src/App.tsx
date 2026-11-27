@@ -1,13 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { BacktestPage } from "./pages/BacktestPage";
-import { BlindReplayPage } from "./pages/BlindReplayPage";
-import { ChartsPage } from "./pages/ChartsPage";
-import { DataCatalogPage } from "./pages/DataCatalogPage";
-import { MacroCockpitPage } from "./pages/MacroCockpitPage";
-import { PaperRiskPage } from "./pages/PaperRiskPage";
-import { ResearchPage } from "./pages/ResearchPage";
+import { ChartSurveillancePage } from "./pages/ChartSurveillancePage";
+import { ExecutiveBriefPage } from "./pages/ExecutiveBriefPage";
+import { IntelVerificationPage } from "./pages/IntelVerificationPage";
+import { ScenarioCommandPage } from "./pages/ScenarioCommandPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,20 +21,14 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Layout />}>
-            <Route index element={<Navigate to="/catalog" replace />} />
-            <Route path="catalog" element={<DataCatalogPage />} />
-            <Route path="backtest" element={<BacktestPage />} />
-            <Route path="charts" element={<ChartsPage />} />
-            <Route path="research" element={<ResearchPage />} />
-            <Route path="blind" element={<BlindReplayPage />} />
-            <Route path="paper" element={<PaperRiskPage />} />
-            <Route path="cockpit" element={<MacroCockpitPage />} />
-            <Route path="*" element={<Navigate to="/catalog" replace />} />
+            <Route index element={<ExecutiveBriefPage />} />
+            <Route path="surveillance" element={<ChartSurveillancePage />} />
+            <Route path="intelligence" element={<IntelVerificationPage />} />
+            <Route path="scenarios" element={<ScenarioCommandPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
       </BrowserRouter>
     </QueryClientProvider>
   );
 }
-
-export default App;

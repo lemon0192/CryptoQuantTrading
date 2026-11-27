@@ -32,6 +32,7 @@ from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
+from cryptoquanttrading.ui.situation_vm import SituationRoomViewModel
 from cryptoquanttrading.web.errors import ApiError
 from cryptoquanttrading.web.tasks import TaskManager
 
@@ -111,6 +112,7 @@ class WebSession:
         settings_store: UISettingsStore | None = None,
         catalog_source_factory: SourceFactory | None = None,
         task_manager: TaskManager | None = None,
+        allow_live_market: bool = False,
     ) -> None:
         self.config = config if config is not None else AppConfig.from_env()
         self.settings_store = (
@@ -132,6 +134,10 @@ class WebSession:
         self.blind_vm = BlindReplayViewModel(self.config.data_dir)
         self.paper_vm = PaperRiskViewModel(self.config.data_dir)
         self.cockpit_vm = MacroCockpitViewModel(self.config.data_dir, self.paper_vm)
+        self.situation_vm = SituationRoomViewModel(
+            self.config.data_dir,
+            allow_live_market=allow_live_market,
+        )
 
         # Shared workspace selection
         initial_snapshots = self.catalog_vm.list_snapshots()
@@ -595,6 +601,111 @@ class WebSession:
             "chart_frame": serialize_chart_frame(self.cockpit_vm.chart_frame),
             "live_trading_enabled": False,
         }
+
+    # ---- White House Situation Room helpers ----
+    def situation_payload(self) -> dict[str, object]:
+        with self.lock:
+            return self.situation_vm.payload()
+
+    # ---- Unified dashboard helper ----
+    def dashboard_payload(self) -> dict[str, object]:
+        with self.lock:
+            choices = self.snapshot_choices()
+            active_id = self.selected_snapshot_id or (
+                str(choices[0]["snapshot_id"]) if choices else ""
+            )
+            active_choice = next(
+                (c for c in choices if str(c["snapshot_id"]) == active_id),
+                choices[0] if choices else None,
+            )
+            snapshot_preview: dict[str, object] | None = None
+            if active_choice is not None:
+                try:
+                    q = self.catalog_vm.query_snapshot(str(active_choice["snapshot_id"]), limit=120)
+                    rows = list(q["rows"])
+                    if rows:
+                        first_close = float(rows[0]["close"])
+                        last_close = float(rows[-1]["close"])
+                        pct = (
+                            ((last_close - first_close) / first_close) * 100.0
+                            if first_close > 0
+                            else 0.0
+                        )
+                    else:
+                        last_close = 0.0
+                        pct = 0.0
+                    snapshot_preview = {
+                        **active_choice,
+                        "latest_close": last_close,
+                        "change_pct": round(pct, 2),
+                        "candles": [
+                            {
+                                "open_ms": int(r["open_ms"]),
+                                "open": float(r["open"]),
+                                "high": float(r["high"]),
+                                "low": float(r["low"]),
+                                "close": float(r["close"]),
+                                "bullish": float(r["close"]) >= float(r["open"]),
+                            }
+                            for r in rows
+                        ],
+                    }
+                except Exception:
+                    snapshot_preview = {**active_choice, "candles": []}
+
+            runs = self.list_runs()
+            latest_run = self.latest_output.summary_dict() if self.latest_output is not None else None
+            latest_chart = (
+                serialize_chart_frame(
+                    frame_from_backtest_output(self.latest_output, max_bars=240)
+                )
+                if self.latest_output is not None
+                else None
+            )
+            experiments = self.research_vm.list_experiments()
+            fact_count = sum(1 for r in self.evidence_rows if r.get("admissible"))
+            rumor_count = sum(1 for r in self.evidence_rows if not r.get("admissible"))
+            blind_state = self.serialize_blind_state()
+            paper_state = self.paper_state_payload()
+            cockpit_summary = self.cockpit_vm.summary_payload()
+            cockpit_feeds = self.cockpit_vm.feed_rows("all")[:4]
+
+            return {
+                "live_trading_enabled": False,
+                "simulation_only": True,
+                "snapshot_count": len(choices),
+                "active_snapshot": snapshot_preview,
+                "run_count": len(runs),
+                "latest_run": latest_run,
+                "recent_runs": list(reversed(runs[-5:])),
+                "latest_chart_frame": latest_chart,
+                "research": {
+                    "experiment_count": len(experiments),
+                    "fact_count": fact_count,
+                    "rumor_count": rumor_count,
+                    "analyst_status_text": self.analyst_status_text,
+                    "active_forecast_id": self.active_forecast_id,
+                },
+                "blind": {
+                    "started": blind_state["started"],
+                    "phase": blind_state["phase"],
+                    "prediction_count": len(blind_state["predictions"]),  # type: ignore[arg-type]
+                    "scorecard": blind_state["scorecard"],
+                },
+                "paper": {
+                    "wallet": paper_state["wallet"],
+                    "health": paper_state["health"],
+                    "coordinator_mode": paper_state["coordinator_mode"],
+                    "emergency_stop_active": paper_state["emergency_stop_active"],
+                    "emergency_status_text": paper_state["emergency_status_text"],
+                    "recent_decisions": list(paper_state["decision_history"])[-4:],  # type: ignore[arg-type]
+                    "audit_count": len(paper_state["audit_records"]),  # type: ignore[arg-type]
+                },
+                "cockpit": {
+                    "summary": cockpit_summary,
+                    "recent_feeds": cockpit_feeds,
+                },
+            }
 
     def close(self) -> None:
         self.tasks.shutdown()

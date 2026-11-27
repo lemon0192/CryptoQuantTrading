@@ -1,47 +1,81 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity,
-  BarChart3,
-  Bot,
-  Database,
-  EyeOff,
-  LineChart,
+  Compass,
+  FileCheck2,
+  Landmark,
   PanelLeftClose,
   PanelLeftOpen,
+  Radar,
+  RefreshCw,
   Settings,
-  ShieldAlert,
   ShieldCheck,
   X,
 } from "lucide-react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useTaskRunner } from "../api/ws";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
-import { TAB_PATHS } from "./NextStepButton";
 import { SettingsModal } from "./SettingsModal";
 
-const TAB_ICONS = [Database, Activity, LineChart, Bot, EyeOff, ShieldAlert];
+export const SITUATION_ROOMS = [
+  {
+    path: "/",
+    title: "집무실 브리핑 보드",
+    desc: "VIP 일일 종합 결재판",
+    shortcut: "Ctrl+1",
+    Icon: FileCheck2,
+    end: true,
+  },
+  {
+    path: "/surveillance",
+    title: "제1·2본부 · 차트 & 이상 매매",
+    desc: "보조지표 판독 · 대량 거래 감시",
+    shortcut: "Ctrl+2",
+    Icon: Radar,
+    end: false,
+  },
+  {
+    path: "/intelligence",
+    title: "제3·4·5본부 · 발언 해독 & 첩보",
+    desc: "공직자 속뜻 해독 · 루머 격리",
+    shortcut: "Ctrl+3",
+    Icon: Landmark,
+    end: false,
+  },
+  {
+    path: "/scenarios",
+    title: "비서실장실 · 시나리오 & 문답",
+    desc: "미래 3대 작전판 · 참모단 문답",
+    shortcut: "Ctrl+4",
+    Icon: Compass,
+    end: false,
+  },
+] as const;
 
 export function Layout() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { cancelActive } = useTaskRunner();
+  const queryClient = useQueryClient();
+  const { runTask, cancelActive } = useTaskRunner();
 
   const settings = useWorkspaceStore((s) => s.settings);
   const setSettings = useWorkspaceStore((s) => s.setSettings);
-  const selectedSnapshotId = useWorkspaceStore((s) => s.selectedSnapshotId);
-  const setSelectedSnapshotId = useWorkspaceStore((s) => s.setSelectedSnapshotId);
-  const setCockpitMode = useWorkspaceStore((s) => s.setCockpitMode);
+  const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const activeTask = useWorkspaceStore((s) => s.activeTask);
   const banner = useWorkspaceStore((s) => s.banner);
   const clearBanner = useWorkspaceStore((s) => s.clearBanner);
 
-  const appQuery = useQuery({ queryKey: ["app"], queryFn: api.getApp });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const selectionQuery = useQuery({ queryKey: ["selection"], queryFn: api.getSelection });
-  const catalogQuery = useQuery({ queryKey: ["catalog", "snapshots"], queryFn: api.getSnapshots });
+  const situationQuery = useQuery({ queryKey: ["situation"], queryFn: api.getSituation });
+
+  const contextMutation = useMutation({
+    mutationFn: ({ symbol, timeframe }: { symbol: string; timeframe: string }) =>
+      api.setSituationContext(symbol, timeframe),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+    },
+  });
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -50,47 +84,76 @@ export function Layout() {
   }, [settingsQuery.data, setSettings]);
 
   useEffect(() => {
-    if (selectionQuery.data?.selected_snapshot_id && !selectedSnapshotId) {
-      setSelectedSnapshotId(selectionQuery.data.selected_snapshot_id);
-    }
-  }, [selectionQuery.data, selectedSnapshotId, setSelectedSnapshotId]);
-
-  useEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-theme", settings.theme_variant);
     root.setAttribute("data-reduce-motion", settings.reduce_motion ? "true" : "false");
     root.style.setProperty("--font-scale", String(settings.font_scale));
   }, [settings]);
 
-  // Ctrl+1..6 keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key >= "1" && ev.key <= "6") {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key >= "1" && ev.key <= "4") {
         const idx = Number(ev.key) - 1;
-        const path = TAB_PATHS[idx];
-        if (path) {
+        const room = SITUATION_ROOMS[idx];
+        if (room) {
           ev.preventDefault();
-          setCockpitMode(false);
-          navigate(path);
+          navigate(room.path);
+        }
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "0") {
+        ev.preventDefault();
+        navigate("/");
+        return;
+      }
+      if (ev.altKey && ev.key.toLowerCase() === "h") {
+        ev.preventDefault();
+        const nextHigh = settings.theme_variant !== "high_contrast";
+        void api
+          .putSettings({
+            high_contrast: nextHigh,
+            theme_variant: nextHigh ? "high_contrast" : "dark_slate",
+          })
+          .then(setSettings)
+          .catch(() => {});
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && (ev.key === "=" || ev.key === "+")) {
+        ev.preventDefault();
+        const nextScale = Math.min(1.6, Math.round((settings.font_scale + 0.05) * 100) / 100);
+        void api.putSettings({ font_scale: nextScale }).then(setSettings).catch(() => {});
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "-") {
+        ev.preventDefault();
+        const nextScale = Math.max(0.8, Math.round((settings.font_scale - 0.05) * 100) / 100);
+        void api.putSettings({ font_scale: nextScale }).then(setSettings).catch(() => {});
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (activeTask) {
+          void cancelActive(activeTask.task_id);
+        } else if (banner.kind !== "ready") {
+          clearBanner();
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, setCockpitMode]);
-
-  const tabs = appQuery.data?.workspace_tabs ?? [];
-  const choices = catalogQuery.data?.snapshot_choices ?? [];
-  const isCockpit = location.pathname === "/cockpit";
-
-  const handleSelectSnapshot = async (snapshotId: string) => {
-    setSelectedSnapshotId(snapshotId);
-    try {
-      await api.putSelection({ selected_snapshot_id: snapshotId });
-    } catch {
-      // ignore background sync failure
-    }
-  };
+  }, [
+    activeTask,
+    banner.kind,
+    cancelActive,
+    clearBanner,
+    navigate,
+    setSettings,
+    setSettingsOpen,
+    settings.font_scale,
+    settings.theme_variant,
+    settingsOpen,
+  ]);
 
   const toggleSidebar = async () => {
     const next = !settings.sidebar_collapsed;
@@ -102,51 +165,95 @@ export function Layout() {
     }
   };
 
+  const sit = situationQuery.data;
+  const currentSymbol = sit?.symbol ?? "BTCUSDT";
+  const currentTimeframe = sit?.timeframe ?? "1h";
+  const symbols = sit?.supported_symbols ?? [
+    { value: "BTCUSDT", label: "BTCUSDT · 비트코인" },
+    { value: "ETHUSDT", label: "ETHUSDT · 이더리움" },
+    { value: "SOLUSDT", label: "SOLUSDT · 솔라나" },
+  ];
+  const timeframes = sit?.supported_timeframes ?? [
+    { value: "15m", label: "15분 흐름" },
+    { value: "1h", label: "1시간 흐름" },
+    { value: "4h", label: "4시간 흐름" },
+    { value: "1d", label: "일간 흐름" },
+  ];
+
+  const anomalyCount = sit?.brief.desk2_anomaly.recent_anomaly_count ?? 0;
+  const intelCount = sit?.brief.desk4_all_intel.length ?? 0;
+
+  const badgeForRoom = (idx: number): string | null => {
+    if (idx === 1 && anomalyCount > 0) return `${anomalyCount}`;
+    if (idx === 2 && intelCount > 0) return `${intelCount}`;
+    return null;
+  };
+
   return (
     <div className="app-shell">
       <header className="sim-topbar">
-        <div className="sim-badge">
-          <ShieldCheck size={16} aria-hidden="true" />
-          <span>
-            {appQuery.data?.simulation_banner_text ??
-              "모의투자 전용 · 읽기 전용 시세 · 실거래 주문 차단"}
-          </span>
+        <div className="topbar-brand-group">
+          <NavLink to="/" className="brand-mark">
+            <FileCheck2 size={18} style={{ color: "var(--brass)" }} aria-hidden="true" />
+            <span>백악관 트레이딩 상황실</span>
+          </NavLink>
+
+          <div
+            className="sim-badge"
+            title="실제 거래소 주문 기능이 원천 차단된 안전한 VIP 의사결정 관제실입니다."
+          >
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>실거래 주문 원천 차단 · 읽기 전용 시세 관제</span>
+          </div>
         </div>
 
-        <div className="topbar-controls">
-          <label htmlFor="global-snapshot-select" style={{ fontWeight: 600 }}>
-            공유 스냅샷
-          </label>
-          <select
-            id="global-snapshot-select"
-            className="select"
-            style={{ minWidth: 230 }}
-            value={selectedSnapshotId}
-            onChange={(e) => void handleSelectSnapshot(e.target.value)}
-          >
-            <option value="">스냅샷 미선택</option>
-            {choices.map((c) => (
-              <option key={c.snapshot_id} value={c.snapshot_id}>
-                {c.display_label}
-              </option>
-            ))}
-          </select>
+        <div className="command-context-bar">
+          <div className="command-select-group">
+            <label htmlFor="global-symbol-select">관제 종목</label>
+            <select
+              id="global-symbol-select"
+              className="select"
+              value={currentSymbol}
+              disabled={contextMutation.isPending}
+              onChange={(e) =>
+                contextMutation.mutate({ symbol: e.target.value, timeframe: currentTimeframe })
+              }
+            >
+              {symbols.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="command-select-group">
+            <label htmlFor="global-timeframe-select">시간 단위</label>
+            <select
+              id="global-timeframe-select"
+              className="select"
+              value={currentTimeframe}
+              disabled={contextMutation.isPending}
+              onChange={(e) =>
+                contextMutation.mutate({ symbol: currentSymbol, timeframe: e.target.value })
+              }
+            >
+              {timeframes.map((tf) => (
+                <option key={tf.value} value={tf.value}>
+                  {tf.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <button
             type="button"
-            className={`btn ${isCockpit ? "btn-primary" : ""}`}
-            onClick={() => {
-              if (isCockpit) {
-                setCockpitMode(false);
-                navigate("/catalog");
-              } else {
-                setCockpitMode(true);
-                navigate("/cockpit");
-              }
-            }}
+            className="btn btn-primary"
+            disabled={activeTask !== null}
+            onClick={() => void runTask(() => api.refreshSituation())}
           >
-            <BarChart3 size={15} aria-hidden="true" />
-            <span>{isCockpit ? "6단계 워크스페이스" : "매크로 콕핏"}</span>
+            <RefreshCw size={15} aria-hidden="true" />
+            <span>{activeTask ? "상황 갱신 중..." : "일제 상황 갱신"}</span>
           </button>
 
           <button
@@ -156,7 +263,7 @@ export function Layout() {
             onClick={() => setSettingsOpen(true)}
           >
             <Settings size={15} aria-hidden="true" />
-            <span>설정</span>
+            <span>화면 설정</span>
           </button>
         </div>
       </header>
@@ -164,39 +271,50 @@ export function Layout() {
       <div className="workspace-body">
         <nav
           className={`sidebar ${settings.sidebar_collapsed ? "collapsed" : ""}`}
-          aria-label="연구 단계 메뉴"
+          aria-label="상황실 관제 메뉴"
         >
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm sidebar-collapse-btn"
             style={{ justifyContent: "space-between", marginBottom: 4 }}
             onClick={() => void toggleSidebar()}
             aria-label={settings.sidebar_collapsed ? "사이드바 펼치기" : "사이드바 접기"}
           >
-            {!settings.sidebar_collapsed ? <span>연구 흐름</span> : null}
+            {!settings.sidebar_collapsed ? <span>상황실 메뉴 접기</span> : null}
             {settings.sidebar_collapsed ? (
-              <PanelLeftOpen size={16} aria-hidden="true" />
+              <PanelLeftOpen size={15} aria-hidden="true" />
             ) : (
-              <PanelLeftClose size={16} aria-hidden="true" />
+              <PanelLeftClose size={15} aria-hidden="true" />
             )}
           </button>
 
-          {tabs.map((tab, i) => {
-            const Icon = TAB_ICONS[i] ?? Database;
-            const path = TAB_PATHS[tab.index] ?? "/catalog";
+          <div className="sidebar-section-label">6대 참모 본부 통합 관제</div>
+
+          {SITUATION_ROOMS.map((room, idx) => {
+            const Icon = room.Icon;
+            const badge = badgeForRoom(idx);
             return (
               <NavLink
-                key={tab.id}
-                to={path}
+                key={room.path}
+                to={room.path}
+                end={room.end}
                 className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-                title={`${tab.label} (${tab.shortcut})`}
+                title={`${room.title} — ${room.desc} (${room.shortcut})`}
               >
-                <span className="nav-step">{tab.step_badge}</span>
-                <Icon size={16} aria-hidden="true" />
+                <Icon
+                  size={16}
+                  style={{ color: idx === 0 ? "var(--brass)" : "var(--accent)", flexShrink: 0 }}
+                  aria-hidden="true"
+                />
                 {!settings.sidebar_collapsed ? (
                   <span className="nav-meta">
-                    <span>{tab.short_label}</span>
-                    <span className="nav-shortcut">{tab.shortcut}</span>
+                    <span className="nav-title-row">
+                      <span>{room.title}</span>
+                      {badge ? <span className="nav-count">{badge}</span> : null}
+                    </span>
+                    <span className="nav-shortcut">
+                      {room.desc} · {room.shortcut}
+                    </span>
                   </span>
                 ) : null}
               </NavLink>
@@ -214,7 +332,13 @@ export function Layout() {
               <div>
                 <strong>{activeTask ? activeTask.label : banner.message}</strong>
                 {activeTask?.message || banner.detail ? (
-                  <span style={{ marginLeft: 10, color: "var(--text-secondary)", fontSize: "0.86rem" }}>
+                  <span
+                    style={{
+                      marginLeft: 10,
+                      color: "var(--text-secondary)",
+                      fontSize: "0.86rem",
+                    }}
+                  >
                     {activeTask ? activeTask.message : banner.detail}
                   </span>
                 ) : null}
@@ -234,16 +358,16 @@ export function Layout() {
                     </span>
                     <button
                       type="button"
-                      className="btn btn-danger"
+                      className="btn btn-sm btn-danger"
                       onClick={() => void cancelActive(activeTask.task_id)}
                     >
-                      작업 취소
+                      취소
                     </button>
                   </>
                 ) : (
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-sm"
                     aria-label="알림 닫기"
                     onClick={clearBanner}
                   >

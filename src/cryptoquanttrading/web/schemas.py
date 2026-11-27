@@ -165,3 +165,28 @@ class CockpitLlmConfigRequest(BaseModel):
 
 class CockpitCopilotRequest(BaseModel):
     question: str = ""
+
+
+class SituationContextRequest(BaseModel):
+    symbol: str = Field(..., min_length=1)
+    timeframe: str = Field(..., min_length=1)
+
+
+class SituationWeightsRequest(BaseModel):
+    chart: int = 25
+    anomaly: int = 25
+    official: int = 30
+    intel: int = 20
+
+
+class SituationIntelSubmitRequest(BaseModel):
+    raw_text: str = ""
+    item_type: str = "official_remark"
+    speaker_name: str = ""
+    speaker_role: str = ""
+    source_name: str = ""
+    use_ai: bool = True
+
+
+class SituationAskRequest(BaseModel):
+    question: str = ""

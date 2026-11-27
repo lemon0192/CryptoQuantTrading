@@ -5,10 +5,12 @@ import type {
   BlindSessionPayload,
   ChartFramePayload,
   CockpitPayload,
+  DashboardPayload,
   ExperimentSummary,
   PaperStatePayload,
   ResearchStatePayload,
   SelectionPayload,
+  SituationRoomPayload,
   SnapshotChoice,
   SnapshotSummary,
   StrategyFormSpec,
@@ -50,6 +52,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getApp: () => requestJson<AppMetadata>("/api/app"),
+  getDashboard: () => requestJson<DashboardPayload>("/api/dashboard"),
   getSettings: () => requestJson<UISettingsPayload>("/api/settings"),
   putSettings: (body: Partial<UISettingsPayload>) =>
     requestJson<UISettingsPayload>("/api/settings", {
@@ -151,12 +154,20 @@ export const api = {
     }>(`/api/backtest/runs/${encodeURIComponent(runId)}`),
 
   // 3. Charts
-  getChartRun: (runId: string, maxBars = 1200) =>
-    requestJson<{
+  getChartRun: (
+    runId: string,
+    maxBars = 1200,
+    window?: { start?: number; end?: number },
+  ) => {
+    const params = new URLSearchParams({ max_bars: String(maxBars) });
+    if (window?.start !== undefined) params.set("window_start", String(window.start));
+    if (window?.end !== undefined) params.set("window_end", String(window.end));
+    return requestJson<{
       run_id: string;
       summary: BacktestRunSummary;
       frame: ChartFramePayload;
-    }>(`/api/charts/runs/${encodeURIComponent(runId)}?max_bars=${maxBars}`),
+    }>(`/api/charts/runs/${encodeURIComponent(runId)}?${params.toString()}`);
+  },
   getComparison: (runIds?: string[]) => {
     const qs = runIds && runIds.length > 0 ? `?run_ids=${encodeURIComponent(runIds.join(","))}` : "";
     return requestJson<{ rows: BacktestRunSummary[]; warnings: string[] }>(
@@ -321,4 +332,48 @@ export const api = {
   stepCockpitBar: () => requestJson<CockpitPayload>("/api/cockpit/step-bar", { method: "POST" }),
   toggleCockpitEmergency: () =>
     requestJson<CockpitPayload>("/api/cockpit/emergency-toggle", { method: "POST" }),
+
+  // White House Situation Room (PDB)
+  getSituation: () => requestJson<SituationRoomPayload>("/api/situation"),
+  setSituationContext: (symbol: string, timeframe: string) =>
+    requestJson<SituationRoomPayload>("/api/situation/context", {
+      method: "PUT",
+      body: JSON.stringify({ symbol, timeframe }),
+    }),
+  setSituationWeights: (weights: {
+    chart: number;
+    anomaly: number;
+    official: number;
+    intel: number;
+  }) =>
+    requestJson<SituationRoomPayload>("/api/situation/weights", {
+      method: "PUT",
+      body: JSON.stringify(weights),
+    }),
+  refreshSituation: () =>
+    requestJson<{ task: TaskRecord }>("/api/situation/refresh", { method: "POST" }),
+  submitSituationIntel: (body: {
+    raw_text: string;
+    item_type: "official_remark" | "market_news" | "field_intel";
+    speaker_name?: string;
+    speaker_role?: string;
+    source_name?: string;
+    use_ai?: boolean;
+  }) =>
+    requestJson<SituationRoomPayload>("/api/situation/intel", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteSituationIntel: (intelId: string) =>
+    requestJson<SituationRoomPayload>(
+      `/api/situation/intel/${encodeURIComponent(intelId)}`,
+      { method: "DELETE" },
+    ),
+  askSituationStaff: (question: string) =>
+    requestJson<SituationRoomPayload>("/api/situation/ask", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
+  generateSituationMemo: () =>
+    requestJson<SituationRoomPayload>("/api/situation/memo", { method: "POST" }),
 };

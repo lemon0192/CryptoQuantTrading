@@ -1,0 +1,386 @@
+"""SQLite persistence for the White House Situation Room (intel, weights, VIP Q&A)."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+from cryptoquanttrading.core.research.situation_room import (
+    BriefingWeights,
+    ImpactDirection,
+    IntelDomain,
+    IntelType,
+    SituationIntelItem,
+    TrustTier,
+)
+
+
+def default_seed_situation_items() -> list[SituationIntelItem]:
+    """Representative initial remarks & intel items clearly marked as examples."""
+    return [
+        SituationIntelItem(
+            intel_id="seed_fed_chair_01",
+            item_type=IntelType.OFFICIAL_REMARK,
+            domain=IntelDomain.LIQUIDITY,
+            trust_tier=TrustTier.TIER1_OFFICIAL,
+            direction=ImpactDirection.BULLISH,
+            impact_score=76,
+            speaker_name="미 연준 의장 (예시)",
+            speaker_role="통화정책 기자회견",
+            source_name="연준 공식 회견록 (예시 사례)",
+            published_at="예시 · 금일 브리핑 기준",
+            surface_summary=(
+                "고용 둔화 신호를 면밀히 살피고 있으며, 물가가 목표 경로에 부합하면 정책 제약 수준을 점진적으로 조정할 준비가 되어 있습니다."
+            ),
+            hidden_context=(
+                "급격한 경기 냉각을 막기 위해 유동성 긴축 강도를 늦추겠다는 완화적 행간입니다. "
+                "실제 시장에 저가 매수 거래량이 유입될 경우 추세 하단을 단단히 받쳐 주는 핵심 근거로 작동합니다."
+            ),
+            is_example=True,
+        ),
+        SituationIntelItem(
+            intel_id="seed_treasury_sec_02",
+            item_type=IntelType.OFFICIAL_REMARK,
+            domain=IntelDomain.POLICY,
+            trust_tier=TrustTier.TIER1_OFFICIAL,
+            direction=ImpactDirection.NEUTRAL,
+            impact_score=52,
+            speaker_name="미 재무장관 (예시)",
+            speaker_role="금융안정 감독 브리핑",
+            source_name="재무부 공개 발언 (예시 사례)",
+            published_at="예시 · 금일 브리핑 기준",
+            surface_summary=(
+                "디지털 자산 인프라의 제도권 편입은 자연스러운 흐름이나, 준비금 투명성과 자금세탁 방지 원칙은 엄격히 적용할 것입니다."
+            ),
+            hidden_context=(
+                "시장 자체를 위축시키려는 전면 규제가 아니라 제도권 관리 틀을 세우겠다는 원론적 기조입니다. "
+                "대형 종목에는 중립적이나 미확인 테마성 자금에는 경계 요인으로 작용합니다."
+            ),
+            is_example=True,
+        ),
+        SituationIntelItem(
+            intel_id="seed_etf_flow_03",
+            item_type=IntelType.MARKET_NEWS,
+            domain=IntelDomain.MARKET,
+            trust_tier=TrustTier.TIER2_CREDIBLE,
+            direction=ImpactDirection.BULLISH,
+            impact_score=68,
+            speaker_name="기관 수급 집계",
+            speaker_role="북미 현물 상장지수펀드 동향",
+            source_name="주요 금융 매체 수급 집계 (예시 사례)",
+            published_at="예시 · 최근 집계 기준",
+            surface_summary=(
+                "주요 현물 상장지수펀드로 기관 수탁 자금 순유입이 사흘 연속 이어지며 장중 눌림목 물량을 소화했습니다."
+            ),
+            hidden_context=(
+                "단기 레버리지 추격 자금보다 현물 기반 대기 매수세가 유입되고 있음을 뜻하며, "
+                "제2본부 이상 매매 감시망의 거래량 흐름과 일치하는지 지속 대조합니다."
+            ),
+            is_example=True,
+        ),
+        SituationIntelItem(
+            intel_id="seed_strait_rumor_04",
+            item_type=IntelType.FIELD_INTEL,
+            domain=IntelDomain.DIPLOMACY,
+            trust_tier=TrustTier.TIER3_RUMOR,
+            direction=ImpactDirection.BEARISH,
+            impact_score=64,
+            speaker_name="익명 외교 소식통",
+            speaker_role="미확인 현장 전언",
+            source_name="사설 속보 채널 (예시 · 격리 대상)",
+            published_at="예시 · 미확인 전언",
+            surface_summary=(
+                "중동 주요 해상 수송로 인근에서 우발적 마찰이 발생해 에너지 물류가 일시 지연될 수 있다는 미확인 소문이 돌고 있습니다."
+            ),
+            hidden_context=(
+                "공식 당국 발표가 없는 3급 미확인 첩보입니다. 방첩·진위 검증실 원칙에 따라 기본 시나리오 확률 왜곡을 막기 위해 격리하며, "
+                "실제 차트에서 비정상 투매 거래량이 터질 때만 경보를 격상합니다."
+            ),
+            is_example=True,
+        ),
+    ]
+
+
+class SituationRoomStore:
+    """Local SQLite store persisting remarks/intel, briefing weights, and Chief-of-Staff Q&A."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self._data_dir = Path(data_dir)
+        self._data_dir.mkdir(parents=True, exist_ok=True)
+        self._db_path = self._data_dir / "situation_room.sqlite3"
+        self._init_schema()
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self._db_path))
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS situation_state (
+                    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                    symbol TEXT NOT NULL DEFAULT 'BTCUSDT',
+                    timeframe TEXT NOT NULL DEFAULT '1h',
+                    chart_weight INTEGER NOT NULL DEFAULT 25,
+                    anomaly_weight INTEGER NOT NULL DEFAULT 25,
+                    official_weight INTEGER NOT NULL DEFAULT 30,
+                    intel_weight INTEGER NOT NULL DEFAULT 20,
+                    executive_memo TEXT NOT NULL DEFAULT '',
+                    last_refreshed_at TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS situation_intel (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    intel_id TEXT NOT NULL UNIQUE,
+                    item_type TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    trust_tier TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    impact_score INTEGER NOT NULL,
+                    speaker_name TEXT NOT NULL,
+                    speaker_role TEXT NOT NULL,
+                    source_name TEXT NOT NULL,
+                    published_at TEXT NOT NULL,
+                    surface_summary TEXT NOT NULL,
+                    hidden_context TEXT NOT NULL,
+                    is_example INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS situation_qa (
+                    qa_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    source_mode TEXT NOT NULL DEFAULT 'system',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+            row = conn.execute(
+                "SELECT singleton_id FROM situation_state WHERE singleton_id = 1"
+            ).fetchone()
+            if row is None:
+                now_str = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+                conn.execute(
+                    """
+                    INSERT INTO situation_state (
+                        singleton_id, symbol, timeframe,
+                        chart_weight, anomaly_weight, official_weight, intel_weight,
+                        executive_memo, last_refreshed_at
+                    ) VALUES (1, 'BTCUSDT', '1h', 25, 25, 30, 20, '', ?)
+                    """,
+                    (now_str,),
+                )
+
+            intel_count = conn.execute("SELECT COUNT(*) AS cnt FROM situation_intel").fetchone()
+            if intel_count is not None and int(intel_count["cnt"]) == 0:
+                for item in reversed(default_seed_situation_items()):
+                    self._insert_intel_row(conn, item)
+
+            qa_count = conn.execute("SELECT COUNT(*) AS cnt FROM situation_qa").fetchone()
+            if qa_count is not None and int(qa_count["cnt"]) == 0:
+                conn.execute(
+                    """
+                    INSERT INTO situation_qa (role, content, symbol, timeframe, source_mode, created_at)
+                    VALUES (?, ?, 'BTCUSDT', '1h', 'chief_of_staff', ?)
+                    """,
+                    (
+                        "assistant",
+                        "각하, 백악관 상황실 6개 전담 본부가 가동 중입니다. 현재 관제 종목의 차트 보조지표, 이상 매매 흔적, "
+                        "고위 공직자 발언 속뜻과 격리 첩보를 교차 대조해 두었으니 궁금하신 사안을 언제든 하문해 주십시오.",
+                        datetime.now(tz=UTC).strftime("%H:%M"),
+                    ),
+                )
+            conn.commit()
+
+    def _insert_intel_row(self, conn: sqlite3.Connection, item: SituationIntelItem) -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO situation_intel (
+                intel_id, item_type, domain, trust_tier, direction, impact_score,
+                speaker_name, speaker_role, source_name, published_at,
+                surface_summary, hidden_context, is_example
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item.intel_id,
+                item.item_type.value,
+                item.domain.value,
+                item.trust_tier.value,
+                item.direction.value,
+                int(item.impact_score),
+                item.speaker_name,
+                item.speaker_role,
+                item.source_name,
+                item.published_at,
+                item.surface_summary,
+                item.hidden_context,
+                1 if item.is_example else 0,
+            ),
+        )
+
+    def load_state(self) -> dict[str, object]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM situation_state WHERE singleton_id = 1").fetchone()
+            if row is None:
+                return {
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "weights": BriefingWeights(),
+                    "executive_memo": "",
+                    "last_refreshed_at": "",
+                }
+            weights = BriefingWeights(
+                chart=int(row["chart_weight"]),
+                anomaly=int(row["anomaly_weight"]),
+                official=int(row["official_weight"]),
+                intel=int(row["intel_weight"]),
+            )
+            return {
+                "symbol": str(row["symbol"]),
+                "timeframe": str(row["timeframe"]),
+                "weights": weights,
+                "executive_memo": str(row["executive_memo"]),
+                "last_refreshed_at": str(row["last_refreshed_at"]),
+            }
+
+    def save_context(self, symbol: str, timeframe: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE situation_state SET symbol = ?, timeframe = ? WHERE singleton_id = 1",
+                (symbol, timeframe),
+            )
+            conn.commit()
+
+    def save_weights(self, weights: BriefingWeights) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE situation_state
+                SET chart_weight = ?, anomaly_weight = ?, official_weight = ?, intel_weight = ?
+                WHERE singleton_id = 1
+                """,
+                (weights.chart, weights.anomaly, weights.official, weights.intel),
+            )
+            conn.commit()
+
+    def save_executive_memo(self, memo: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE situation_state SET executive_memo = ? WHERE singleton_id = 1",
+                (memo,),
+            )
+            conn.commit()
+
+    def touch_refreshed_at(self, timestamp_label: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE situation_state SET last_refreshed_at = ? WHERE singleton_id = 1",
+                (timestamp_label,),
+            )
+            conn.commit()
+
+    def list_intel(self, limit: int = 60) -> list[SituationIntelItem]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM situation_intel ORDER BY seq DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        items: list[SituationIntelItem] = []
+        for r in rows:
+            items.append(
+                SituationIntelItem(
+                    intel_id=str(r["intel_id"]),
+                    item_type=IntelType(str(r["item_type"])),
+                    domain=IntelDomain(str(r["domain"])),
+                    trust_tier=TrustTier(str(r["trust_tier"])),
+                    direction=ImpactDirection(str(r["direction"])),
+                    impact_score=int(r["impact_score"]),
+                    speaker_name=str(r["speaker_name"]),
+                    speaker_role=str(r["speaker_role"]),
+                    source_name=str(r["source_name"]),
+                    published_at=str(r["published_at"]),
+                    surface_summary=str(r["surface_summary"]),
+                    hidden_context=str(r["hidden_context"]),
+                    is_example=bool(int(r["is_example"])),
+                )
+            )
+        return items
+
+    def upsert_intel(self, item: SituationIntelItem) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM situation_intel WHERE intel_id = ?", (item.intel_id,))
+            self._insert_intel_row(conn, item)
+            conn.commit()
+
+    def upsert_many_intel(self, items: list[SituationIntelItem]) -> int:
+        if not items:
+            return 0
+        added = 0
+        with self._connect() as conn:
+            existing_summaries = {
+                str(r["surface_summary"]).strip().lower()
+                for r in conn.execute("SELECT surface_summary FROM situation_intel").fetchall()
+            }
+            for item in items:
+                key = item.surface_summary.strip().lower()
+                if key in existing_summaries:
+                    continue
+                self._insert_intel_row(conn, item)
+                existing_summaries.add(key)
+                added += 1
+            conn.commit()
+        return added
+
+    def delete_intel(self, intel_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM situation_intel WHERE intel_id = ?", (intel_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_qa(self, limit: int = 30) -> list[dict[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM (SELECT * FROM situation_qa ORDER BY qa_id DESC LIMIT ?) ORDER BY qa_id ASC",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": str(r["qa_id"]),
+                "role": str(r["role"]),
+                "content": str(r["content"]),
+                "symbol": str(r["symbol"]),
+                "timeframe": str(r["timeframe"]),
+                "source_mode": str(r["source_mode"]),
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+
+    def append_qa(
+        self,
+        *,
+        role: str,
+        content: str,
+        symbol: str,
+        timeframe: str,
+        source_mode: str = "chief_of_staff",
+    ) -> None:
+        now_label = datetime.now(tz=UTC).strftime("%H:%M")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO situation_qa (role, content, symbol, timeframe, source_mode, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (role, content, symbol, timeframe, source_mode, now_label),
+            )
+            conn.commit()

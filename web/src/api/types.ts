@@ -102,8 +102,12 @@ export interface CandleRow {
 export interface StrategyFieldSpec {
   key: string;
   label: string;
-  kind: "int" | "decimal" | "str";
   default: number | string;
+  help_text?: string;
+  integer?: boolean;
+  minimum?: number | string;
+  maximum?: number | string;
+  kind?: "int" | "decimal" | "str";
   min_value?: number | string;
   max_value?: number | string;
   step?: number | string;
@@ -276,4 +280,234 @@ export interface CockpitPayload {
   macro_pins: Array<Record<string, unknown>>;
   chart_frame: ChartFramePayload | null;
   live_trading_enabled: false;
+}
+
+export interface DashboardSnapshotPreview extends SnapshotChoice {
+  latest_close?: number;
+  change_pct?: number;
+  candles: RenderCandle[];
+}
+
+export interface DashboardPayload {
+  live_trading_enabled: false;
+  simulation_only: true;
+  snapshot_count: number;
+  active_snapshot: DashboardSnapshotPreview | null;
+  run_count: number;
+  latest_run: BacktestRunSummary | null;
+  recent_runs: BacktestRunSummary[];
+  latest_chart_frame: ChartFramePayload | null;
+  research: {
+    experiment_count: number;
+    fact_count: number;
+    rumor_count: number;
+    analyst_status_text: string;
+    active_forecast_id: string;
+  };
+  blind: {
+    started: boolean;
+    phase: string;
+    prediction_count: number;
+    scorecard: Record<string, unknown>;
+  };
+  paper: {
+    wallet: Record<string, unknown>;
+    health: Record<string, unknown>;
+    coordinator_mode: string;
+    emergency_stop_active: boolean;
+    emergency_status_text: string;
+    recent_decisions: Array<Record<string, unknown>>;
+    audit_count: number;
+  };
+  cockpit: {
+    summary: Record<string, unknown>;
+    recent_feeds: Array<Record<string, unknown>>;
+  };
+}
+
+export interface IndicatorPoint {
+  timestamp_ms: number;
+  value: number;
+}
+
+export interface Desk1TechnicalPayload {
+  latest_close: number;
+  price_change_pct: number;
+  sma_fast_period: number;
+  sma_slow_period: number;
+  sma_fast: number | null;
+  sma_slow: number | null;
+  rsi_14: number | null;
+  channel_upper: number | null;
+  channel_middle: number | null;
+  channel_lower: number | null;
+  channel_position_pct: number | null;
+  support_price: number;
+  resistance_price: number;
+  trend_label: string;
+  trend_detail: string;
+  rsi_label: string;
+  rsi_detail: string;
+  channel_label: string;
+  channel_detail: string;
+  summary_line: string;
+  technical_score: number;
+  sma_fast_points: IndicatorPoint[];
+  sma_slow_points: IndicatorPoint[];
+  channel_upper_points: IndicatorPoint[];
+  channel_lower_points: IndicatorPoint[];
+  rsi_points: IndicatorPoint[];
+}
+
+export interface SituationAnomalyEvent {
+  timestamp_ms: number;
+  iso_time: string;
+  kind: string;
+  kind_label: string;
+  severity: "관심" | "주의" | "경계" | string;
+  is_bullish_flow: boolean;
+  price: number;
+  volume_multiple: number;
+  price_change_pct: number;
+  explanation: string;
+}
+
+export interface Desk2AnomalyPayload {
+  alert_level: "평온" | "관심" | "주의" | "경계" | string;
+  flow_bias_label: string;
+  latest_volume_multiple: number;
+  recent_anomaly_count: number;
+  summary_line: string;
+  flow_score: number;
+  events: SituationAnomalyEvent[];
+}
+
+export interface SituationIntelItemPayload {
+  intel_id: string;
+  item_type: "official_remark" | "market_news" | "field_intel";
+  item_type_label: string;
+  domain: "liquidity" | "diplomacy" | "policy" | "market";
+  domain_label: string;
+  trust_tier: "tier1_official" | "tier2_credible" | "tier3_rumor";
+  trust_tier_label: string;
+  direction: "bullish" | "neutral" | "bearish";
+  direction_label: string;
+  impact_score: number;
+  speaker_name: string;
+  speaker_role: string;
+  source_name: string;
+  published_at: string;
+  surface_summary: string;
+  hidden_context: string;
+  is_example: boolean;
+  is_rumor: boolean;
+  cross_check_note: string;
+}
+
+export interface Desk5VerificationPayload {
+  pattern_code: string;
+  pattern_title: string;
+  alignment_status: string;
+  summary_verdict: string;
+  detail_explanation: string;
+  official_score: number;
+  intel_score: number;
+  verified_count: number;
+  official_count: number;
+  quarantined_rumor_count: number;
+  cross_adjustment: number;
+}
+
+export interface Desk6RedTeamPayload {
+  dissent_headline: string;
+  dissent_detail: string;
+  blind_spots: string[];
+  invalidation_price: number;
+  invalidation_rule: string;
+}
+
+export interface FutureScenarioPayload {
+  code: string;
+  title: string;
+  stance: "bullish" | "neutral" | "bearish";
+  probability_pct: number;
+  trigger_condition: string;
+  target_zone: string;
+  vip_action: string;
+  invalidation_line: string;
+}
+
+export interface BriefingWeightsPayload {
+  chart: number;
+  anomaly: number;
+  official: number;
+  intel: number;
+}
+
+export interface PresidentBriefPayload {
+  symbol: string;
+  timeframe: string;
+  posture_level: number;
+  posture_label: string;
+  posture_tag: string;
+  composite_score: number;
+  up_prob_pct: number;
+  flat_prob_pct: number;
+  down_prob_pct: number;
+  vip_summary: {
+    essence: string;
+    crosscheck: string;
+    directive: string;
+  };
+  desk1_technical: Desk1TechnicalPayload;
+  desk2_anomaly: Desk2AnomalyPayload;
+  desk3_official_remarks: SituationIntelItemPayload[];
+  desk4_all_intel: SituationIntelItemPayload[];
+  desk5_verification: Desk5VerificationPayload;
+  desk6_red_team: Desk6RedTeamPayload;
+  scenarios: FutureScenarioPayload[];
+  weights: BriefingWeightsPayload;
+}
+
+export interface SituationCandleBar {
+  timestamp_ms: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  bullish: boolean;
+  is_volume_spike: boolean;
+}
+
+export interface SituationQaMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  symbol: string;
+  timeframe: string;
+  source_mode: string;
+  created_at: string;
+}
+
+export interface SituationRoomPayload {
+  live_trading_enabled: false;
+  simulation_only: true;
+  symbol: string;
+  symbol_label: string;
+  supported_symbols: Array<{ value: string; label: string }>;
+  timeframe: string;
+  timeframe_label: string;
+  supported_timeframes: Array<{ value: string; label: string }>;
+  data_origin: string;
+  data_origin_label: string;
+  last_refreshed_at: string;
+  ai_enabled: boolean;
+  feed_warnings: string[];
+  brief: PresidentBriefPayload;
+  chart_series: {
+    candles: SituationCandleBar[];
+  };
+  executive_memo: string;
+  qa_messages: SituationQaMessage[];
 }

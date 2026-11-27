@@ -1,0 +1,332 @@
+"""Unit and API tests for the 6-Desk White House Situation Room (PDB) engine & routes."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cryptoquanttrading.adapters.ai.situation_ai import (
+    RETRYABLE_AI_ERROR_MESSAGE,
+    SituationGatewayAI,
+    strip_markdown_artifacts,
+)
+from cryptoquanttrading.config import AppConfig
+from cryptoquanttrading.core.research.situation_room import (
+    BriefingWeights,
+    ImpactDirection,
+    IntelDomain,
+    IntelType,
+    SituationIntelItem,
+    TrustTier,
+    analyze_desk1_technical,
+    analyze_desk2_anomalies,
+    compile_president_daily_brief,
+    decode_intel_heuristically,
+    run_desk5_cross_refinement,
+)
+from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
+from cryptoquanttrading.errors import DataSourceError, ValidationError
+from cryptoquanttrading.release.integrity_audit import audit_codebase_invariants
+from cryptoquanttrading.storage.situation_store import SituationRoomStore
+from cryptoquanttrading.ui.situation_vm import SituationRoomViewModel
+from cryptoquanttrading.web.app import create_app
+
+
+def _make_candles(
+    count: int = 40,
+    *,
+    trend_step: Decimal = Decimal("15"),
+    spike_idx: int | None = None,
+    spike_vol_mult: Decimal = Decimal("1"),
+    upper_wick_trap_at_end: bool = False,
+    lower_wick_absorb_at_end: bool = False,
+) -> list[Candle]:
+    market = Market(Exchange.BYBIT, MarketKind.SPOT, "BTCUSDT")
+    tf = Timeframe.HOUR_1
+    t0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    out: list[Candle] = []
+    cur = Decimal("90000")
+    for idx in range(count):
+        open_t = t0 + tf.duration * idx
+        open_p = cur
+        close_p = cur + trend_step
+        hi_p = max(open_p, close_p) + Decimal("40")
+        lo_p = min(open_p, close_p) - Decimal("40")
+        vol = Decimal("100")
+
+        if spike_idx is not None and idx == spike_idx:
+            vol = Decimal("100") * spike_vol_mult
+            close_p = open_p + Decimal("400")
+            hi_p = close_p + Decimal("50")
+
+        if upper_wick_trap_at_end and idx == count - 1:
+            close_p = open_p - Decimal("80")
+            hi_p = open_p + Decimal("900")
+            lo_p = close_p - Decimal("30")
+            vol = Decimal("260")
+
+        if lower_wick_absorb_at_end and idx == count - 1:
+            close_p = open_p + Decimal("90")
+            hi_p = close_p + Decimal("30")
+            lo_p = open_p - Decimal("950")
+            vol = Decimal("270")
+
+        out.append(
+            Candle(
+                market=market,
+                timeframe=tf,
+                open_time=open_t,
+                open=open_p,
+                high=hi_p,
+                low=lo_p,
+                close=close_p,
+                volume=vol,
+                available_at=open_t + tf.duration,
+            )
+        )
+        cur = close_p
+    return out
+
+
+def test_core_purity_and_no_live_order_invariants() -> None:
+    report = audit_codebase_invariants()
+    assert report.passed, f"AST invariant violation: {report.findings}"
+
+
+def test_desk1_and_desk2_calm_vs_anomaly_point_in_time() -> None:
+    calm_candles = _make_candles(36, trend_step=Decimal("10"))
+    d1 = analyze_desk1_technical(calm_candles)
+    d2_calm = analyze_desk2_anomalies(calm_candles)
+    assert d1.sma_fast is not None and d1.sma_slow is not None
+    assert "상승" in d1.trend_label
+    assert d2_calm.alert_level == "평온"
+
+    # Point-in-time check: future volume explosion at bar 35 must NOT change anomalies up to bar 30
+    spiked = _make_candles(36, trend_step=Decimal("10"), spike_idx=35, spike_vol_mult=Decimal("3.4"))
+    d2_spiked_full = analyze_desk2_anomalies(spiked)
+    assert d2_spiked_full.alert_level == "경계"
+    assert any(e.kind == "volume_explosion" for e in d2_spiked_full.events)
+
+    d2_prefix_calm = analyze_desk2_anomalies(calm_candles[:31])
+    d2_prefix_spiked = analyze_desk2_anomalies(spiked[:31])
+    assert d2_prefix_calm == d2_prefix_spiked
+
+
+def test_desk5_cross_refinement_matrix_patterns() -> None:
+    bull_official = SituationIntelItem(
+        intel_id="off_1",
+        item_type=IntelType.OFFICIAL_REMARK,
+        domain=IntelDomain.LIQUIDITY,
+        trust_tier=TrustTier.TIER1_OFFICIAL,
+        direction=ImpactDirection.BULLISH,
+        impact_score=80,
+        speaker_name="미 연준 의장",
+        speaker_role="공식 연설",
+        source_name="Fed",
+        published_at="2026-11-27",
+        surface_summary="금리 인하 및 유동성 완화 시사",
+        hidden_context="하방 지지 강화 의도",
+    )
+    rumor_bear = SituationIntelItem(
+        intel_id="rum_1",
+        item_type=IntelType.FIELD_INTEL,
+        domain=IntelDomain.DIPLOMACY,
+        trust_tier=TrustTier.TIER3_RUMOR,
+        direction=ImpactDirection.BEARISH,
+        impact_score=90,
+        speaker_name="익명",
+        speaker_role="루머",
+        source_name="익명 채널",
+        published_at="2026-11-27",
+        surface_summary="미확인 지정학 충돌 소문",
+        hidden_context="미확인 첩보",
+    )
+
+    # 1) Distribution trap: bullish official remarks + upper wick distribution / high RSI
+    trap_candles = _make_candles(36, trend_step=Decimal("35"), upper_wick_trap_at_end=True)
+    d1_trap = analyze_desk1_technical(trap_candles)
+    d2_trap = analyze_desk2_anomalies(trap_candles)
+    c5_trap = run_desk5_cross_refinement(d1_trap, d2_trap, [bull_official, rumor_bear])
+    assert c5_trap.pattern_code == "DISTRIBUTION_TRAP"
+    assert c5_trap.quarantined_rumor_count == 1
+    assert c5_trap.cross_adjustment < Decimal("0")
+
+    # 2) Absorption under fear: bearish rumor + lower wick buy absorption
+    fear_candles = _make_candles(36, trend_step=Decimal("-20"), lower_wick_absorb_at_end=True)
+    d1_fear = analyze_desk1_technical(fear_candles)
+    d2_fear = analyze_desk2_anomalies(fear_candles)
+    c5_fear = run_desk5_cross_refinement(d1_fear, d2_fear, [rumor_bear])
+    assert c5_fear.pattern_code == "ABSORPTION_UNDER_FEAR"
+    assert c5_fear.cross_adjustment > Decimal("0")
+
+
+def test_pdb_probabilities_weights_and_heuristic_decoder() -> None:
+    with pytest.raises(ValidationError):
+        BriefingWeights(chart=40, anomaly=40, official=10, intel=5)
+
+    item = decode_intel_heuristically(
+        "익명 카더라 소식통에 따르면 긴급 규제 루머가 돌고 있음",
+        intel_id="u1",
+        published_at="2026-11-27",
+        item_type=IntelType.OFFICIAL_REMARK,
+    )
+    assert item.trust_tier is TrustTier.TIER3_RUMOR
+
+    candles = _make_candles(40, trend_step=Decimal("20"), spike_idx=38, spike_vol_mult=Decimal("2.5"))
+    pdb = compile_president_daily_brief(
+        symbol="BTCUSDT",
+        timeframe="1h",
+        candles=candles,
+        items=[item],
+        weights=BriefingWeights(chart=30, anomaly=30, official=25, intel=15),
+    )
+    assert pdb.up_prob_pct + pdb.flat_prob_pct + pdb.down_prob_pct == 100
+    assert 1 <= pdb.posture_level <= 5
+    assert len(pdb.scenarios) == 3
+    assert pdb.desk6.invalidation_price > Decimal("0")
+
+
+def test_gateway_ai_markdown_stripping_and_error_contract() -> None:
+    assert strip_markdown_artifacts("### **결론 요약**\n- 첫째 문장입니다.\n- `강조` 표현") == (
+        "결론 요약 첫째 문장입니다. 강조 표현"
+    )
+
+    def _mock_ok(url: str, headers: dict[str, str], body: bytes, timeout: float) -> dict[str, object]:
+        assert url.endswith("/chat/completions")
+        assert headers["Authorization"] == "Bearer test-secret"
+        req_json = json.loads(body.decode("utf-8"))
+        if req_json.get("response_format") == {"type": "json_object"}:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "domain": "liquidity",
+                                    "trust_tier": "tier1_official",
+                                    "direction": "bullish",
+                                    "impact_score": 82,
+                                    "speaker_name": "미 재무장관",
+                                    "speaker_role": "공식 브리핑",
+                                    "surface_summary": "**국채 발행 속도 조절** 시사",
+                                    "hidden_context": "시장 금리 안정을 통해 유동성 경색을 막겠다는 뜻입니다.",
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        return {"choices": [{"message": {"content": "**종합 보고**: 상승 우위이나 지지선 이탈을 경계하세요."}}]}
+
+    ai = SituationGatewayAI(
+        api_key="test-secret",
+        api_base="https://gateway.example/v1",
+        transport=_mock_ok,
+    )
+    decoded, mode = ai.decode_intel(
+        "국채 장기물 발행 물량을 조절하겠다",
+        intel_id="ai_1",
+        published_at="2026-11-27",
+        item_type=IntelType.OFFICIAL_REMARK,
+    )
+    assert mode == "baze_ai"
+    assert "**" not in decoded.surface_summary
+    assert decoded.trust_tier is TrustTier.TIER1_OFFICIAL
+
+    def _mock_fail(url: str, headers: dict[str, str], body: bytes, timeout: float) -> dict[str, object]:
+        raise DataSourceError(RETRYABLE_AI_ERROR_MESSAGE)
+
+    ai_bad = SituationGatewayAI(
+        api_key="test-secret",
+        api_base="https://gateway.example/v1",
+        transport=_mock_fail,
+    )
+    with pytest.raises(DataSourceError, match="AI 요청을 완료하지 못했어요"):
+        ai_bad.decode_intel("테스트 문장", intel_id="ai_2", published_at="2026-11-27")
+
+
+def test_situation_api_endpoints_and_persistence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BAZE_API_KEY", raising=False)
+    monkeypatch.delenv("BAZE_API_BASE", raising=False)
+
+    data_dir = tmp_path / "sit_api"
+    cfg = AppConfig.from_env({"CQT_DATA_DIR": str(data_dir)})
+    app = create_app(config=cfg, allow_test_host=True)
+
+    with TestClient(app) as client:
+        r0 = client.get("/api/situation")
+        assert r0.status_code == 200
+        body0 = r0.json()
+        assert body0["live_trading_enabled"] is False
+        assert body0["symbol"] == "BTCUSDT"
+        assert len(body0["brief"]["scenarios"]) == 3
+        assert len(body0["brief"]["desk4_all_intel"]) >= 4
+
+        # Switch context to ETHUSDT 4h
+        r_ctx = client.put("/api/situation/context", json={"symbol": "ETHUSDT", "timeframe": "4h"})
+        assert r_ctx.status_code == 200
+        assert r_ctx.json()["symbol"] == "ETHUSDT"
+        assert r_ctx.json()["timeframe"] == "4h"
+
+        # Adjust weights
+        r_w = client.put(
+            "/api/situation/weights",
+            json={"chart": 35, "anomaly": 25, "official": 25, "intel": 15},
+        )
+        assert r_w.status_code == 200
+        assert r_w.json()["brief"]["weights"]["chart"] == 35
+
+        # Submit new official remark & rumor
+        r_intel = client.post(
+            "/api/situation/intel",
+            json={
+                "raw_text": "연준 의장이 금리 인하 여지를 공식 확인하며 유동성 완화를 시사함",
+                "item_type": "official_remark",
+                "speaker_name": "제롬 파월",
+                "speaker_role": "미 연준 의장",
+                "source_name": "FOMC 기자회견",
+                "use_ai": False,
+            },
+        )
+        assert r_intel.status_code == 200
+        intel_list = r_intel.json()["brief"]["desk4_all_intel"]
+        assert any("제롬 파월" in it["speaker_name"] for it in intel_list)
+
+        # Ask Chief of Staff
+        r_ask = client.post(
+            "/api/situation/ask",
+            json={"question": "방금 접수된 연준 발언과 이상 매매를 합치면 내일 장은 어때?"},
+        )
+        assert r_ask.status_code == 200
+        qa = r_ask.json()["qa_messages"]
+        assert any("내일 장은 어때?" in m["content"] for m in qa)
+        assert qa[-1]["role"] == "assistant"
+
+        # Trigger refresh background task
+        app.state.session.situation_vm._candle_fetcher = lambda sym, tf: _make_candles(48)
+        app.state.session.situation_vm._collector._http_get = lambda url, t: "<rss><channel></channel></rss>"
+        r_ref = client.post("/api/situation/refresh")
+        assert r_ref.status_code == 202
+        tid = r_ref.json()["task"]["task_id"]
+        for _ in range(50):
+            st = client.get(f"/api/tasks/{tid}").json()["status"]
+            if st in {"succeeded", "failed"}:
+                assert st == "succeeded"
+                break
+            time.sleep(0.03)
+
+    # Re-open store & VM from disk to verify persistence across restarts
+    reloaded_store = SituationRoomStore(data_dir)
+    saved = reloaded_store.load_state()
+    assert saved["symbol"] == "ETHUSDT"
+    assert saved["timeframe"] == "4h"
+    reloaded_vm = SituationRoomViewModel(data_dir, allow_live_market=False)
+    reloaded_payload = reloaded_vm.payload()
+    assert any("제롬 파월" in it["speaker_name"] for it in reloaded_payload["brief"]["desk4_all_intel"])
+    assert any("내일 장은 어때?" in m["content"] for m in reloaded_payload["qa_messages"])

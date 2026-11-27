@@ -27,6 +27,11 @@ def app_info(session: SessionDep) -> dict[str, object]:
     return session.app_metadata()
 
 
+@router.get("/dashboard")
+def get_dashboard(session: SessionDep) -> dict[str, object]:
+    return session.dashboard_payload()
+
+
 @router.get("/settings")
 def get_settings(session: SessionDep) -> dict[str, object]:
     return session.settings_payload()

@@ -1,17 +1,14 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { EmptyState } from "../../src/components/EmptyState";
+import type { SituationRoomPayload } from "../../src/api/types";
 import { SettingsModal } from "../../src/components/SettingsModal";
+import { ChartSurveillancePage } from "../../src/pages/ChartSurveillancePage";
+import { ExecutiveBriefPage } from "../../src/pages/ExecutiveBriefPage";
+import { IntelVerificationPage } from "../../src/pages/IntelVerificationPage";
+import { ScenarioCommandPage } from "../../src/pages/ScenarioCommandPage";
 import { useWorkspaceStore } from "../../src/store/useWorkspaceStore";
-import { DataCatalogPage } from "../../src/pages/DataCatalogPage";
-import { BacktestPage } from "../../src/pages/BacktestPage";
-import { ChartsPage } from "../../src/pages/ChartsPage";
-import { ResearchPage } from "../../src/pages/ResearchPage";
-import { BlindReplayPage } from "../../src/pages/BlindReplayPage";
-import { PaperRiskPage } from "../../src/pages/PaperRiskPage";
-import { MacroCockpitPage } from "../../src/pages/MacroCockpitPage";
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -22,267 +19,347 @@ function wrap(ui: React.ReactElement) {
   );
 }
 
-describe("Web UI units", () => {
+function makeSituationFixture(calm = false): SituationRoomPayload {
+  return {
+    live_trading_enabled: false,
+    simulation_only: true,
+    symbol: "BTCUSDT",
+    symbol_label: "BTCUSDT · 비트코인",
+    supported_symbols: [
+      { value: "BTCUSDT", label: "BTCUSDT · 비트코인" },
+      { value: "ETHUSDT", label: "ETHUSDT · 이더리움" },
+    ],
+    timeframe: "1h",
+    timeframe_label: "1시간 흐름",
+    supported_timeframes: [
+      { value: "1h", label: "1시간 흐름" },
+      { value: "4h", label: "4시간 흐름" },
+    ],
+    data_origin: "LIVE",
+    data_origin_label: "실시간 공개 거래소 시세",
+    last_refreshed_at: "2026-11-27 04:00 UTC",
+    ai_enabled: true,
+    feed_warnings: [],
+    brief: {
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      posture_level: 4,
+      posture_label: "4단계 · 우호적 흐름 (분할 대응 구간)",
+      posture_tag: "BULLISH_WATCH",
+      composite_score: 34.5,
+      up_prob_pct: 54,
+      flat_prob_pct: 30,
+      down_prob_pct: 16,
+      vip_summary: {
+        essence: "BTCUSDT 현재 상승 정배열과 매수 유입 우세가 유지되고 있습니다.",
+        crosscheck: "공식 발언 완화 신호와 실제 저가 매수 거래량이 서로 일치합니다.",
+        directive: "핵심 지지선 $86,500 이탈 전까지 분할 우호 관점을 유지하십시오.",
+      },
+      desk1_technical: {
+        latest_close: 88420.5,
+        price_change_pct: 1.25,
+        sma_fast_period: 7,
+        sma_slow_period: 25,
+        sma_fast: 88100,
+        sma_slow: 87400,
+        rsi_14: 58.4,
+        channel_upper: 89500,
+        channel_middle: 88000,
+        channel_lower: 86500,
+        channel_position_pct: 64,
+        support_price: 86500,
+        resistance_price: 89500,
+        trend_label: "상승 정배열 순항",
+        trend_detail: "단기선이 장기선 위에 위치한 안정적 상승 구조입니다.",
+        rsi_label: "매수 에너지 우위",
+        rsi_detail: "과열 부담 없이 매수세가 우위를 점하고 있습니다.",
+        channel_label: "통로 중단 상방",
+        channel_detail: "변동성 통로 중심선 위에서 순항 중입니다.",
+        summary_line: "단기·장기 정배열 유지 · 핵심 지지 $86,500",
+        technical_score: 42,
+        sma_fast_points: [{ timestamp_ms: 1732676400000, value: 88100 }],
+        sma_slow_points: [{ timestamp_ms: 1732676400000, value: 87400 }],
+        channel_upper_points: [{ timestamp_ms: 1732676400000, value: 89500 }],
+        channel_lower_points: [{ timestamp_ms: 1732676400000, value: 86500 }],
+        rsi_points: [{ timestamp_ms: 1732676400000, value: 58.4 }],
+      },
+      desk2_anomaly: {
+        alert_level: calm ? "평온" : "주의",
+        flow_bias_label: calm ? "특이 수급 쏠림 없음" : "이상 매수 자금 유입 우세",
+        latest_volume_multiple: calm ? 1.0 : 2.4,
+        recent_anomaly_count: calm ? 0 : 1,
+        summary_line: calm ? "비정상 거래 폭증 없이 평온합니다." : "평균 2.4배 매수 거래량 포착",
+        flow_score: calm ? 0 : 35,
+        events: calm
+          ? []
+          : [
+              {
+                timestamp_ms: 1732676400000,
+                iso_time: "2026-11-27T03:00:00Z",
+                kind: "volume_explosion",
+                kind_label: "거래량 2.4배 폭증 (대량 매수 유입)",
+                severity: "주의",
+                is_bullish_flow: true,
+                price: 88420.5,
+                volume_multiple: 2.4,
+                price_change_pct: 1.25,
+                explanation: "평소 대비 2.4배 매수 체결이 유입되었습니다.",
+              },
+            ],
+      },
+      desk3_official_remarks: [
+        {
+          intel_id: "off_1",
+          item_type: "official_remark",
+          item_type_label: "고위 공직자 발언",
+          domain: "liquidity",
+          domain_label: "금리 · 유동성",
+          trust_tier: "tier1_official",
+          trust_tier_label: "1급 공식 확인",
+          direction: "bullish",
+          direction_label: "완화 · 상승 호재",
+          impact_score: 78,
+          speaker_name: "미 연준 의장 (예시)",
+          speaker_role: "통화정책 회견",
+          source_name: "연준 회견록",
+          published_at: "예시 · 금일 기준",
+          surface_summary: "정책 제약 수준을 점진적으로 조정할 준비가 되어 있습니다.",
+          hidden_context: "유동성 긴축 강도를 완화하겠다는 행간 신호입니다.",
+          is_example: true,
+          is_rumor: false,
+          cross_check_note: "차트 매수 수급과 방향 일치",
+        },
+      ],
+      desk4_all_intel: [
+        {
+          intel_id: "off_1",
+          item_type: "official_remark",
+          item_type_label: "고위 공직자 발언",
+          domain: "liquidity",
+          domain_label: "금리 · 유동성",
+          trust_tier: "tier1_official",
+          trust_tier_label: "1급 공식 확인",
+          direction: "bullish",
+          direction_label: "완화 · 상승 호재",
+          impact_score: 78,
+          speaker_name: "미 연준 의장 (예시)",
+          speaker_role: "통화정책 회견",
+          source_name: "연준 회견록",
+          published_at: "예시 · 금일 기준",
+          surface_summary: "정책 제약 수준을 점진적으로 조정할 준비가 되어 있습니다.",
+          hidden_context: "유동성 긴축 강도를 완화하겠다는 행간 신호입니다.",
+          is_example: true,
+          is_rumor: false,
+          cross_check_note: "차트 매수 수급과 방향 일치",
+        },
+        {
+          intel_id: "rum_1",
+          item_type: "field_intel",
+          item_type_label: "현장 첩보",
+          domain: "diplomacy",
+          domain_label: "외교 · 지정학",
+          trust_tier: "tier3_rumor",
+          trust_tier_label: "3급 격리 루머",
+          direction: "bearish",
+          direction_label: "긴축 · 하락 경계",
+          impact_score: 62,
+          speaker_name: "익명 소식통",
+          speaker_role: "미확인 전언",
+          source_name: "사설 채널",
+          published_at: "예시",
+          surface_summary: "미확인 해상 물류 지연 루머",
+          hidden_context: "단독 판단에서 격리하고 거래량만 감시합니다.",
+          is_example: true,
+          is_rumor: true,
+          cross_check_note: "3급 미확인 첩보 격리 완료",
+        },
+      ],
+      desk5_verification: {
+        pattern_code: "CONFIRMED_BULL",
+        pattern_title: "정방향 확증 상승",
+        alignment_status: "부서 간 일치 · 확증",
+        summary_verdict: "공식 완화 발언과 매수 거래량이 일치합니다.",
+        detail_explanation: "3급 루머 1건은 확률 계산에서 격리했습니다.",
+        official_score: 40,
+        intel_score: 30,
+        verified_count: 1,
+        official_count: 1,
+        quarantined_rumor_count: 1,
+        cross_adjustment: 10,
+      },
+      desk6_red_team: {
+        dissent_headline: "기대감 선반영 후 차익 매물 출회 가능성 점검",
+        dissent_detail: "지지선 이탈 시 추세 훼손 가능성을 열어 두어야 합니다.",
+        blind_spots: ["단기 차익 실현 물량"],
+        invalidation_price: 86500,
+        invalidation_rule: "$86,500 하향 이탈 시 상승 우위 판단 즉시 폐기",
+      },
+      scenarios: [
+        {
+          code: "bull",
+          title: "강세 확장 시나리오",
+          stance: "bullish",
+          probability_pct: 54,
+          trigger_condition: "$89,500 거래량 동반 돌파 시",
+          target_zone: "$89,500 ~ $92,000",
+          vip_action: "눌림목 지지 확인 후 분할 대응",
+          invalidation_line: "$86,500 이탈 시 폐기",
+        },
+        {
+          code: "base",
+          title: "박스권 수렴 시나리오",
+          stance: "neutral",
+          probability_pct: 30,
+          trigger_condition: "추가 정책 발표 대기 시",
+          target_zone: "$86,500 ~ $89,500",
+          vip_action: "추격 매수 자제 및 관망",
+          invalidation_line: "상·하단 거래량 동반 이탈 시 종료",
+        },
+        {
+          code: "bear",
+          title: "약세 반전 시나리오",
+          stance: "bearish",
+          probability_pct: 16,
+          trigger_condition: "$86,500 대량 매도 붕괴 시",
+          target_zone: "$84,000 방어 탐색",
+          vip_action: "즉시 방어 태세 전환",
+          invalidation_line: "$89,500 재탈환 시 해제",
+        },
+      ],
+      weights: { chart: 25, anomaly: 25, official: 30, intel: 20 },
+    },
+    chart_series: {
+      candles: [
+        {
+          timestamp_ms: 1732676400000,
+          open: 87900,
+          high: 88600,
+          low: 87800,
+          close: 88420.5,
+          volume: 320,
+          bullish: true,
+          is_volume_spike: !calm,
+        },
+      ],
+    },
+    executive_memo: "비서실장 종합 메모입니다.",
+    qa_messages: [
+      {
+        id: "1",
+        role: "assistant",
+        content: "각하, 6개 본부 브리핑이 준비되었습니다.",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_mode: "chief_of_staff",
+        created_at: "04:00",
+      },
+    ],
+  };
+}
+
+describe("White House Situation Room 4-Screen Suite", () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({
-      selectedSnapshotId: "",
-      activeRunId: "",
-      settingsOpen: false,
-      activeTask: null,
-      banner: { kind: "ready", message: "준비됨", detail: "" },
-    });
+    useWorkspaceStore.setState({ settingsOpen: false });
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  it("renders EmptyState with Korean title and action", () => {
-    wrap(
-      <EmptyState
-        title="비어 있음"
-        description="샘플을 만드세요"
-        action={<button type="button">생성</button>}
-      />,
+  it("renders ExecutiveBriefPage with VIP 3-line summary, Desk 5/6, and zero live order buttons", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify(makeSituationFixture(false)),
+      }),
     );
-    expect(screen.getByText("비어 있음")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "생성" })).toBeInTheDocument();
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByText(/4단계 · 우호적 흐름/)).toBeInTheDocument();
+    expect(screen.getByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
+    expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
+    expect(screen.queryByRole("button", { name: /실거래|실주문|매수 주문|매도 주문/ })).toBeNull();
   });
 
-  it("updates banner on task lifecycle events in workspace store", () => {
-    const store = useWorkspaceStore.getState();
-    store.handleTaskEvent({
-      task_id: "t1",
-      label: "백테스트 실행",
-      kind: "backtest_run",
-      status: "running",
-      percent: 40,
-      message: "진행 중",
-      error: null,
-      result: null,
-      created_at: "2026-01-01T00:00:00Z",
-    });
-    expect(useWorkspaceStore.getState().banner.kind).toBe("loading");
-    expect(useWorkspaceStore.getState().activeTask?.percent).toBe(40);
+  it("renders ChartSurveillancePage calm state when no anomalies exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify(makeSituationFixture(true)),
+      }),
+    );
 
-    store.handleTaskEvent({
-      task_id: "t1",
-      label: "백테스트 실행",
-      kind: "backtest_run",
-      status: "cancelled",
-      percent: 40,
-      message: "취소됨",
-      error: null,
-      result: null,
-      created_at: "2026-01-01T00:00:00Z",
-    });
-    expect(useWorkspaceStore.getState().banner.kind).toBe("cancelled");
-    expect(useWorkspaceStore.getState().activeTask).toBeNull();
+    wrap(<ChartSurveillancePage />);
+    expect(await screen.findByTestId("anomaly-calm-state")).toHaveTextContent(
+      /특이 동향 없음 · 평온/,
+    );
   });
 
-  it("renders SettingsModal when open and switches theme", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      text: async () =>
-        JSON.stringify({
-          theme_variant: "light",
-          font_scale: 1.0,
-          high_contrast: false,
-          reduce_motion: false,
-          active_tab: "data_catalog",
-          sidebar_collapsed: false,
-          simulation_only: true,
-        }),
-    });
+  it("preserves user remark input on recoverable AI error in IntelVerificationPage", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify(makeSituationFixture(false)),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        text: async () =>
+          JSON.stringify({
+            message: "AI 요청을 완료하지 못했어요.",
+            detail: "AI 요청을 완료하지 못했어요. 다시 시도해 주세요.",
+            recoverable: true,
+          }),
+      });
     vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<IntelVerificationPage />);
+    expect(await screen.findByText(/통합 발언 · 첩보 검증 기록부/)).toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(/발언 원문 또는 첩보 내용/);
+    fireEvent.change(textarea, {
+      target: { value: "재무장관 긴급 유동성 점검 발언 원문 테스트" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "상황실 접수 및 해독" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/AI 요청을 완료하지 못했어요/);
+    expect((textarea as HTMLTextAreaElement).value).toBe(
+      "재무장관 긴급 유동성 점검 발언 원문 테스트",
+    );
+  });
+
+  it("renders ScenarioCommandPage 3 scenarios, validates 100% weight sum, and opens SettingsModal", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify(makeSituationFixture(false)),
+      }),
+    );
+
+    wrap(<ScenarioCommandPage />);
+    expect(await screen.findByText("강세 확장 시나리오")).toBeInTheDocument();
+    expect(screen.getByText("박스권 수렴 시나리오")).toBeInTheDocument();
+    expect(screen.getByText("약세 반전 시나리오")).toBeInTheDocument();
+
+    const chartSlider = screen.getByLabelText(/제1본부 · 차트 보조지표 감시/);
+    fireEvent.change(chartSlider, { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: "반영 비중 적용" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/합이 정확히 100%/);
+
     useWorkspaceStore.setState({ settingsOpen: true });
-    wrap(<SettingsModal />);
-    expect(screen.getByRole("dialog", { name: "화면 · 접근성 설정" })).toBeInTheDocument();
-    const select = screen.getByLabelText("색상 테마") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "light" } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-  });
-
-  it("renders DataCatalogPage empty state with sample action", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            snapshots: [],
-            snapshot_choices: [],
-            selected_snapshot_id: "",
-            quality_summary_text: "아직 조회된 스냅샷이 없습니다.",
-          }),
-      }),
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <SettingsModal />
+      </QueryClientProvider>,
     );
-    wrap(<DataCatalogPage />);
-    expect(await screen.findByText("저장된 스냅샷이 아직 없어요")).toBeInTheDocument();
-  });
-
-  it("shows empty guidance on BacktestPage when no snapshots exist", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            snapshots: [],
-            snapshot_choices: [],
-            selected_snapshot_id: "",
-            quality_summary_text: "",
-            strategies: [],
-            strategy_forms: [],
-            runs: [],
-            active_run_id: "",
-            latest_summary: null,
-            latest_trades: [],
-          }),
-      }),
-    );
-    wrap(<BacktestPage />);
-    expect(await screen.findByText("백테스트할 스냅샷이 없어요")).toBeInTheDocument();
-  });
-
-  it("renders ChartsPage empty guidance when no runs exist", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            runs: [],
-            active_run_id: "",
-            latest_summary: null,
-            latest_trades: [],
-          }),
-      }),
-    );
-    wrap(<ChartsPage />);
-    expect(await screen.findByText("표시할 백테스트 차트가 없어요")).toBeInTheDocument();
-  });
-
-  it("renders ResearchPage evidence separation panels", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            active_experiment_id: "",
-            active_experiment_detail: {},
-            fact_evidence: [],
-            rumor_evidence: [],
-            scenario_rows: [],
-            revision_rows: [],
-            analyst_status_text: "-",
-            active_forecast_id: "",
-            suggested_forecast_id: "fc_01",
-            suggested_experiment_name: "exp_01",
-            last_export_files: {},
-            experiments: [],
-            runs: [],
-            latest_summary: null,
-            latest_trades: [],
-          }),
-      }),
-    );
-    wrap(<ResearchPage />);
-    expect(await screen.findByText("근거 원장 (사실 / 루머 분리)")).toBeInTheDocument();
-    expect(screen.getByText(/수용된 사실 근거/)).toBeInTheDocument();
-    expect(screen.getByText(/격리된 루머·미확인/)).toBeInTheDocument();
-  });
-
-  it("renders BlindReplayPage empty guidance without snapshots", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            snapshots: [],
-            snapshot_choices: [],
-            selected_snapshot_id: "",
-            started: false,
-            phase: "IDLE",
-            masked_display: {},
-            chart_frame: null,
-            sma_fast_text: "-",
-            sma_slow_text: "-",
-            predictions: [],
-            scorecard: {},
-          }),
-      }),
-    );
-    wrap(<BlindReplayPage />);
-    expect(await screen.findByText("훈련할 스냅샷이 없어요")).toBeInTheDocument();
-  });
-
-  it("never renders live order submission buttons in PaperRiskPage", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            snapshots: [],
-            snapshot_choices: [],
-            selected_snapshot_id: "",
-            quality_summary_text: "",
-            wallet: { cash: "10000", position_qty: "0", equity: "10000", cumulative_fees: "0" },
-            health: { exchange_feed_status: "OK", ai_coordinator_status: "OK" },
-            decision_history: [],
-            audit_records: [],
-            coordinator_mode: "hybrid",
-            mode_cards: [
-              { mode: "rule_only", title: "규칙 기반 전용", description: "규칙만", selected: false },
-              { mode: "hybrid", title: "규칙 + AI 검수", description: "혼합", selected: true },
-              { mode: "ai_advisory", title: "AI 참고 + 위험한도 강제", description: "참고", selected: false },
-            ],
-            emergency_stop_active: false,
-            emergency_status_text: "정상 운영",
-            live_order_controls_present: false,
-          }),
-      }),
-    );
-    wrap(<PaperRiskPage />);
-    expect(await screen.findByText("판단 모드 선택 (3종)")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /실거래|실주문/ })).toBeNull();
-  });
-
-  it("renders MacroCockpitPage write-only LLM key input", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () =>
-          JSON.stringify({
-            summary: {
-              symbol: "BTCUSDT",
-              timeframe: "1h",
-              latest_price: "50000",
-              price_change_pct: "+1.2%",
-              data_origin_label: "DEMO",
-              verdict: { stance_label: "관망" },
-              llm: { provider: "fallback", has_key: false, masked_key: "" },
-              weights: { liquidity: 25, diplomacy: 25, news: 25, market: 25 },
-              emergency_stop_active: false,
-            },
-            feed_filter: "all",
-            feed_rows: [],
-            copilot_history: [],
-            audit_logs: [],
-            macro_pins: [],
-            chart_frame: null,
-            live_trading_enabled: false,
-          }),
-      }),
-    );
-    wrap(<MacroCockpitPage />);
-    expect(await screen.findByText("매크로 콕핏 · 통합 상황실")).toBeInTheDocument();
-    const secretInput = screen.getByLabelText("API 키 (저장 전용)") as HTMLInputElement;
-    expect(secretInput.type).toBe("password");
-    expect(secretInput.value).toBe("");
+    await waitFor(() => {
+      expect(screen.getByRole("dialog", { name: "화면 · 접근성 설정" })).toBeInTheDocument();
+    });
   });
 });

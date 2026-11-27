@@ -20,6 +20,8 @@ function invalidateForTask(queryClient: ReturnType<typeof useQueryClient>, task:
     void queryClient.invalidateQueries({ queryKey: ["paper"] });
   } else if (kind.startsWith("cockpit_")) {
     void queryClient.invalidateQueries({ queryKey: ["cockpit"] });
+  } else if (kind.startsWith("situation_")) {
+    void queryClient.invalidateQueries({ queryKey: ["situation"] });
   }
 }
 

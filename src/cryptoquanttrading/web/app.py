@@ -23,6 +23,7 @@ from cryptoquanttrading.web.routers import (
     cockpit,
     paper,
     research,
+    situation,
     system,
     ws,
 )
@@ -55,6 +56,7 @@ def create_app(
         config=config,
         settings_store=settings_store,
         catalog_source_factory=catalog_source_factory,
+        allow_live_market=not allow_test_host,
     )
 
     @asynccontextmanager
@@ -99,6 +101,7 @@ def create_app(
     for router in (
         system.router,
         ws.router,
+        situation.router,
         catalog.router,
         backtest.router,
         charts.router,

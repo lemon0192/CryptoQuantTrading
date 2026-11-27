@@ -6,6 +6,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ThreeTierCharts } from "../components/FinancialCharts";
 import { NextStepButton } from "../components/NextStepButton";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
+import { formatUsdt, strategyTitle } from "../utils/labels";
 
 export function ChartsPage() {
   const activeRunId = useWorkspaceStore((s) => s.activeRunId);
@@ -16,6 +17,7 @@ export function ChartsPage() {
   const effectiveRunId = activeRunId || runsQuery.data?.active_run_id || runs[0]?.run_id || "";
 
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+  const [recentLimit, setRecentLimit] = useState<number | null>(null);
 
   useEffect(() => {
     if (runs.length > 0 && selectedCompareIds.length === 0) {
@@ -23,9 +25,16 @@ export function ChartsPage() {
     }
   }, [runs, selectedCompareIds.length]);
 
+  const activeRunMeta = runs.find((r) => r.run_id === effectiveRunId);
+  const totalBars = activeRunMeta?.candle_count ?? 0;
+  const windowArg =
+    recentLimit && totalBars > recentLimit
+      ? { start: totalBars - recentLimit, end: totalBars }
+      : undefined;
+
   const chartQuery = useQuery({
-    queryKey: ["charts", "run", effectiveRunId],
-    queryFn: () => api.getChartRun(effectiveRunId),
+    queryKey: ["charts", "run", effectiveRunId, recentLimit],
+    queryFn: () => api.getChartRun(effectiveRunId, 1200, windowArg),
     enabled: Boolean(effectiveRunId),
   });
 
@@ -45,7 +54,7 @@ export function ChartsPage() {
     return (
       <EmptyState
         title="표시할 백테스트 차트가 없어요"
-        description="먼저 ② 전략 백테스트 탭에서 백테스트를 1회 이상 실행하면 캔들, 자산 곡선, 낙폭 3단 차트가 열립니다."
+        description="먼저 ② 전략 테스트에서 한 번 이상 실행해 보세요. 가격 캔들과 매수·매도 위치, 자산 변화 그래프가 여기 나타납니다."
         action={<NextStepButton targetTabIndex={1} label="② 전략 백테스트로 이동" />}
       />
     );
@@ -56,31 +65,48 @@ export function ChartsPage() {
   const compareRows = compareQuery.data?.rows ?? [];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h1 className="panel-title">③ 차트 · 다중 실행 비교</h1>
+            <div className="step-kicker">3단계 · 눈으로 확인하고 나란히 비교하기</div>
+            <h1 className="page-title">③ 매매 타점 차트 · 전략 비교</h1>
             <p className="panel-subtitle">
-              캔들과 매매 타점, 자산 곡선, 낙폭을 3단 차트로 확인하고 여러 전략 실행을 공정하게 비교합니다.
+              전략이 어느 시점에 사고팔았는지 3단 그래프로 확인하고, 여러 전략의 수익률과 위험도를 같은 표에서 비교해 보세요.
             </p>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <label htmlFor="chart-run-select" style={{ fontSize: "0.84rem", fontWeight: 600 }}>
-              표시할 실행
+              보고 싶은 결과
             </label>
             <select
               id="chart-run-select"
-              className="select"
+              className="select input-auto"
               value={effectiveRunId}
               onChange={(e) => setActiveRunId(e.target.value)}
             >
               {runs.map((r) => (
                 <option key={r.run_id} value={r.run_id}>
-                  {r.run_id} ({r.strategy_id})
+                  {strategyTitle(r.strategy_id)} · {r.cumulative_return_pct} ({r.run_id})
                 </option>
               ))}
             </select>
+            <div className="seg-group" role="group" aria-label="차트 표시 구간">
+              {[
+                { label: "전체 기간", val: null },
+                { label: "최근 120봉", val: 120 },
+                { label: "최근 60봉", val: 60 },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`seg-btn ${recentLimit === p.val ? "active" : ""}`}
+                  onClick={() => setRecentLimit(p.val)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
             <NextStepButton targetTabIndex={3} label="다음 단계: ④ AI 리서치" />
           </div>
         </div>
@@ -88,25 +114,23 @@ export function ChartsPage() {
         {frame ? (
           <div className="kpi-grid">
             <div className="kpi-card">
-              <div className="kpi-label">최종 자산</div>
-              <div className="kpi-value">
-                {Number(frame.latest_equity_text).toLocaleString("ko-KR", {
-                  maximumFractionDigits: 2,
-                })}
-              </div>
+              <div className="kpi-label">테스트 종료 시 내 자산</div>
+              <div className="kpi-value">{formatUsdt(frame.latest_equity_text)}</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">누적 수익률</div>
+              <div className="kpi-label">총 수익률</div>
               <div className="kpi-value">{frame.cumulative_return_text}</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">최대 낙폭 (MDD)</div>
-              <div className="kpi-value">{frame.max_drawdown_text}</div>
+              <div className="kpi-label">최대 손실폭 (MDD)</div>
+              <div className="kpi-value" style={{ color: "var(--bear)" }}>
+                {frame.max_drawdown_text}
+              </div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">표시 구간</div>
+              <div className="kpi-label">화면에 보이는 봉 범위</div>
               <div className="kpi-value">
-                {frame.window_start}..{frame.window_end}/{frame.total_bars_available}
+                {frame.window_start}~{frame.window_end} / 총 {frame.total_bars_available}봉
               </div>
             </div>
           </div>
@@ -117,7 +141,10 @@ export function ChartsPage() {
 
       <section className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">다중 실행 성과 비교 ({compareRows.length})</h2>
+          <div>
+            <h2 className="panel-title">다중 실행 성과 비교 ({compareRows.length})</h2>
+            <p className="panel-subtitle">비교할 전략에 체크하고, 표의 줄을 클릭하면 위 3단 차트가 그 전략으로 바뀝니다.</p>
+          </div>
         </div>
 
         {warnings.length > 0 ? (
@@ -129,22 +156,27 @@ export function ChartsPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <AlertTriangle size={16} aria-hidden="true" />
               <div>
-                <strong>비교 공정성 경고:</strong>{" "}
-                <span>{warnings.join(" · ")}</span>
+                <strong>비교 주의사항:</strong>{" "}
+                <span>{warnings.join(" · ")} (같은 시세와 같은 시작 자금으로 돌려야 공정하게 비교할 수 있어요)</span>
               </div>
             </div>
           </div>
         ) : null}
 
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
           {runs.map((r) => (
-            <label key={r.run_id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.84rem" }}>
+            <label
+              key={r.run_id}
+              className="pill"
+              style={{ cursor: "pointer", padding: "4px 10px" }}
+            >
               <input
                 type="checkbox"
                 checked={selectedCompareIds.includes(r.run_id)}
                 onChange={() => toggleCompare(r.run_id)}
               />
-              <span className="num">{r.run_id}</span>
+              <span>{strategyTitle(r.strategy_id)}</span>
+              <span className="num muted">({r.run_id})</span>
             </label>
           ))}
         </div>
@@ -153,29 +185,41 @@ export function ChartsPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>실행 ID</th>
-                <th>전략</th>
-                <th>스냅샷</th>
-                <th>초기자본</th>
-                <th>최종자산</th>
-                <th>수익률</th>
-                <th>MDD</th>
-                <th>샤프</th>
+                <th>매매 전략</th>
+                <th>시작 자금</th>
+                <th>최종 자산</th>
+                <th>총 수익률</th>
+                <th>최대 손실폭</th>
+                <th>안정성(샤프)</th>
+                <th>실행 번호</th>
               </tr>
             </thead>
             <tbody>
-              {compareRows.map((row) => (
-                <tr key={row.run_id}>
-                  <td className="num">{row.run_id}</td>
-                  <td>{row.strategy_id}</td>
-                  <td className="num">{row.snapshot_id}</td>
-                  <td className="num">{row.initial_equity}</td>
-                  <td className="num">{Number(row.final_equity).toFixed(2)}</td>
-                  <td className="num">{row.cumulative_return_pct}</td>
-                  <td className="num">{row.max_drawdown_pct}</td>
-                  <td className="num">{row.sharpe_ratio}</td>
-                </tr>
-              ))}
+              {compareRows.map((row) => {
+                const isSelected = row.run_id === effectiveRunId;
+                return (
+                  <tr
+                    key={row.run_id}
+                    className={`selectable ${isSelected ? "selected-row" : ""}`}
+                    onClick={() => setActiveRunId(row.run_id)}
+                  >
+                    <td className="cell-nowrap" style={{ fontWeight: 600 }}>
+                      {strategyTitle(row.strategy_id)}
+                    </td>
+                    <td className="num cell-nowrap">{formatUsdt(row.initial_equity, 0)}</td>
+                    <td className="num cell-nowrap">{formatUsdt(row.final_equity)}</td>
+                    <td
+                      className="num cell-nowrap"
+                      style={{ color: Number(row.net_pnl) >= 0 ? "var(--bull)" : "var(--bear)" }}
+                    >
+                      {row.cumulative_return_pct}
+                    </td>
+                    <td className="num cell-nowrap">{row.max_drawdown_pct}</td>
+                    <td className="num cell-nowrap">{row.sharpe_ratio}</td>
+                    <td className="num muted cell-nowrap">{row.run_id}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
