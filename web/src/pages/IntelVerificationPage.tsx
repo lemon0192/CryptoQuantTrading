@@ -162,8 +162,12 @@ export function IntelVerificationPage() {
               <Landmark size={16} style={{ color: "var(--brass)" }} aria-hidden="true" />
               <h2 className="panel-title">신규 발언 · 현장 첩보 접수</h2>
             </div>
-            <span className="pill pill-muted">
-              {data.ai_enabled ? "AI 해독관 가동" : "규칙 해독 가동"}
+            <span className="pill pill-muted num">
+              {data.ai_enabled
+                ? data.ai_stats
+                  ? `AI 해독관 (${data.ai_stats.daily_used}/${data.ai_stats.daily_limit})`
+                  : "AI 해독관 가동"
+                : "규칙 해독 가동"}
             </span>
           </div>
 
@@ -360,6 +364,11 @@ export function IntelVerificationPage() {
                         <span className={directionPillClass(item.direction)}>
                           {item.direction_label} · 파급력 {item.impact_score}
                         </span>
+                        {item.decay_pct !== undefined && item.decay_pct < 100 ? (
+                          <span className="pill pill-muted num" title="시간 경과 반감기 반영 비율">
+                            반감기 {item.decay_pct}%
+                          </span>
+                        ) : null}
                         {item.is_example ? <span className="pill pill-muted">예시 사례</span> : null}
                       </div>
 

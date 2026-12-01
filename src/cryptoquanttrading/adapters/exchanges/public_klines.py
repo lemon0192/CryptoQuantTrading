@@ -97,14 +97,14 @@ def fetch_binance_vision_klines(
     return [by_time[t] for t in sorted(by_time)]
 
 
-def fetch_public_spot_candles(
+def fetch_public_spot_candles_with_status(
     symbol: str,
     timeframe: Timeframe,
     *,
     bars: int = 96,
     timeout: float = 4.0,
-) -> list[Candle]:
-    """Fetch public read-only spot candles trying Bybit first, then Binance Vision."""
+) -> tuple[list[Candle], str, datetime]:
+    """Fetch public read-only spot candles and report which venue responded."""
     now = datetime.now(tz=UTC)
     tf_sec = int(timeframe.duration.total_seconds())
     aligned_end = datetime.fromtimestamp((int(now.timestamp()) // tf_sec) * tf_sec, tz=UTC)
@@ -116,8 +116,26 @@ def fetch_public_spot_candles(
             bybit_market, timeframe, start, aligned_end
         )
         if len(batch.candles) >= 15:
-            return list(batch.candles)
+            return list(batch.candles), "bybit", now
     except Exception:
         pass
 
-    return fetch_binance_vision_klines(symbol, timeframe, limit=bars, timeout=timeout)
+    candles = fetch_binance_vision_klines(symbol, timeframe, limit=bars, timeout=timeout)
+    return candles, "binance_vision", now
+
+
+def fetch_public_spot_candles(
+    symbol: str,
+    timeframe: Timeframe,
+    *,
+    bars: int = 96,
+    timeout: float = 4.0,
+) -> list[Candle]:
+    """Fetch public read-only spot candles trying Bybit first, then Binance Vision."""
+    candles, _venue, _fetched_at = fetch_public_spot_candles_with_status(
+        symbol,
+        timeframe,
+        bars=bars,
+        timeout=timeout,
+    )
+    return candles

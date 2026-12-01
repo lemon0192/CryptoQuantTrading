@@ -1,9 +1,14 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Compass,
   FileCheck2,
+  History,
   Landmark,
   Radar,
   Scale,
@@ -20,6 +25,7 @@ import {
 } from "../utils/situationFormat";
 
 export function ExecutiveBriefPage() {
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const { data, isLoading, error } = useQuery({
     queryKey: ["situation"],
     queryFn: api.getSituation,
@@ -52,6 +58,46 @@ export function ExecutiveBriefPage() {
   const tone = postureToneClass(brief.posture_level);
   const topOfficial = brief.desk3_official_remarks[0];
   const changeSign = d1.price_change_pct >= 0 ? "+" : "";
+  const freshness = brief.freshness;
+  const watch = d6.invalidation_watch;
+  const consensus = data.timeframe_consensus;
+  const sourceStatuses = data.source_statuses ?? [];
+
+  const freshnessPillClass =
+    freshness?.level === "fresh"
+      ? "pill-bull"
+      : freshness?.level === "stale"
+        ? "pill-bear"
+        : "pill-warn";
+
+  const watchToneClass =
+    watch?.status === "breached"
+      ? "breached"
+      : watch?.status === "approaching"
+        ? "approaching"
+        : "safe";
+
+  const watchPillClass =
+    watch?.status === "breached"
+      ? "pill-bear"
+      : watch?.status === "approaching"
+        ? "pill-warn"
+        : "pill-bull";
+
+  const sourcePillClass = (st: string) => {
+    if (st === "ok" || st === "cached") return "pill-bull";
+    if (st === "fallback" || st === "seed") return "pill-warn";
+    return "pill-bear";
+  };
+
+  const sourceStateLabel = (st: string) => {
+    if (st === "ok") return "정상";
+    if (st === "cached") return "캐시";
+    if (st === "fallback") return "예비";
+    if (st === "seed") return "예시";
+    if (st === "circuit_open") return "차단";
+    return "지연";
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -86,6 +132,16 @@ export function ExecutiveBriefPage() {
               <span>{data.timeframe_label}</span>
               <span>·</span>
               <span className="pill pill-muted">{data.data_origin_label}</span>
+              {freshness ? (
+                <span
+                  className={`pill ${freshnessPillClass}`}
+                  title={freshness.notice}
+                  data-testid="data-freshness-badge"
+                >
+                  {freshness.label}
+                  {freshness.stale_minutes > 0 ? ` (${freshness.stale_minutes}분 경과)` : ""}
+                </span>
+              ) : null}
               {data.last_refreshed_at ? (
                 <span className="muted num">기준 시각 {data.last_refreshed_at}</span>
               ) : null}
@@ -129,6 +185,14 @@ export function ExecutiveBriefPage() {
           </div>
         </div>
 
+        {/* What changed since previous report */}
+        {data.brief_delta ? (
+          <div className="delta-strip" data-testid="brief-delta-line">
+            <History size={15} style={{ color: "var(--brass)", flexShrink: 0 }} aria-hidden="true" />
+            <span>{data.brief_delta}</span>
+          </div>
+        ) : null}
+
         {/* VIP 3-Line Sign-Off */}
         <div className="vip-lines-table" data-testid="vip-three-lines">
           <div className="vip-line-row">
@@ -164,6 +228,32 @@ export function ExecutiveBriefPage() {
             <div className="prob-seg-bear" style={{ width: `${brief.down_prob_pct}%` }} />
           </div>
         </div>
+
+        {/* Multi-Timeframe Directional Consensus */}
+        {consensus && consensus.votes.length > 0 ? (
+          <div className="consensus-strip" data-testid="timeframe-consensus">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.84rem", fontWeight: 700 }}>
+              <Activity size={15} style={{ color: "var(--accent)" }} aria-hidden="true" />
+              <span>{consensus.summary_line}</span>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {consensus.votes.map((v) => (
+                <span
+                  key={v.timeframe}
+                  className={`pill num ${
+                    v.stance === "bullish"
+                      ? "pill-bull"
+                      : v.stance === "bearish"
+                        ? "pill-bear"
+                        : "pill-muted"
+                  }`}
+                >
+                  {v.label} · {v.stance_label}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {/* Desk 5 Cross-Refinement & Desk 6 Red Team Mandatory Dissent */}
@@ -187,10 +277,41 @@ export function ExecutiveBriefPage() {
             {d5.detail_explanation}
           </p>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: "auto", paddingTop: 6 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: "auto", paddingTop: 6 }}>
             <span className="pill pill-brass num">검증 완료 근거 {d5.verified_count}건</span>
             <span className="pill pill-warn num">단독 판단 격리 루머 {d5.quarantined_rumor_count}건</span>
+            {d5.evidence_links && d5.evidence_links.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="toggle-evidence-btn"
+                aria-expanded={evidenceOpen}
+                onClick={() => setEvidenceOpen((prev) => !prev)}
+                style={{ marginLeft: "auto" }}
+              >
+                <span>판정 근거 {d5.evidence_links.length}건</span>
+                {evidenceOpen ? (
+                  <ChevronUp size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={14} aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
           </div>
+
+          {evidenceOpen && d5.evidence_links && d5.evidence_links.length > 0 ? (
+            <div className="evidence-trace-list" data-testid="evidence-trace-list">
+              {d5.evidence_links.map((ev) => (
+                <div key={ev.ref_id} className="evidence-trace-item">
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap", marginBottom: 3 }}>
+                    <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>{ev.title}</span>
+                    <span className={directionPillClass(ev.stance)}>{ev.category_label}</span>
+                  </div>
+                  <div className="secondary">{ev.reason}</div>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </article>
 
         <article className="verdict-panel redteam">
@@ -201,7 +322,13 @@ export function ExecutiveBriefPage() {
                 제6본부 · 레드팀 반대 심문 및 판단 폐기선
               </h2>
             </div>
-            <span className="pill pill-bear">확증편향 차단</span>
+            {watch ? (
+              <span className={`pill ${watchPillClass}`} data-testid="invalidation-watch-badge">
+                {watch.status_label}
+              </span>
+            ) : (
+              <span className="pill pill-bear">확증편향 차단</span>
+            )}
           </div>
 
           <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--text-primary)" }}>
@@ -209,13 +336,23 @@ export function ExecutiveBriefPage() {
           </div>
           <p className="desk-prose">{d6.dissent_detail}</p>
 
-          <div className="invalidation-callout" data-testid="redteam-invalidation">
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, marginBottom: 3 }}>
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span className="num">
-                판단 폐기 기준선: {formatUsdPrice(d6.invalidation_price)}
-              </span>
+          <div className={`invalidation-callout ${watchToneClass}`} data-testid="redteam-invalidation">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap", fontWeight: 700, marginBottom: 4 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span className="num">
+                  판단 폐기 기준선: {formatUsdPrice(d6.invalidation_price)}
+                </span>
+              </div>
+              {watch ? (
+                <span className="num" style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
+                  마감 종가 {formatUsdPrice(watch.checked_closed_close)} ({watch.checked_bar_time})
+                </span>
+              ) : null}
             </div>
+            {watch ? (
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>{watch.headline}</div>
+            ) : null}
             <div>{d6.invalidation_rule}</div>
           </div>
         </article>
@@ -341,6 +478,39 @@ export function ExecutiveBriefPage() {
           </article>
         </div>
       </section>
+
+      {/* External Sources & AI Quota Status Strip */}
+      {(sourceStatuses.length > 0 || data.ai_stats) ? (
+        <section
+          className="source-health-strip"
+          aria-label="외부 데이터 소스 및 AI 가동 상태"
+          data-testid="source-status-strip"
+        >
+          <span style={{ fontSize: "0.79rem", fontWeight: 700, color: "var(--text-muted)" }}>
+            외부 연결 상태
+          </span>
+          {sourceStatuses.map((src) => (
+            <span
+              key={`${src.kind}-${src.name}`}
+              className={`pill ${sourcePillClass(src.status)}`}
+              title={`${src.message} (최근 정상: ${src.last_ok_at})`}
+            >
+              {src.name} · {sourceStateLabel(src.status)}
+            </span>
+          ))}
+          {data.ai_stats ? (
+            <span
+              className={`pill num ${data.ai_stats.budget_exhausted ? "pill-warn" : "pill-muted"}`}
+              style={{ marginLeft: "auto" }}
+              title={`캐시 적중 ${data.ai_stats.cache_hits}회`}
+            >
+              {data.ai_stats.configured
+                ? `AI 일일 사용 ${data.ai_stats.daily_used}/${data.ai_stats.daily_limit}회`
+                : "규칙 엔진 전용 모드"}
+            </span>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -2,19 +2,21 @@
 
 Pure domain module (`core/`): zero network, database, file I/O, or web imports.
 Orchestrates:
-  - Desk 1: Technical & Chart Signals Desk (기술·차트 감시국)
+  - Desk 1: Technical & Chart Signals Desk (기술·차트 감시국) + Multi-Timeframe Consensus
   - Desk 2: Market Anomaly & Flow Desk (이상 매매·자금 추적국)
   - Desk 3: VIP Official Remarks & Policy Context Desk (고위 공직자·정책 해독국)
-  - Desk 4: Global News & Field Intel Desk (글로벌 뉴스·첩보 수집국)
-  - Desk 5: Counter-Rumor & Cross-Verification Gate (방첩·진위 검증실)
-  - Desk 6: Red Team / Devil's Advocate Desk (반대 심문 레드팀)
-  - Chief of Staff: President's Daily Brief & 3-Scenario War Room (비서실장 종합 결재 보고)
+  - Desk 4: Global News & Field Intel Desk (글로벌 뉴스·첩보 수집국) + Half-Life Decay
+  - Desk 5: Counter-Rumor & Cross-Verification Gate (방첩·진위 검증실) + Evidence Links
+  - Desk 6: Red Team / Devil's Advocate Desk (반대 심문 레드팀) + Closed-Bar Invalidation Watch
+  - Chief of Staff: President's Daily Brief, Freshness Clamp, Delta Summary & 3-Scenario War Room
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 
@@ -81,6 +83,51 @@ IMPACT_LABELS: dict[ImpactDirection, str] = {
     ImpactDirection.BEARISH: "긴축 · 하락 경계",
 }
 
+_HALF_LIFE_HOURS: dict[TrustTier, tuple[float, float]] = {
+    TrustTier.TIER1_OFFICIAL: (72.0, 0.25),
+    TrustTier.TIER2_CREDIBLE: (24.0, 0.15),
+    TrustTier.TIER3_RUMOR: (6.0, 0.05),
+}
+
+
+def _parse_intel_published_at(raw: str) -> datetime | None:
+    clean = raw.strip()
+    if not clean or clean.startswith("예시"):
+        return None
+    for fmt in ("%Y-%m-%d %H:%M UTC", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(clean, fmt)
+            return dt.replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    try:
+        dt = datetime.fromisoformat(clean.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def compute_intel_decay(
+    trust_tier: TrustTier,
+    published_at: str,
+    *,
+    as_of: datetime | None = None,
+) -> tuple[Decimal, int]:
+    """Compute time-decay weight (half-life: official 72h, credible 24h, rumor 6h)."""
+    if as_of is None:
+        return Decimal("1.0"), 100
+    pub_dt = _parse_intel_published_at(published_at)
+    if pub_dt is None:
+        return Decimal("1.0"), 100
+    ref_utc = as_of.astimezone(UTC) if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+    age_hours = max(0.0, (ref_utc - pub_dt).total_seconds() / 3600.0)
+    half_life, floor_val = _HALF_LIFE_HOURS[trust_tier]
+    factor = max(floor_val, 0.5 ** (age_hours / half_life))
+    factor_dec = Decimal(f"{factor:.4f}")
+    return factor_dec, max(5, min(100, round(factor * 100)))
+
 
 @dataclass(frozen=True, slots=True)
 class SituationIntelItem:
@@ -100,7 +147,7 @@ class SituationIntelItem:
     hidden_context: str
     is_example: bool = False
 
-    def as_dict(self, cross_check_note: str = "") -> dict[str, object]:
+    def as_dict(self, cross_check_note: str = "", decay_pct: int = 100) -> dict[str, object]:
         return {
             "intel_id": self.intel_id,
             "item_type": self.item_type.value,
@@ -112,6 +159,7 @@ class SituationIntelItem:
             "direction": self.direction.value,
             "direction_label": IMPACT_LABELS[self.direction],
             "impact_score": self.impact_score,
+            "decay_pct": decay_pct,
             "speaker_name": self.speaker_name,
             "speaker_role": self.speaker_role,
             "source_name": self.source_name,
@@ -260,6 +308,26 @@ class Desk2AnomalyReport:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceLink:
+    """Traceable link explaining why Desk 5 reached its verdict."""
+
+    ref_id: str
+    category_label: str
+    title: str
+    reason: str
+    stance: str  # bullish | neutral | bearish
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "ref_id": self.ref_id,
+            "category_label": self.category_label,
+            "title": self.title,
+            "reason": self.reason,
+            "stance": self.stance,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class CrossRefinementResult:
     """Desk 5 (방첩·진위 검증실): cross-verification between narratives and market tape."""
 
@@ -275,6 +343,8 @@ class CrossRefinementResult:
     quarantined_rumor_count: int
     cross_adjustment: Decimal
     item_notes: dict[str, str]
+    item_decay_pcts: dict[str, int]
+    evidence_links: tuple[EvidenceLink, ...]
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -289,6 +359,33 @@ class CrossRefinementResult:
             "official_count": self.official_count,
             "quarantined_rumor_count": self.quarantined_rumor_count,
             "cross_adjustment": float(round(self.cross_adjustment, 1)),
+            "evidence_links": [ev.as_dict() for ev in self.evidence_links],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidationWatch:
+    """Desk 6 closed-bar invalidation distance & breach telemetry."""
+
+    status: str  # safe | approaching | breached
+    status_label: str
+    headline: str
+    detail: str
+    distance_pct: Decimal
+    checked_closed_close: Decimal
+    checked_bar_time: str
+    skipped_incomplete_bars: int
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "status_label": self.status_label,
+            "headline": self.headline,
+            "detail": self.detail,
+            "distance_pct": float(round(self.distance_pct, 2)),
+            "checked_closed_close": float(round(self.checked_closed_close, 2)),
+            "checked_bar_time": self.checked_bar_time,
+            "skipped_incomplete_bars": self.skipped_incomplete_bars,
         }
 
 
@@ -301,14 +398,78 @@ class RedTeamAssessment:
     blind_spots: tuple[str, ...]
     invalidation_price: Decimal
     invalidation_rule: str
+    invalidation_watch: InvalidationWatch | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "dissent_headline": self.dissent_headline,
             "dissent_detail": self.dissent_detail,
             "blind_spots": list(self.blind_spots),
             "invalidation_price": float(round(self.invalidation_price, 2)),
             "invalidation_rule": self.invalidation_rule,
+        }
+        if self.invalidation_watch is not None:
+            out["invalidation_watch"] = self.invalidation_watch.as_dict()
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class DataFreshnessReport:
+    """Tracks candle recency, confidence attenuation, and SEED extreme suppression."""
+
+    level: str  # fresh | aging | stale | seed
+    label: str
+    stale_minutes: int
+    confidence_multiplier: Decimal
+    extremes_suppressed: bool
+    notice: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "level": self.level,
+            "label": self.label,
+            "stale_minutes": self.stale_minutes,
+            "confidence_multiplier": float(self.confidence_multiplier),
+            "extremes_suppressed": self.extremes_suppressed,
+            "notice": self.notice,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TimeframeVote:
+    timeframe: str
+    label: str
+    stance: str  # bullish | neutral | bearish
+    stance_label: str
+    score: float
+    closed_bars: int
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "timeframe": self.timeframe,
+            "label": self.label,
+            "stance": self.stance,
+            "stance_label": self.stance_label,
+            "score": self.score,
+            "closed_bars": self.closed_bars,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TimeframeConsensusReport:
+    dominant_stance: str  # bullish | neutral | bearish
+    aligned_count: int
+    total_count: int
+    summary_line: str
+    votes: tuple[TimeframeVote, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "dominant_stance": self.dominant_stance,
+            "aligned_count": self.aligned_count,
+            "total_count": self.total_count,
+            "summary_line": self.summary_line,
+            "votes": [v.as_dict() for v in self.votes],
         }
 
 
@@ -390,15 +551,25 @@ class PresidentDailyBrief:
     desk6: RedTeamAssessment
     scenarios: tuple[FutureScenarioCard, ...]
     weights: BriefingWeights
+    freshness: DataFreshnessReport | None = None
 
     def as_dict(self, items: Sequence[SituationIntelItem]) -> dict[str, object]:
         official_items = [
-            it.as_dict(self.desk5.item_notes.get(it.intel_id, ""))
+            it.as_dict(
+                self.desk5.item_notes.get(it.intel_id, ""),
+                self.desk5.item_decay_pcts.get(it.intel_id, 100),
+            )
             for it in items
             if it.item_type is IntelType.OFFICIAL_REMARK
         ]
-        all_items = [it.as_dict(self.desk5.item_notes.get(it.intel_id, "")) for it in items]
-        return {
+        all_items = [
+            it.as_dict(
+                self.desk5.item_notes.get(it.intel_id, ""),
+                self.desk5.item_decay_pcts.get(it.intel_id, 100),
+            )
+            for it in items
+        ]
+        out: dict[str, object] = {
             "symbol": self.symbol,
             "timeframe": self.timeframe,
             "posture_level": self.posture_level,
@@ -422,6 +593,9 @@ class PresidentDailyBrief:
             "scenarios": [s.as_dict() for s in self.scenarios],
             "weights": self.weights.as_dict(),
         }
+        if self.freshness is not None:
+            out["freshness"] = self.freshness.as_dict()
+        return out
 
 
 def _clamp_dec(val: Decimal, lo: Decimal = Decimal("-100"), hi: Decimal = _HUNDRED) -> Decimal:
@@ -430,6 +604,85 @@ def _clamp_dec(val: Decimal, lo: Decimal = Decimal("-100"), hi: Decimal = _HUNDR
     if val > hi:
         return hi
     return val
+
+
+def filter_closed_candles(
+    candles: Sequence[Candle],
+    *,
+    as_of: datetime | None = None,
+) -> tuple[tuple[Candle, ...], int]:
+    """Return strictly closed candles (available_at <= as_of) and count of skipped bars."""
+    ordered = tuple(sorted(candles, key=lambda c: c.open_time))
+    if not ordered or as_of is None:
+        return ordered, 0
+    ref_utc = as_of.astimezone(UTC) if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+    closed = tuple(c for c in ordered if c.available_at.astimezone(UTC) <= ref_utc)
+    skipped = len(ordered) - len(closed)
+    return closed, skipped
+
+
+def evaluate_data_freshness(
+    candles: Sequence[Candle],
+    *,
+    timeframe: str,
+    data_origin: str = "LIVE",
+    as_of: datetime | None = None,
+) -> DataFreshnessReport:
+    """Assess data recency, attenuate stale conviction, and ban extreme alerts on SEED data."""
+    if data_origin == "SEED":
+        return DataFreshnessReport(
+            level="seed",
+            label="내장 예시 시세",
+            stale_minutes=0,
+            confidence_multiplier=Decimal("0.65"),
+            extremes_suppressed=True,
+            notice="내장 예시 시세로 계산 중이므로 최고(5단계)·최저(1단계) 극단 경보 발령을 제한합니다. 상단 일제 상황 갱신을 눌러 주세요.",
+        )
+
+    ordered = tuple(sorted(candles, key=lambda c: c.open_time))
+    if not ordered or as_of is None:
+        return DataFreshnessReport(
+            level="fresh",
+            label="실시간 양호" if data_origin == "LIVE" else "저장 스냅샷",
+            stale_minutes=0,
+            confidence_multiplier=Decimal("1.0"),
+            extremes_suppressed=False,
+            notice="최신 시세 기준으로 정상 판독 중입니다.",
+        )
+
+    ref_utc = as_of.astimezone(UTC) if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+    latest_avail = ordered[-1].available_at.astimezone(UTC)
+    stale_min = max(0, int((ref_utc - latest_avail).total_seconds() // 60))
+
+    fresh_cutoff = 1560 if timeframe == "1d" else 300 if timeframe == "4h" else 95
+    aging_cutoff = 2880 if timeframe == "1d" else 720 if timeframe == "4h" else 360
+
+    if stale_min <= fresh_cutoff:
+        return DataFreshnessReport(
+            level="fresh",
+            label="실시간 양호" if data_origin == "LIVE" else "저장 스냅샷",
+            stale_minutes=stale_min,
+            confidence_multiplier=Decimal("1.0"),
+            extremes_suppressed=False,
+            notice="시세 수신 시각이 최신 범위에 있어 정상 강도로 판정합니다.",
+        )
+    if stale_min <= aging_cutoff:
+        return DataFreshnessReport(
+            level="aging",
+            label="다소 경과",
+            stale_minutes=stale_min,
+            confidence_multiplier=Decimal("0.85"),
+            extremes_suppressed=False,
+            notice=f"최신 봉 마감 후 {stale_min}분이 지나 방향 확신 강도를 85%로 낮춰 반영했습니다.",
+        )
+    return DataFreshnessReport(
+        level="stale",
+        label="오래된 시세",
+        stale_minutes=stale_min,
+        confidence_multiplier=Decimal("0.65"),
+        extremes_suppressed=True,
+        notice=f"시세가 {stale_min}분 이상 경과하여 극단 경보(1·5단계)를 보류하고 보수적으로 감쇠했습니다.",
+    )
 
 
 def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
@@ -476,7 +729,6 @@ def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
 
     score = _ZERO
 
-    # 1. Trend Alignment
     if latest_fast is not None and latest_slow is not None:
         if latest.close > latest_fast > latest_slow:
             trend_label = "상승 정배열 순항"
@@ -502,12 +754,11 @@ def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
         trend_label = "초기 추세 형성 중"
         trend_detail = "충분한 이동평균 이력을 쌓으며 방향을 탐색하고 있습니다."
 
-    # 2. RSI Energy
     if latest_rsi is not None:
         if latest_rsi >= Decimal("70"):
             rsi_label = f"단기 과열 경보 (RSI {latest_rsi:.0f})"
             rsi_detail = "매수세가 강하게 몰렸으나 단기 과열권에 들어와 추격 매수보다 눌림목 확인이 유리합니다."
-            score += Decimal("8")  # strong momentum, tempered by overheat
+            score += Decimal("8")
         elif latest_rsi >= Decimal("56"):
             rsi_label = f"매수 에너지 우위 (RSI {latest_rsi:.0f})"
             rsi_detail = "과열 부담 없이 매수 탄력이 살아 있는 우호적인 구간입니다."
@@ -527,7 +778,6 @@ def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
         rsi_label = "에너지 계측 중"
         rsi_detail = "과열·침체 지표를 산출하는 중입니다."
 
-    # 3. Volatility Channel Position
     chan_pos: Decimal | None = None
     c_up = latest_chan.upper if latest_chan else None
     c_mid = latest_chan.middle if latest_chan else None
@@ -613,6 +863,77 @@ def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
     )
 
 
+def build_timeframe_consensus(
+    series_by_tf: dict[str, Sequence[Candle]],
+    *,
+    as_of: datetime | None = None,
+) -> TimeframeConsensusReport:
+    """Compute directional agreement across timeframes using strictly closed bars."""
+    labels = {
+        "15m": "15분",
+        "1h": "1시간",
+        "4h": "4시간",
+        "1d": "일간",
+    }
+    votes: list[TimeframeVote] = []
+    for tf_key in ("15m", "1h", "4h", "1d"):
+        raw_candles = series_by_tf.get(tf_key)
+        if not raw_candles:
+            continue
+        closed, _skipped = filter_closed_candles(raw_candles, as_of=as_of)
+        if len(closed) < 6:
+            continue
+        rep = analyze_desk1_technical(closed)
+        sc = float(round(rep.technical_score, 1))
+        if rep.technical_score >= Decimal("12"):
+            stance = "bullish"
+            stance_label = "상승"
+        elif rep.technical_score <= Decimal("-12"):
+            stance = "bearish"
+            stance_label = "하락"
+        else:
+            stance = "neutral"
+            stance_label = "중립"
+        votes.append(
+            TimeframeVote(
+                timeframe=tf_key,
+                label=labels.get(tf_key, tf_key),
+                stance=stance,
+                stance_label=stance_label,
+                score=sc,
+                closed_bars=len(closed),
+            )
+        )
+
+    if not votes:
+        return TimeframeConsensusReport(
+            dominant_stance="neutral",
+            aligned_count=0,
+            total_count=0,
+            summary_line="시간 단위별 합의 데이터를 집계 중입니다.",
+            votes=(),
+        )
+
+    bull_n = sum(1 for v in votes if v.stance == "bullish")
+    bear_n = sum(1 for v in votes if v.stance == "bearish")
+    neut_n = sum(1 for v in votes if v.stance == "neutral")
+    if bull_n > bear_n and bull_n >= neut_n:
+        dom, dom_ko, cnt = "bullish", "상승", bull_n
+    elif bear_n > bull_n and bear_n >= neut_n:
+        dom, dom_ko, cnt = "bearish", "하락", bear_n
+    else:
+        dom, dom_ko, cnt = "neutral", "중립·혼조", max(neut_n, bull_n, bear_n)
+
+    summary_line = f"{len(votes)}개 시간 단위 중 {cnt}개 {dom_ko} 합의 (완성 봉 기준)"
+    return TimeframeConsensusReport(
+        dominant_stance=dom,
+        aligned_count=cnt,
+        total_count=len(votes),
+        summary_line=summary_line,
+        votes=tuple(votes),
+    )
+
+
 def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
     """Run Desk 2 (이상 매매·자금 추적국) strictly point-in-time anomaly detection."""
     if not candles:
@@ -649,7 +970,6 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
         ts_ms = int(bar.open_time.timestamp() * 1000)
         iso_str = bar.open_time.strftime("%m-%d %H:%M")
 
-        # 1. Volume Explosion (>= 2.0x prior average)
         if vol_mult >= Decimal("2.0"):
             sev = "경계" if vol_mult >= Decimal("2.8") else "주의"
             direction_word = "대량 매수 유입" if bullish_bar else "대량 매도 출회"
@@ -672,7 +992,6 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
             )
             continue
 
-        # 2. Wick Absorption / Distribution (>= 55% wick with >= 1.3x volume & meaningful range)
         if bar_range > _ZERO and range_mult >= Decimal("1.2") and vol_mult >= Decimal("1.25"):
             if lower_wick / bar_range >= Decimal("0.55"):
                 events.append(
@@ -713,7 +1032,6 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                 )
                 continue
 
-        # 3. Price Shock / Range Expansion Bar
         if range_mult >= Decimal("2.2"):
             sev = "경계" if range_mult >= Decimal("3.0") else "주의"
             events.append(
@@ -734,7 +1052,6 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
             )
             continue
 
-        # 4. Prior 20-bar High/Low Breakout with above-average volume
         if vol_mult >= Decimal("1.35") and (bar.close > prior_high or bar.close < prior_low):
             up_break = bar.close > prior_high
             events.append(
@@ -755,7 +1072,6 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                 )
             )
 
-    # Keep most recent 12 events (newest first for display), focus score on recent 24 bars
     cutoff_ms = int(ordered[-min(24, len(ordered))].open_time.timestamp() * 1000)
     recent_events = [e for e in events if e.timestamp_ms >= cutoff_ms]
 
@@ -807,12 +1123,19 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
     )
 
 
-def _score_items(items: Sequence[SituationIntelItem]) -> Decimal:
+def _score_items(
+    items: Sequence[SituationIntelItem],
+    *,
+    as_of: datetime | None = None,
+) -> tuple[Decimal, dict[str, int]]:
+    decay_map: dict[str, int] = {}
     if not items:
-        return _ZERO
+        return _ZERO, decay_map
     weighted_sum = _ZERO
     total_w = _ZERO
     for it in items:
+        decay_factor, decay_pct = compute_intel_decay(it.trust_tier, it.published_at, as_of=as_of)
+        decay_map[it.intel_id] = decay_pct
         tier_w = (
             Decimal("1.0")
             if it.trust_tier is TrustTier.TIER1_OFFICIAL
@@ -822,6 +1145,7 @@ def _score_items(items: Sequence[SituationIntelItem]) -> Decimal:
         )
         if tier_w == _ZERO:
             continue
+        eff_w = tier_w * decay_factor
         sign = (
             Decimal("1")
             if it.direction is ImpactDirection.BULLISH
@@ -829,26 +1153,31 @@ def _score_items(items: Sequence[SituationIntelItem]) -> Decimal:
             if it.direction is ImpactDirection.BEARISH
             else _ZERO
         )
-        weighted_sum += sign * Decimal(it.impact_score) * tier_w
-        total_w += tier_w
+        weighted_sum += sign * Decimal(it.impact_score) * eff_w
+        total_w += eff_w
     if total_w == _ZERO:
-        return _ZERO
-    return _clamp_dec(weighted_sum / total_w)
+        return _ZERO, decay_map
+    return _clamp_dec(weighted_sum / total_w), decay_map
 
 
 def run_desk5_cross_refinement(
     desk1: Desk1TechnicalReport,
     desk2: Desk2AnomalyReport,
     items: Sequence[SituationIntelItem],
+    *,
+    as_of: datetime | None = None,
 ) -> CrossRefinementResult:
-    """Run Desk 5 (방첩·진위 검증실): 6-pattern cross-verification between words and money."""
+    """Run Desk 5 (방첩·진위 검증실): 6-pattern cross-verification with decay & evidence links."""
     verified = [it for it in items if it.trust_tier is not TrustTier.TIER3_RUMOR]
     rumors = [it for it in items if it.trust_tier is TrustTier.TIER3_RUMOR]
     officials = [it for it in verified if it.item_type is IntelType.OFFICIAL_REMARK]
     other_intel = [it for it in verified if it.item_type is not IntelType.OFFICIAL_REMARK]
 
-    official_score = _score_items(officials)
-    intel_score = _score_items(other_intel)
+    official_score, off_decays = _score_items(officials, as_of=as_of)
+    intel_score, oth_decays = _score_items(other_intel, as_of=as_of)
+    _, rumor_decays = _score_items(rumors, as_of=as_of)
+    item_decay_pcts = {**off_decays, **oth_decays, **rumor_decays}
+
     narrative_score = (
         (official_score * Decimal("0.6") + intel_score * Decimal("0.4"))
         if officials and other_intel
@@ -869,7 +1198,6 @@ def run_desk5_cross_refinement(
     )
 
     cross_adj = _ZERO
-    # Apply 6 Cross-Refinement Matrix Rules
     if narrative_score >= Decimal("18") and (
         has_upper_wick_sell or (desk1.rsi_14 is not None and desk1.rsi_14 >= Decimal("72"))
     ):
@@ -941,7 +1269,6 @@ def run_desk5_cross_refinement(
             f"확인된 정보 {len(verified)}건을 반영하고 미확인 첩보 {len(rumors)}건은 단독 결론에서 분리 격리했습니다."
         )
 
-    # Per-item cross-check notes
     item_notes: dict[str, str] = {}
     for it in items:
         if it.trust_tier is TrustTier.TIER3_RUMOR:
@@ -965,6 +1292,43 @@ def run_desk5_cross_refinement(
         else:
             item_notes[it.intel_id] = "원론적·중립 맥락으로 단독 추세 유발력 제한적"
 
+    evidence_links: list[EvidenceLink] = [
+        EvidenceLink(
+            ref_id="desk1-trend",
+            category_label="제1본부 차트",
+            title=desk1.trend_label,
+            reason=desk1.summary_line,
+            stance=(
+                "bullish"
+                if desk1.technical_score >= Decimal("12")
+                else "bearish"
+                if desk1.technical_score <= Decimal("-12")
+                else "neutral"
+            ),
+        )
+    ]
+    for ev in desk2.events[:2]:
+        evidence_links.append(
+            EvidenceLink(
+                ref_id=f"desk2-{ev.timestamp_ms}-{ev.kind}",
+                category_label="제2본부 이상매매",
+                title=f"{ev.kind_label} ({ev.iso_time})",
+                reason=ev.explanation,
+                stance="bullish" if ev.is_bullish_flow else "bearish",
+            )
+        )
+    for it in verified[:3]:
+        decay_pct = item_decay_pcts.get(it.intel_id, 100)
+        evidence_links.append(
+            EvidenceLink(
+                ref_id=it.intel_id,
+                category_label=f"{TRUST_TIER_LABELS[it.trust_tier]} · 영향 {decay_pct}%",
+                title=f"{it.speaker_name}: {it.surface_summary[:64]}",
+                reason=item_notes.get(it.intel_id, it.hidden_context),
+                stance=it.direction.value,
+            )
+        )
+
     return CrossRefinementResult(
         pattern_code=pattern_code,
         pattern_title=pattern_title,
@@ -978,6 +1342,85 @@ def run_desk5_cross_refinement(
         quarantined_rumor_count=len(rumors),
         cross_adjustment=cross_adj,
         item_notes=item_notes,
+        item_decay_pcts=item_decay_pcts,
+        evidence_links=tuple(evidence_links),
+    )
+
+
+def evaluate_invalidation_watch(
+    candles: Sequence[Candle],
+    *,
+    composite_score: Decimal,
+    invalidation_price: Decimal,
+    support_price: Decimal,
+    resistance_price: Decimal,
+    as_of: datetime | None = None,
+) -> InvalidationWatch:
+    """Check invalidation breach/proximity strictly on CLOSED candles (`available_at <= as_of`)."""
+    closed, skipped = filter_closed_candles(candles, as_of=as_of)
+    if not closed:
+        ordered = tuple(sorted(candles, key=lambda c: c.open_time))
+        closed = ordered[:1]
+
+    latest_closed = closed[-1]
+    close_p = latest_closed.close
+    bar_time = latest_closed.open_time.strftime("%m-%d %H:%M UTC")
+    prox_pct = Decimal("1.5")
+
+    if composite_score >= Decimal("12"):
+        dist = ((close_p - invalidation_price) / invalidation_price * _HUNDRED) if invalidation_price > _ZERO else _ZERO
+        if close_p < invalidation_price:
+            status, label = "breached", "결론 폐기 경보"
+            headline = f"마감 종가(${close_p:,.2f})가 폐기선(${invalidation_price:,.2f}) 아래로 이탈했습니다."
+            detail = "상승 우위 결론을 즉시 폐기하고 방어 태세로 전환해야 합니다."
+        elif dist <= prox_pct:
+            status, label = "approaching", "폐기선 접근 주의"
+            headline = f"폐기 기준선까지 {dist:.2f}% 남아 접근 경보가 켜졌습니다."
+            detail = f"직전 마감 봉(${close_p:,.2f})이 하단 폐기선(${invalidation_price:,.2f})에 바짝 다가섰습니다."
+        else:
+            status, label = "safe", "안전 거리 유지"
+            headline = f"폐기 기준선 대비 +{dist:.2f}% 여유가 있습니다."
+            detail = f"완성 봉 종가(${close_p:,.2f})가 폐기선(${invalidation_price:,.2f}) 위에서 방어 중입니다."
+    elif composite_score <= Decimal("-12"):
+        dist = ((invalidation_price - close_p) / invalidation_price * _HUNDRED) if invalidation_price > _ZERO else _ZERO
+        if close_p > invalidation_price:
+            status, label = "breached", "결론 폐기 경보"
+            headline = f"마감 종가(${close_p:,.2f})가 상단 폐기선(${invalidation_price:,.2f})을 상향 돌파했습니다."
+            detail = "약세 경계 결론을 폐기하고 추세 전환 여부를 재점검해야 합니다."
+        elif dist <= prox_pct:
+            status, label = "approaching", "폐기선 접근 주의"
+            headline = f"상단 폐기 기준선까지 {dist:.2f}% 남아 접근 경보가 켜졌습니다."
+            detail = f"직전 마감 봉(${close_p:,.2f})이 상단 폐기선(${invalidation_price:,.2f})에 근접했습니다."
+        else:
+            status, label = "safe", "안전 거리 유지"
+            headline = f"상단 폐기선 대비 {dist:.2f}% 아래에서 유지 중입니다."
+            detail = f"완성 봉 종가(${close_p:,.2f})가 상단 저항 폐기선(${invalidation_price:,.2f}) 아래에 있습니다."
+    else:
+        d_sup = ((close_p - support_price) / support_price * _HUNDRED) if support_price > _ZERO else _ZERO
+        d_res = ((resistance_price - close_p) / resistance_price * _HUNDRED) if resistance_price > _ZERO else _ZERO
+        dist = min(d_sup, d_res)
+        if close_p < support_price or close_p > resistance_price:
+            status, label = "breached", "박스권 이탈 경보"
+            headline = f"마감 종가(${close_p:,.2f})가 관망 박스권을 벗어났습니다."
+            detail = "횡보 관망 전제를 폐기하고 이탈 방향으로 태세를 전환하세요."
+        elif dist <= Decimal("1.0"):
+            status, label = "approaching", "경계선 접근 주의"
+            headline = f"박스권 경계선까지 {dist:.2f}% 이내로 근접했습니다."
+            detail = "상·하단 돌파 또는 이탈이 임박해 마감 봉 확인이 필요합니다."
+        else:
+            status, label = "safe", "박스권 내부 유지"
+            headline = f"지지·저항 박스권 안에서 {dist:.2f}% 여유를 두고 움직입니다."
+            detail = f"완성 봉 종가(${close_p:,.2f})가 박스권 내부에 머물러 있습니다."
+
+    return InvalidationWatch(
+        status=status,
+        status_label=label,
+        headline=headline,
+        detail=detail,
+        distance_pct=dist,
+        checked_closed_close=close_p,
+        checked_bar_time=bar_time,
+        skipped_incomplete_bars=skipped,
     )
 
 
@@ -986,6 +1429,9 @@ def run_desk6_red_team(
     desk1: Desk1TechnicalReport,
     desk2: Desk2AnomalyReport,
     desk5: CrossRefinementResult,
+    *,
+    candles: Sequence[Candle] = (),
+    as_of: datetime | None = None,
 ) -> RedTeamAssessment:
     """Run Desk 6 (레드팀 반대 심문관): challenge the consensus and set invalidation line."""
     spots: list[str] = []
@@ -1014,8 +1460,7 @@ def run_desk6_red_team(
         )
         inv_price = desk1.support_price
         inv_rule = (
-            f"핵심 지지선 ${inv_price:,.2f} 아래로 거래량을 동반해 마감하거나, "
-            f"1급 공식 긴축·규제 발표가 나오면 상승 우위 판단을 즉시 폐기하고 방어 태세로 전환하십시오."
+            f"핵심 지지선 ${inv_price:,.2f} 아래로 봉 마감 시 상승 우위 판단을 즉시 폐기하고 방어 태세로 전환하십시오."
         )
         if not spots:
             spots.append("돌파 실패 시 상단 저항선 부근 매물이 단기 실망 매도로 돌아설 가능성")
@@ -1027,8 +1472,7 @@ def run_desk6_red_team(
         )
         inv_price = desk1.resistance_price
         inv_rule = (
-            f"상단 저항선 ${inv_price:,.2f} 위로 거래량이 실리며 안착하면 약세 경계 판단을 폐기하고 "
-            f"추세 전환 시나리오로 재편하십시오."
+            f"상단 저항선 ${inv_price:,.2f} 위로 봉 마감 안착 시 약세 경계 판단을 폐기하고 추세 전환으로 재편하십시오."
         )
         if not spots:
             spots.append("저점 부근 대기 매수세가 유입될 경우 하락 추격자가 역방향에 갇힐 위험")
@@ -1040,11 +1484,24 @@ def run_desk6_red_team(
         )
         inv_price = desk1.support_price
         inv_rule = (
-            f"하단 ${desk1.support_price:,.2f} 이탈 시 전면 방어로, 상단 ${desk1.resistance_price:,.2f} 돌파 시 "
+            f"하단 ${desk1.support_price:,.2f} 마감 이탈 시 전면 방어로, 상단 ${desk1.resistance_price:,.2f} 돌파 시 "
             f"추세 추종으로 관망 입장을 즉시 수정하십시오."
         )
         if not spots:
             spots.append("변동성 축소 구간 종료 직후 발생하는 가짜 돌파(속임수 움직임) 위험")
+
+    watch = (
+        evaluate_invalidation_watch(
+            candles,
+            composite_score=composite_score,
+            invalidation_price=inv_price,
+            support_price=desk1.support_price,
+            resistance_price=desk1.resistance_price,
+            as_of=as_of,
+        )
+        if candles
+        else None
+    )
 
     return RedTeamAssessment(
         dissent_headline=dissent_headline,
@@ -1052,7 +1509,46 @@ def run_desk6_red_team(
         blind_spots=tuple(spots[:3]),
         invalidation_price=inv_price,
         invalidation_rule=inv_rule,
+        invalidation_watch=watch,
     )
+
+
+def compute_brief_delta(
+    current: PresidentDailyBrief,
+    previous: dict[str, object] | None,
+) -> str:
+    """Summarize what changed since the previous persisted snapshot for this symbol/timeframe."""
+    if previous is None:
+        return "첫 브리핑 기준선 저장 완료 — 다음 갱신부터 변동 내역을 비교합니다."
+
+    changes: list[str] = []
+    prev_lvl = int(previous.get("posture_level", current.posture_level))
+    if prev_lvl != current.posture_level:
+        arrow = "상향" if current.posture_level > prev_lvl else "하향"
+        changes.append(f"경계 태세 {prev_lvl}→{current.posture_level}단계({arrow})")
+
+    prev_up = int(previous.get("up_prob_pct", current.up_prob_pct))
+    diff_up = current.up_prob_pct - prev_up
+    if abs(diff_up) >= 2:
+        changes.append(f"상승 확률 {diff_up:+d}%p")
+
+    prev_pat = str(previous.get("pattern_code", ""))
+    if prev_pat and prev_pat != current.desk5.pattern_code:
+        changes.append(f"교차검증 '{current.desk5.pattern_title}' 전환")
+
+    prev_watch = str(previous.get("invalidation_status", ""))
+    cur_watch = current.desk6.invalidation_watch.status if current.desk6.invalidation_watch else ""
+    if cur_watch and prev_watch and cur_watch != prev_watch:
+        label = (
+            current.desk6.invalidation_watch.status_label
+            if current.desk6.invalidation_watch
+            else cur_watch
+        )
+        changes.append(f"폐기선 감시 '{label}'")
+
+    if not changes:
+        return f"지난 보고 대비 주요 판정 유지 (상승 확률 {current.up_prob_pct}%)"
+    return "지난 보고 대비: " + " · ".join(changes)
 
 
 def compile_president_daily_brief(
@@ -1062,12 +1558,17 @@ def compile_president_daily_brief(
     candles: Sequence[Candle],
     items: Sequence[SituationIntelItem],
     weights: BriefingWeights | None = None,
+    data_origin: str = "LIVE",
+    as_of: datetime | None = None,
 ) -> PresidentDailyBrief:
     """Execute the full 6-Desk White House Situation Room pipeline and produce the VIP PDB."""
     eff_weights = weights or BriefingWeights()
     desk1 = analyze_desk1_technical(candles)
     desk2 = analyze_desk2_anomalies(candles)
-    desk5 = run_desk5_cross_refinement(desk1, desk2, items)
+    desk5 = run_desk5_cross_refinement(desk1, desk2, items, as_of=as_of)
+    freshness = evaluate_data_freshness(
+        candles, timeframe=timeframe, data_origin=data_origin, as_of=as_of
+    )
 
     raw_composite = (
         desk1.technical_score * Decimal(eff_weights.chart)
@@ -1076,10 +1577,17 @@ def compile_president_daily_brief(
         + desk5.intel_score * Decimal(eff_weights.intel)
     ) / _HUNDRED
 
-    composite = _clamp_dec(raw_composite + desk5.cross_adjustment)
-    desk6 = run_desk6_red_team(composite, desk1, desk2, desk5)
+    composite = _clamp_dec((raw_composite + desk5.cross_adjustment) * freshness.confidence_multiplier)
+    desk6 = run_desk6_red_team(
+        composite,
+        desk1,
+        desk2,
+        desk5,
+        candles=candles,
+        as_of=as_of,
+    )
 
-    # Readiness Posture 1..5
+    # Readiness Posture 1..5 (suppress extreme levels 1 & 5 on SEED/stale data)
     if composite <= Decimal("-38"):
         posture_level = 1
         posture_label = "1단계 · 전면 방어 (복합 위험 경보)"
@@ -1101,7 +1609,16 @@ def compile_president_daily_brief(
         posture_label = "5단계 · 강세 순항 (추세 확증 구간)"
         posture_tag = "ADVANCE-5"
 
-    # Normalized Future Probabilities (Up / Flat / Down = 100)
+    if freshness.extremes_suppressed:
+        if posture_level == 5:
+            posture_level = 4
+            posture_label = "4단계 · 우호적 흐름 (예시·지연 시세 상한 적용)"
+            posture_tag = "FAVORABLE-4"
+        elif posture_level == 1:
+            posture_level = 2
+            posture_label = "2단계 · 경계 강화 (예시·지연 시세 하한 적용)"
+            posture_tag = "WATCH-2"
+
     score_f = float(composite)
     flat_p = max(18, min(42, round(36 - abs(score_f) * 0.2)))
     rem = 100 - flat_p
@@ -1109,13 +1626,17 @@ def compile_president_daily_brief(
     up_p = round(rem * up_ratio)
     down_p = 100 - flat_p - up_p
 
-    # VIP 3-Line Executive Summary
     vip_essence = (
         f"{symbol}({timeframe}) 현재가 ${desk1.latest_close:,.2f} 기준, "
         f"차트는 '{desk1.trend_label}', 자금 감시망은 '{desk2.flow_bias_label}' 상태를 가리키고 있습니다."
     )
     vip_crosscheck = f"[{desk5.alignment_status}] {desk5.summary_verdict}"
-    if posture_level >= 4:
+    if freshness.extremes_suppressed and data_origin == "SEED":
+        vip_directive = (
+            f"내장 예시 시세로 브리핑 중입니다. 상단 '일제 상황 갱신'으로 실시간 시세를 불러온 뒤 "
+            f"${desk1.support_price:,.0f} 지지 유지 여부를 확인하십시오."
+        )
+    elif posture_level >= 4:
         vip_directive = (
             f"우호적 시나리오를 기본으로 두되 추격 매수 대신 ${desk1.support_price:,.0f} 지지 유지 여부를 기준점으로 삼으십시오."
         )
@@ -1189,6 +1710,7 @@ def compile_president_daily_brief(
         desk6=desk6,
         scenarios=scenarios,
         weights=eff_weights,
+        freshness=freshness,
     )
 
 
@@ -1208,6 +1730,7 @@ _BULL_WORDS = (
     "지원",
     "cut",
     "easing",
+    "ease",
     "inflow",
     "approve",
     "stimulus",
@@ -1256,6 +1779,51 @@ _RUMOR_WORDS = (
     "sources say",
 )
 
+_EN_NEG_PREFIX = (
+    "not ",
+    "no ",
+    "never ",
+    "unlikely to ",
+    "hold off ",
+    "rule out ",
+    "rules out ",
+    "without ",
+    "delay ",
+    "pause ",
+    "cancel ",
+)
+_KO_NEG_SUFFIX = ("없", "않", "아닌", "안 ", "연기", "유예", "철회", "보류", "신중", "불가")
+
+
+def _count_negation_aware_hits(text_lower: str) -> tuple[int, int]:
+    bull_hits = 0
+    bear_hits = 0
+
+    def _negated(start: int, end: int) -> bool:
+        before = text_lower[max(0, start - 24) : start]
+        after = text_lower[end : min(len(text_lower), end + 14)]
+        if any(cue in before for cue in _EN_NEG_PREFIX):
+            return True
+        if any(cue in after for cue in _KO_NEG_SUFFIX):
+            return True
+        return False
+
+    for kw in _BULL_WORDS:
+        for m in re.finditer(re.escape(kw), text_lower):
+            if _negated(m.start(), m.end()):
+                bear_hits += 1
+            else:
+                bull_hits += 1
+
+    for kw in _BEAR_WORDS:
+        for m in re.finditer(re.escape(kw), text_lower):
+            if _negated(m.start(), m.end()):
+                bull_hits += 1
+            else:
+                bear_hits += 1
+
+    return bull_hits, bear_hits
+
 
 def decode_intel_heuristically(
     raw_text: str,
@@ -1275,7 +1843,6 @@ def decode_intel_heuristically(
     lower = clean.lower()
     combined_meta = f"{speaker_name} {speaker_role} {source_name} {clean}".lower()
 
-    # Domain detection
     if any(
         k in combined_meta
         for k in ("연준", "금리", "유동성", "통화", "국채", "재무", "fomc", "fed", "rate", "m2", "역레포")
@@ -1294,7 +1861,6 @@ def decode_intel_heuristically(
     else:
         domain = IntelDomain.MARKET
 
-    # Trust Tier classification
     has_rumor_cue = any(k in combined_meta for k in _RUMOR_WORDS)
     if item_type is IntelType.FIELD_INTEL or has_rumor_cue:
         trust_tier = TrustTier.TIER3_RUMOR
@@ -1308,8 +1874,7 @@ def decode_intel_heuristically(
     else:
         trust_tier = TrustTier.TIER2_CREDIBLE
 
-    bull_hits = sum(1 for k in _BULL_WORDS if k in lower)
-    bear_hits = sum(1 for k in _BEAR_WORDS if k in lower)
+    bull_hits, bear_hits = _count_negation_aware_hits(lower)
     if bull_hits > bear_hits:
         direction = ImpactDirection.BULLISH
         impact_score = min(90, 58 + bull_hits * 10)
@@ -1408,4 +1973,3 @@ def answer_vip_question_deterministically(
         f"제6본부 레드팀 권고에 따라 {brief.desk6.invalidation_rule}",
     ]
     return " ".join(lines)
-

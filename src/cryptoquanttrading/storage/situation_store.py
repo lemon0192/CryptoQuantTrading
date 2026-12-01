@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from cryptoquanttrading.core.research.situation_room import (
     ImpactDirection,
     IntelDomain,
     IntelType,
+    PresidentDailyBrief,
     SituationIntelItem,
     TrustTier,
 )
@@ -162,8 +164,34 @@ class SituationRoomStore:
                     source_mode TEXT NOT NULL DEFAULT 'system',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS situation_brief_snapshots (
+                    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    posture_level INTEGER NOT NULL,
+                    up_prob_pct INTEGER NOT NULL,
+                    flat_prob_pct INTEGER NOT NULL,
+                    down_prob_pct INTEGER NOT NULL,
+                    pattern_code TEXT NOT NULL,
+                    invalidation_status TEXT NOT NULL,
+                    latest_close REAL NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            state_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(situation_state)").fetchall()
+            }
+            if "source_statuses_json" not in state_cols:
+                conn.execute(
+                    "ALTER TABLE situation_state ADD COLUMN source_statuses_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "market_venue" not in state_cols:
+                conn.execute(
+                    "ALTER TABLE situation_state ADD COLUMN market_venue TEXT NOT NULL DEFAULT ''"
+                )
             row = conn.execute(
                 "SELECT singleton_id FROM situation_state WHERE singleton_id = 1"
             ).fetchone()
@@ -237,6 +265,8 @@ class SituationRoomStore:
                     "weights": BriefingWeights(),
                     "executive_memo": "",
                     "last_refreshed_at": "",
+                    "market_venue": "",
+                    "source_statuses": [],
                 }
             weights = BriefingWeights(
                 chart=int(row["chart_weight"]),
@@ -244,12 +274,22 @@ class SituationRoomStore:
                 official=int(row["official_weight"]),
                 intel=int(row["intel_weight"]),
             )
+            keys = set(row.keys())
+            raw_statuses = str(row["source_statuses_json"]) if "source_statuses_json" in keys else "[]"
+            try:
+                parsed_statuses = json.loads(raw_statuses)
+                if not isinstance(parsed_statuses, list):
+                    parsed_statuses = []
+            except json.JSONDecodeError:
+                parsed_statuses = []
             return {
                 "symbol": str(row["symbol"]),
                 "timeframe": str(row["timeframe"]),
                 "weights": weights,
                 "executive_memo": str(row["executive_memo"]),
                 "last_refreshed_at": str(row["last_refreshed_at"]),
+                "market_venue": str(row["market_venue"]) if "market_venue" in keys else "",
+                "source_statuses": parsed_statuses,
             }
 
     def save_context(self, symbol: str, timeframe: str) -> None:
@@ -384,3 +424,92 @@ class SituationRoomStore:
                 (role, content, symbol, timeframe, source_mode, now_label),
             )
             conn.commit()
+
+    def save_source_telemetry(self, market_venue: str, statuses: list[dict[str, object]]) -> None:
+        payload = json.dumps(statuses, ensure_ascii=False)
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE situation_state SET market_venue = ?, source_statuses_json = ? WHERE singleton_id = 1",
+                (market_venue, payload),
+            )
+            conn.commit()
+
+    def snapshot_count(self, symbol: str, timeframe: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM situation_brief_snapshots WHERE symbol = ? AND timeframe = ?",
+                (symbol, timeframe),
+            ).fetchone()
+            return int(row["cnt"]) if row is not None else 0
+
+    def record_brief_snapshot(self, brief: PresidentDailyBrief) -> None:
+        inv_status = (
+            brief.desk6.invalidation_watch.status
+            if brief.desk6.invalidation_watch is not None
+            else "safe"
+        )
+        now_str = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO situation_brief_snapshots (
+                    symbol, timeframe, posture_level, up_prob_pct, flat_prob_pct,
+                    down_prob_pct, pattern_code, invalidation_status, latest_close, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    brief.symbol,
+                    brief.timeframe,
+                    brief.posture_level,
+                    brief.up_prob_pct,
+                    brief.flat_prob_pct,
+                    brief.down_prob_pct,
+                    brief.desk5.pattern_code,
+                    inv_status,
+                    float(brief.desk1.latest_close),
+                    now_str,
+                ),
+            )
+            conn.execute(
+                """
+                DELETE FROM situation_brief_snapshots
+                WHERE symbol = ? AND timeframe = ?
+                  AND snapshot_id NOT IN (
+                      SELECT snapshot_id FROM situation_brief_snapshots
+                      WHERE symbol = ? AND timeframe = ?
+                      ORDER BY snapshot_id DESC LIMIT 30
+                  )
+                """,
+                (brief.symbol, brief.timeframe, brief.symbol, brief.timeframe),
+            )
+            conn.commit()
+
+    def get_comparison_snapshot(self, brief: PresidentDailyBrief) -> dict[str, object] | None:
+        inv_status = (
+            brief.desk6.invalidation_watch.status
+            if brief.desk6.invalidation_watch is not None
+            else "safe"
+        )
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM situation_brief_snapshots
+                WHERE symbol = ? AND timeframe = ?
+                ORDER BY snapshot_id DESC LIMIT 2
+                """,
+                (brief.symbol, brief.timeframe),
+            ).fetchall()
+        if not rows:
+            return None
+        latest = dict(rows[0])
+        matches_latest = (
+            int(latest["posture_level"]) == brief.posture_level
+            and int(latest["up_prob_pct"]) == brief.up_prob_pct
+            and str(latest["pattern_code"]) == brief.desk5.pattern_code
+            and str(latest["invalidation_status"]) == inv_status
+        )
+        if matches_latest:
+            if len(rows) >= 2:
+                return dict(rows[1])
+            return None
+        return latest

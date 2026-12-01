@@ -444,3 +444,107 @@ def test_p9_h6_secret_env_priority_legacy_migration_and_masking(
     monkeypatch.setenv("CQT_LLM_API_KEY", "env-universal-override-7777")
     assert reloaded.resolved_secret() == "env-universal-override-7777"
     assert reloaded.masked_summary()["secret_source"] == "env:CQT_LLM_API_KEY"
+
+
+def test_p11_feed_negation_atom_dedup_parallel_and_circuit_breaker() -> None:
+    from cryptoquanttrading.adapters.macro.feeds import (
+        classify_macro_text,
+        deduplicate_macro_items,
+    )
+
+    # 1. Negation-aware classification suite
+    _, _, dir1, _ = classify_macro_text(
+        "Fed unlikely to cut interest rates this quarter",
+        default_domain=MacroDomain.LIQUIDITY,
+        default_category=LedgerClaimCategory.VERIFIED_FACT,
+    )
+    assert dir1 is MacroDirection.BEARISH
+
+    _, _, dir2, _ = classify_macro_text(
+        "연준 당국자: 연내 추가 금리 인하 없다",
+        default_domain=MacroDomain.LIQUIDITY,
+        default_category=LedgerClaimCategory.VERIFIED_FACT,
+    )
+    assert dir2 is MacroDirection.BEARISH
+
+    _, _, dir3, _ = classify_macro_text(
+        "금융당국 긴축 정책 유예 및 완화 검토",
+        default_domain=MacroDomain.LIQUIDITY,
+        default_category=LedgerClaimCategory.VERIFIED_FACT,
+    )
+    assert dir3 is MacroDirection.BULLISH
+
+    _, _, dir4, _ = classify_macro_text(
+        "Trade truce not delayed as talks continue",
+        default_domain=MacroDomain.DIPLOMACY,
+        default_category=LedgerClaimCategory.INTERPRETATION,
+    )
+    assert dir4 is MacroDirection.BULLISH
+
+    # 2. Atom XML parsing + HTML tag cleanup + Deduplication across sources
+    atom_xml = """<?xml version="1.0" encoding="utf-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title>Fed approves liquidity expansion plan - Reuters</title>
+        <summary>&lt;p&gt;Official easing update&lt;/p&gt;</summary>
+        <link href="https://example.com/atom1" />
+        <updated>2026-11-15T06:00:00Z</updated>
+      </entry>
+    </feed>"""
+    rss_dup_xml = """<?xml version="1.0" encoding="utf-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Fed approves liquidity expansion plan - CoinDesk</title>
+        <pubDate>Sun, 15 Nov 2026 06:05:00 +0000</pubDate>
+      </item>
+    </channel></rss>"""
+
+    official_items = parse_rss_feed_xml(
+        atom_xml,
+        source_name="미 연준 (Fed 공식 RSS)",
+        default_domain=MacroDomain.LIQUIDITY,
+        default_category=LedgerClaimCategory.VERIFIED_FACT,
+    )
+    news_items = parse_rss_feed_xml(
+        rss_dup_xml,
+        source_name="CoinDesk",
+        default_domain=MacroDomain.NEWS,
+        default_category=LedgerClaimCategory.INTERPRETATION,
+    )
+    assert len(official_items) == 1
+    deduped = deduplicate_macro_items(official_items + news_items)
+    assert len(deduped) == 1
+    assert deduped[0].category is LedgerClaimCategory.VERIFIED_FACT
+
+    # 3. Parallel collection + Circuit breaker skips failing source after threshold
+    call_counts: dict[str, int] = {}
+    now_mono = [100.0]
+
+    def _flaky_http(url: str, _timeout: float) -> str:
+        call_counts[url] = call_counts.get(url, 0) + 1
+        if "bbci" in url:
+            raise TimeoutError("bbc timeout")
+        if "fred" in url:
+            return "DATE,VAL\n2026-11-01,100.0\n2026-11-08,105.0\n"
+        return rss_dup_xml
+
+    collector = MacroFeedCollector(
+        http_get=_flaky_http,
+        circuit_failure_threshold=2,
+        circuit_cooldown_seconds=120.0,
+        clock=lambda: now_mono[0],
+    )
+    snap1 = collector.collect_all()
+    snap2 = collector.collect_all()
+    # Second call trips circuit for bbci; 3rd call must NOT invoke bbci HTTP at all
+    bbc_url = "https://feeds.bbci.co.uk/news/world/rss.xml"
+    assert call_counts[bbc_url] == 2
+    assert any(st.status == "circuit_open" for st in snap2.source_statuses)
+    snap3 = collector.collect_all()
+    assert call_counts[bbc_url] == 2
+    assert len(snap1.items) >= 1 and len(snap3.items) >= 1
+
+    # Advance clock past cooldown -> half-open probe retries bbci once
+    now_mono[0] += 130.0
+    collector.collect_all()
+    assert call_counts[bbc_url] == 3
