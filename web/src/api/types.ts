@@ -393,6 +393,7 @@ export interface SituationIntelItemPayload {
   direction: "bullish" | "neutral" | "bearish";
   direction_label: string;
   impact_score: number;
+  decay_pct?: number;
   speaker_name: string;
   speaker_role: string;
   source_name: string;
@@ -402,6 +403,14 @@ export interface SituationIntelItemPayload {
   is_example: boolean;
   is_rumor: boolean;
   cross_check_note: string;
+}
+
+export interface EvidenceLinkPayload {
+  ref_id: string;
+  category_label: string;
+  title: string;
+  reason: string;
+  stance: "bullish" | "neutral" | "bearish" | string;
 }
 
 export interface Desk5VerificationPayload {
@@ -416,6 +425,18 @@ export interface Desk5VerificationPayload {
   official_count: number;
   quarantined_rumor_count: number;
   cross_adjustment: number;
+  evidence_links?: EvidenceLinkPayload[];
+}
+
+export interface InvalidationWatchPayload {
+  status: "safe" | "approaching" | "breached" | string;
+  status_label: string;
+  headline: string;
+  detail: string;
+  distance_pct: number;
+  checked_closed_close: number;
+  checked_bar_time: string;
+  skipped_incomplete_bars: number;
 }
 
 export interface Desk6RedTeamPayload {
@@ -424,6 +445,52 @@ export interface Desk6RedTeamPayload {
   blind_spots: string[];
   invalidation_price: number;
   invalidation_rule: string;
+  invalidation_watch?: InvalidationWatchPayload;
+}
+
+export interface DataFreshnessPayload {
+  level: "fresh" | "aging" | "stale" | "seed" | string;
+  label: string;
+  stale_minutes: number;
+  confidence_multiplier: number;
+  extremes_suppressed: boolean;
+  notice: string;
+}
+
+export interface FeedSourceStatusPayload {
+  name: string;
+  kind: string;
+  status: "ok" | "cached" | "fallback" | "circuit_open" | "error" | "seed" | string;
+  item_count: number;
+  last_ok_at: string;
+  message: string;
+}
+
+export interface TimeframeVotePayload {
+  timeframe: string;
+  label: string;
+  stance: "bullish" | "neutral" | "bearish" | string;
+  stance_label: string;
+  score: number;
+  closed_bars: number;
+}
+
+export interface TimeframeConsensusPayload {
+  dominant_stance: "bullish" | "neutral" | "bearish" | string;
+  aligned_count: number;
+  total_count: number;
+  summary_line: string;
+  votes: TimeframeVotePayload[];
+}
+
+export interface AiStatsPayload {
+  configured: boolean;
+  daily_used: number;
+  daily_limit: number;
+  budget_exhausted: boolean;
+  cache_hits: number;
+  fast_model: string;
+  reasoning_model: string;
 }
 
 export interface FutureScenarioPayload {
@@ -467,6 +534,7 @@ export interface PresidentBriefPayload {
   desk6_red_team: Desk6RedTeamPayload;
   scenarios: FutureScenarioPayload[];
   weights: BriefingWeightsPayload;
+  freshness?: DataFreshnessPayload;
 }
 
 export interface SituationCandleBar {
@@ -501,9 +569,14 @@ export interface SituationRoomPayload {
   supported_timeframes: Array<{ value: string; label: string }>;
   data_origin: string;
   data_origin_label: string;
+  market_venue?: string;
   last_refreshed_at: string;
   ai_enabled: boolean;
+  ai_stats?: AiStatsPayload;
   feed_warnings: string[];
+  source_statuses?: FeedSourceStatusPayload[];
+  brief_delta?: string;
+  timeframe_consensus?: TimeframeConsensusPayload;
   brief: PresidentBriefPayload;
   chart_series: {
     candles: SituationCandleBar[];

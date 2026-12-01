@@ -330,3 +330,193 @@ def test_situation_api_endpoints_and_persistence(tmp_path: Path, monkeypatch: py
     reloaded_payload = reloaded_vm.payload()
     assert any("제롬 파월" in it["speaker_name"] for it in reloaded_payload["brief"]["desk4_all_intel"])
     assert any("내일 장은 어때?" in m["content"] for m in reloaded_payload["qa_messages"])
+
+
+def test_p11_invalidation_closed_bar_only_decay_freshness_consensus_and_delta(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    from cryptoquanttrading.core.research.situation_room import (
+        build_timeframe_consensus,
+        compute_intel_decay,
+        evaluate_data_freshness,
+        evaluate_invalidation_watch,
+    )
+
+    market = Market(Exchange.BYBIT, MarketKind.SPOT, "BTCUSDT")
+    closed_candles = _make_candles(20)
+    # Append an incomplete bar (available_at in the future) whose close crashes below support
+    last_open = closed_candles[-1].open_time + timedelta(hours=1)
+    incomplete_bar = Candle(
+        market=market,
+        timeframe=Timeframe.HOUR_1,
+        open_time=last_open,
+        open=Decimal("88000"),
+        high=Decimal("88100"),
+        low=Decimal("70000"),
+        close=Decimal("71000"),
+        volume=Decimal("500"),
+        available_at=last_open + timedelta(hours=1),
+    )
+    as_of = last_open + timedelta(minutes=20)
+    watch = evaluate_invalidation_watch(
+        [*closed_candles, incomplete_bar],
+        composite_score=Decimal("30"),
+        invalidation_price=Decimal("85000"),
+        support_price=Decimal("85000"),
+        resistance_price=Decimal("92000"),
+        as_of=as_of,
+    )
+    assert watch.skipped_incomplete_bars == 1
+    assert watch.status == "safe"
+    assert Decimal(str(watch.checked_closed_close)) == closed_candles[-1].close
+
+    # Half-life decay: rumor (6h) decays faster than official (72h)
+    ref = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+    _, off_pct = compute_intel_decay(TrustTier.TIER1_OFFICIAL, "2026-11-27 00:00 UTC", as_of=ref)
+    _, rum_pct = compute_intel_decay(TrustTier.TIER3_RUMOR, "2026-11-27 00:00 UTC", as_of=ref)
+    assert off_pct > rum_pct
+    assert rum_pct <= 30
+
+    # SEED / stale data suppresses extreme posture levels (1 and 5)
+    seed_freshness = evaluate_data_freshness(
+        closed_candles, timeframe="1h", data_origin="SEED", as_of=ref
+    )
+    assert seed_freshness.extremes_suppressed is True
+    bull_items = [
+        SituationIntelItem(
+            intel_id="off_max",
+            item_type=IntelType.OFFICIAL_REMARK,
+            domain=IntelDomain.LIQUIDITY,
+            trust_tier=TrustTier.TIER1_OFFICIAL,
+            direction=ImpactDirection.BULLISH,
+            impact_score=95,
+            speaker_name="연준 의장",
+            speaker_role="의장",
+            source_name="공식",
+            published_at="2026-11-27 11:30 UTC",
+            surface_summary="대규모 완화 시사",
+            hidden_context="완화",
+        )
+    ]
+    strong_candles = _make_candles(
+        48, trend_step=Decimal("45"), spike_idx=47, spike_vol_mult=Decimal("2.5")
+    )
+    seed_brief = compile_president_daily_brief(
+        symbol="BTCUSDT",
+        timeframe="1h",
+        candles=strong_candles,
+        items=bull_items,
+        data_origin="SEED",
+        as_of=strong_candles[-1].available_at + timedelta(minutes=5),
+    )
+    assert seed_brief.posture_level <= 4
+
+    # Multi-timeframe consensus
+    consensus = build_timeframe_consensus(
+        {
+            "15m": strong_candles,
+            "1h": strong_candles,
+            "4h": strong_candles,
+            "1d": strong_candles,
+        },
+        as_of=strong_candles[-1].available_at + timedelta(minutes=5),
+    )
+    assert consensus.total_count == 4
+    assert consensus.aligned_count >= 3
+    assert consensus.dominant_stance == "bullish"
+
+    # AI cache, fast/reasoning model split, and daily budget fallback
+    sent_models: list[str] = []
+
+    def _tier_transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> dict[str, object]:
+        del url, headers, timeout
+        parsed = json.loads(body.decode("utf-8"))
+        sent_models.append(str(parsed.get("model", "")))
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "domain": "market",
+                                "trust_tier": "tier2_credible",
+                                "direction": "bullish",
+                                "impact_score": 72,
+                                "speaker_name": "속보",
+                                "speaker_role": "시장",
+                                "surface_summary": "ETF 순유입 확대",
+                                "hidden_context": "기관 현물 수요가 견조합니다.",
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+
+    ai = SituationGatewayAI(
+        api_key="test-key",
+        api_base="https://gateway.example/v1",
+        fast_model="fast-mini",
+        reasoning_model="deep-pro",
+        daily_limit=1,
+        transport=_tier_transport,
+    )
+    _, m1 = ai.decode_intel(
+        "현물 ETF 자금 순유입 확대",
+        intel_id="c1",
+        published_at="2026-11-27 10:00 UTC",
+        item_type=IntelType.MARKET_NEWS,
+    )
+    assert m1 == "baze_ai"
+    assert sent_models == ["fast-mini"]
+
+    # Identical text hits SHA-256 cache even when daily_limit=1 is already reached
+    _, m2 = ai.decode_intel(
+        "현물 ETF 자금 순유입 확대",
+        intel_id="c2",
+        published_at="2026-11-27 10:05 UTC",
+        item_type=IntelType.MARKET_NEWS,
+    )
+    assert m2 == "baze_ai_cached"
+    assert len(sent_models) == 1
+
+    # Different text after budget exhaustion falls back safely to deterministic rules
+    _, m3 = ai.decode_intel(
+        "완전히 새로운 공직자 발언 문장 테스트",
+        intel_id="c3",
+        published_at="2026-11-27 10:10 UTC",
+        item_type=IntelType.OFFICIAL_REMARK,
+    )
+    assert m3 == "budget_fallback"
+
+    # ViewModel delta, evidence links, source statuses, and consensus wiring
+    vm = SituationRoomViewModel(
+        tmp_path / "vm_p11",
+        candle_fetcher=lambda sym, tf: _make_candles(
+            48, trend_step=Decimal("45"), spike_idx=47, spike_vol_mult=Decimal("2.5")
+        ),
+        http_get=lambda url, t: "<rss><channel></channel></rss>",
+        allow_live_market=True,
+    )
+    p1 = vm.payload()
+    assert "기준선 저장" in str(p1["brief_delta"])
+    assert len(p1["brief"]["desk5_verification"]["evidence_links"]) >= 1
+    assert p1["brief"]["desk6_red_team"]["invalidation_watch"]["status"] in {"safe", "approaching", "breached"}
+    assert len(p1["source_statuses"]) >= 1
+
+    # Adding a strong bearish remark updates brief_delta vs initial baseline
+    vm.submit_intel(
+        raw_text="긴급 관세 인상과 전쟁 위기 고조 및 대규모 자금 유출 경보",
+        item_type_str="official_remark",
+        speaker_name="재무장관",
+        use_ai=False,
+    )
+    vm.submit_intel(
+        raw_text="추가 금리 인상 및 긴축 정책 공식 발표",
+        item_type_str="official_remark",
+        speaker_name="연준 총재",
+        use_ai=False,
+    )
+    p2 = vm.payload()
+    assert "지난 보고 대비:" in str(p2["brief_delta"])
+    assert p2["timeframe_consensus"]["total_count"] >= 1

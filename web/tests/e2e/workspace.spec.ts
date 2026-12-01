@@ -13,6 +13,12 @@ test.describe("White House Trading Situation Room E2E", () => {
     await expect(page.getByText("실거래 주문 원천 차단 · 읽기 전용 시세 관제")).toBeVisible();
     await expect(page.getByTestId("vip-three-lines")).toContainText("핵심 본질");
     await expect(page.getByTestId("redteam-invalidation")).toContainText("판단 폐기 기준선");
+    await expect(page.getByTestId("data-freshness-badge")).toBeVisible();
+    await expect(page.getByTestId("invalidation-watch-badge")).toBeVisible();
+    await expect(page.getByTestId("timeframe-consensus")).toBeVisible();
+    await expect(page.getByTestId("source-status-strip")).toBeVisible();
+    await page.getByTestId("toggle-evidence-btn").click();
+    await expect(page.getByTestId("evidence-trace-list")).toBeVisible();
 
     // Switch symbol to ETHUSDT & timeframe to 4h
     await page.locator("#global-symbol-select").selectOption("ETHUSDT");

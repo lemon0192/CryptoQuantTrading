@@ -186,6 +186,15 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
         official_count: 1,
         quarantined_rumor_count: 1,
         cross_adjustment: 10,
+        evidence_links: [
+          {
+            ref_id: "desk1-trend",
+            category_label: "제1본부 차트",
+            title: "상승 정배열 순항",
+            reason: "단기·장기 정배열 유지",
+            stance: "bullish",
+          },
+        ],
       },
       desk6_red_team: {
         dissent_headline: "기대감 선반영 후 차익 매물 출회 가능성 점검",
@@ -193,6 +202,24 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
         blind_spots: ["단기 차익 실현 물량"],
         invalidation_price: 86500,
         invalidation_rule: "$86,500 하향 이탈 시 상승 우위 판단 즉시 폐기",
+        invalidation_watch: {
+          status: calm ? "safe" : "approaching",
+          status_label: calm ? "안전 거리 유지" : "폐기선 접근 주의",
+          headline: calm ? "여유 유지 중" : "폐기 기준선까지 1.10% 남아 접근 경보가 켜졌습니다.",
+          detail: "직전 마감 봉 기준",
+          distance_pct: calm ? 4.2 : 1.1,
+          checked_closed_close: 87450,
+          checked_bar_time: "11-27 03:00 UTC",
+          skipped_incomplete_bars: 0,
+        },
+      },
+      freshness: {
+        level: "fresh",
+        label: "실시간 양호",
+        stale_minutes: 0,
+        confidence_multiplier: 1.0,
+        extremes_suppressed: false,
+        notice: "최신 시세 기준으로 정상 판독 중입니다.",
       },
       scenarios: [
         {
@@ -243,6 +270,31 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
       ],
     },
     executive_memo: "비서실장 종합 메모입니다.",
+    brief_delta: "지난 보고 대비: 상승 확률 +6%p",
+    timeframe_consensus: {
+      dominant_stance: "bullish",
+      aligned_count: 3,
+      total_count: 4,
+      summary_line: "4개 시간 단위 중 3개 상승 합의 (완성 봉 기준)",
+      votes: [
+        { timeframe: "15m", label: "15분", stance: "bullish", stance_label: "상승", score: 25, closed_bars: 40 },
+        { timeframe: "1h", label: "1시간", stance: "bullish", stance_label: "상승", score: 42, closed_bars: 40 },
+        { timeframe: "4h", label: "4시간", stance: "bullish", stance_label: "상승", score: 30, closed_bars: 40 },
+        { timeframe: "1d", label: "일간", stance: "neutral", stance_label: "중립", score: 5, closed_bars: 40 },
+      ],
+    },
+    source_statuses: [
+      { name: "Bybit 현물 시세", kind: "market", status: "ok", item_count: 96, last_ok_at: "04:00 UTC", message: "정상" },
+    ],
+    ai_stats: {
+      configured: true,
+      daily_used: 2,
+      daily_limit: 50,
+      budget_exhausted: false,
+      cache_hits: 1,
+      fast_model: "gpt-6-luna",
+      reasoning_model: "gpt-6-luna",
+    },
     qa_messages: [
       {
         id: "1",
@@ -279,6 +331,15 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(await screen.findByText(/4단계 · 우호적 흐름/)).toBeInTheDocument();
     expect(screen.getByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
     expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
+    expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
+    expect(screen.getByTestId("data-freshness-badge")).toHaveTextContent("실시간 양호");
+    expect(screen.getByTestId("invalidation-watch-badge")).toHaveTextContent("폐기선 접근 주의");
+    expect(screen.getByTestId("timeframe-consensus")).toHaveTextContent("3개 상승 합의");
+    expect(screen.getByTestId("source-status-strip")).toHaveTextContent("Bybit 현물 시세");
+
+    fireEvent.click(screen.getByTestId("toggle-evidence-btn"));
+    expect(screen.getByTestId("evidence-trace-list")).toHaveTextContent("상승 정배열 순항");
+
     expect(screen.queryByRole("button", { name: /실거래|실주문|매수 주문|매도 주문/ })).toBeNull();
   });
 

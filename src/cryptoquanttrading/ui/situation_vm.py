@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
-from cryptoquanttrading.adapters.exchanges.public_klines import fetch_public_spot_candles
+from cryptoquanttrading.adapters.exchanges.public_klines import (
+    fetch_public_spot_candles_with_status,
+)
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
 from cryptoquanttrading.core.research.macro import MacroDirection, MacroDomain, MacroIntelItem
@@ -21,7 +24,9 @@ from cryptoquanttrading.core.research.situation_room import (
     PresidentDailyBrief,
     SituationIntelItem,
     TrustTier,
+    build_timeframe_consensus,
     compile_president_daily_brief,
+    compute_brief_delta,
     decode_intel_heuristically,
 )
 from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
@@ -219,9 +224,15 @@ class SituationRoomViewModel:
         self._executive_memo: str = str(saved["executive_memo"])
         self._last_refreshed_at: str = str(saved["last_refreshed_at"])
         self._feed_warnings: list[str] = []
-        self._candle_cache: dict[tuple[str, str], tuple[list[Candle], str]] = {}
+        self._candle_cache: dict[tuple[str, str], tuple[list[Candle], str, str]] = {}
+        self._market_venue: str = str(saved.get("market_venue") or "seed")
+        self._market_fetched_at: str = self._last_refreshed_at
+        raw_statuses = saved.get("source_statuses")
+        self._feed_source_statuses: list[dict[str, object]] = (
+            list(raw_statuses) if isinstance(raw_statuses, list) else []
+        )
 
-        self._candles, self._data_origin = self._resolve_candles(
+        self._candles, self._data_origin, self._market_venue = self._resolve_candles(
             self._symbol, self._timeframe, try_live=self._allow_live_market
         )
 
@@ -239,7 +250,7 @@ class SituationRoomViewModel:
         timeframe: Timeframe,
         *,
         try_live: bool,
-    ) -> tuple[list[Candle], str]:
+    ) -> tuple[list[Candle], str, str]:
         cache_key = (symbol, timeframe.value)
         if not try_live and cache_key in self._candle_cache:
             return self._candle_cache[cache_key]
@@ -248,16 +259,19 @@ class SituationRoomViewModel:
             try:
                 fetched = self._candle_fetcher(symbol, timeframe)
                 if fetched:
-                    self._candle_cache[cache_key] = (fetched, "LIVE")
-                    return fetched, "LIVE"
+                    self._candle_cache[cache_key] = (fetched, "LIVE", "custom")
+                    return fetched, "LIVE", "custom"
             except Exception:
                 pass
         elif try_live:
             try:
-                live = fetch_public_spot_candles(symbol, timeframe, bars=96, timeout=3.5)
+                live, venue, fetched_at = fetch_public_spot_candles_with_status(
+                    symbol, timeframe, bars=96, timeout=3.5
+                )
                 if len(live) >= 15:
-                    self._candle_cache[cache_key] = (live, "LIVE")
-                    return live, "LIVE"
+                    self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
+                    self._candle_cache[cache_key] = (live, "LIVE", venue)
+                    return live, "LIVE", venue
             except Exception:
                 pass
 
@@ -271,14 +285,14 @@ class SituationRoomViewModel:
                     if str(snap["symbol"]) == symbol and str(snap["timeframe"]) == timeframe.value:
                         loaded = list(load_snapshot_candles(catalog, str(snap["id"])))
                         if len(loaded) >= 10:
-                            self._candle_cache[cache_key] = (loaded[-96:], "SNAPSHOT")
-                            return loaded[-96:], "SNAPSHOT"
+                            self._candle_cache[cache_key] = (loaded[-96:], "SNAPSHOT", "snapshot")
+                            return loaded[-96:], "SNAPSHOT", "snapshot"
         except Exception:
             pass
 
         seeded = build_fallback_situation_candles(symbol, timeframe)
-        self._candle_cache[cache_key] = (seeded, "SEED")
-        return seeded, "SEED"
+        self._candle_cache[cache_key] = (seeded, "SEED", "seed")
+        return seeded, "SEED", "seed"
 
     def set_context(self, symbol: str, timeframe_str: str) -> dict[str, object]:
         sym = symbol.strip().upper()
@@ -291,7 +305,7 @@ class SituationRoomViewModel:
         self._symbol = sym
         self._timeframe = Timeframe(tf_clean)
         self._store.save_context(self._symbol, self._timeframe.value)
-        self._candles, self._data_origin = self._resolve_candles(
+        self._candles, self._data_origin, self._market_venue = self._resolve_candles(
             self._symbol, self._timeframe, try_live=self._allow_live_market
         )
         return self.payload()
@@ -314,22 +328,39 @@ class SituationRoomViewModel:
         self._store.save_weights(weights)
         return self.payload()
 
+    def _fetch_tf_candles(self, symbol: str, tf: Timeframe) -> tuple[str, list[Candle], str, datetime]:
+        if self._candle_fetcher is not None:
+            return tf.value, self._candle_fetcher(symbol, tf), "custom", datetime.now(tz=UTC)
+        candles, venue, fetched_at = fetch_public_spot_candles_with_status(
+            symbol, tf, bars=96, timeout=5.0
+        )
+        return tf.value, candles, venue, fetched_at
+
     def refresh_all(self) -> dict[str, object]:
-        """Fetch latest live public candles + Federal Reserve/global RSS/FRED feeds & re-compile PDB."""
+        """Fetch latest live public candles (multi-TF) + parallel RSS/FRED feeds & re-compile PDB."""
         warnings: list[str] = []
-        try:
-            if self._candle_fetcher is not None:
-                live_candles = self._candle_fetcher(self._symbol, self._timeframe)
-            else:
-                live_candles = fetch_public_spot_candles(
-                    self._symbol, self._timeframe, bars=96, timeout=5.0
-                )
-            if len(live_candles) >= 10:
-                self._candles = live_candles
-                self._data_origin = "LIVE"
-                self._candle_cache[(self._symbol, self._timeframe.value)] = (live_candles, "LIVE")
-        except Exception:
-            warnings.append("실시간 시세 연결이 지연되어 직전 정상 기준 시세를 유지했어요.")
+        all_tfs = [Timeframe(t["value"]) for t in SUPPORTED_TIMEFRAMES]
+        live_ok = False
+
+        with ThreadPoolExecutor(max_workers=len(all_tfs)) as pool:
+            futures = {pool.submit(self._fetch_tf_candles, self._symbol, tf): tf for tf in all_tfs}
+            for fut, tf in futures.items():
+                try:
+                    tf_key, live_candles, venue, fetched_at = fut.result()
+                    if len(live_candles) >= 10:
+                        self._candle_cache[(self._symbol, tf_key)] = (live_candles, "LIVE", venue)
+                        if tf == self._timeframe:
+                            self._candles = live_candles
+                            self._data_origin = "LIVE"
+                            self._market_venue = venue
+                            self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
+                            live_ok = True
+                except Exception:
+                    if tf == self._timeframe:
+                        warnings.append("실시간 시세 연결이 지연되어 직전 정상 기준 시세를 유지했어요.")
+
+        if not live_ok and self._data_origin == "SEED" and not warnings:
+            warnings.append("실시간 시세 연결이 지연되어 직전 기준 시세를 유지했어요.")
 
         try:
             snap = self._collector.collect_all()
@@ -340,15 +371,21 @@ class SituationRoomViewModel:
             ]
             if converted:
                 self._store.upsert_many_intel(converted)
+            self._feed_source_statuses = [st.as_dict() for st in snap.source_statuses]
             if snap.warnings and not converted:
                 warnings.append("일부 해외 정책·뉴스 피드 응답이 지연되어 저장된 첩보망을 유지했어요.")
         except Exception:
             warnings.append("해외 뉴스 피드 연결이 지연되어 저장된 보고 항목으로 정제했어요.")
 
-        now_label = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+        now_utc = datetime.now(tz=UTC)
+        now_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
         self._last_refreshed_at = now_label
         self._feed_warnings = warnings
         self._store.touch_refreshed_at(now_label)
+        self._store.save_source_telemetry(self._market_venue, self._feed_source_statuses)
+
+        brief, _items = self.current_brief()
+        self._store.record_brief_snapshot(brief)
         return self.payload()
 
     def submit_intel(
@@ -403,6 +440,8 @@ class SituationRoomViewModel:
             candles=self._candles,
             items=items,
             weights=self._weights,
+            data_origin=self._data_origin,
+            as_of=datetime.now(tz=UTC),
         )
         recent_qa = self._store.list_qa(limit=6)
         answer, mode = self._ai.ask_chief_of_staff(
@@ -435,6 +474,8 @@ class SituationRoomViewModel:
             candles=self._candles,
             items=items,
             weights=self._weights,
+            data_origin=self._data_origin,
+            as_of=datetime.now(tz=UTC),
         )
         memo, _mode = self._ai.generate_executive_memo(brief=brief, items=items)
         self._executive_memo = memo
@@ -449,11 +490,65 @@ class SituationRoomViewModel:
             candles=self._candles,
             items=items,
             weights=self._weights,
+            data_origin=self._data_origin,
+            as_of=datetime.now(tz=UTC),
         )
         return brief, items
 
+    def _market_source_status(self) -> dict[str, object]:
+        if self._data_origin == "LIVE":
+            venue_name = (
+                "Bybit 현물 시세"
+                if self._market_venue == "bybit"
+                else "Binance Vision 예비 시세"
+                if self._market_venue == "binance_vision"
+                else "실시간 공개 시세"
+            )
+            status = "fallback" if self._market_venue == "binance_vision" else "ok"
+            msg = (
+                f"{venue_name} 정상 수신 ({len(self._candles)}봉)"
+                if status == "ok"
+                else f"기본 경로 지연으로 {venue_name} 전환 수신"
+            )
+        elif self._data_origin == "SNAPSHOT":
+            venue_name = "로컬 시세 스냅샷"
+            status = "cached"
+            msg = f"저장된 시세 스냅샷 사용 ({len(self._candles)}봉)"
+        else:
+            venue_name = "내장 예시 시세"
+            status = "seed"
+            msg = "일제 갱신 전 내장 예시 시세 (극단 경보 제한)"
+        return {
+            "name": venue_name,
+            "kind": "market",
+            "status": status,
+            "item_count": len(self._candles),
+            "last_ok_at": self._market_fetched_at or self._last_refreshed_at or "-",
+            "message": msg,
+        }
+
     def payload(self) -> dict[str, object]:
+        now_utc = datetime.now(tz=UTC)
         brief, items = self.current_brief()
+        if self._store.snapshot_count(self._symbol, self._timeframe.value) == 0:
+            self._store.record_brief_snapshot(brief)
+        prev_snapshot = self._store.get_comparison_snapshot(brief)
+        brief_delta = compute_brief_delta(brief, prev_snapshot)
+
+        series_by_tf: dict[str, list[Candle]] = {self._timeframe.value: self._candles}
+        for tf_meta in SUPPORTED_TIMEFRAMES:
+            tf_val = tf_meta["value"]
+            if tf_val == self._timeframe.value:
+                continue
+            cached_entry = self._candle_cache.get((self._symbol, tf_val))
+            if cached_entry is not None:
+                series_by_tf[tf_val] = cached_entry[0]
+            elif self._data_origin == "SEED":
+                series_by_tf[tf_val] = build_fallback_situation_candles(
+                    self._symbol, Timeframe(tf_val), now=now_utc
+                )
+        timeframe_consensus = build_timeframe_consensus(series_by_tf, as_of=now_utc).as_dict()
+
         ordered_candles = sorted(self._candles, key=lambda c: c.open_time)
         spike_timestamps = {
             e.timestamp_ms for e in brief.desk2.events if e.volume_multiple >= Decimal("1.8")
@@ -490,9 +585,14 @@ class SituationRoomViewModel:
             "supported_timeframes": list(SUPPORTED_TIMEFRAMES),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),
+            "market_venue": self._market_venue,
             "last_refreshed_at": self._last_refreshed_at,
             "ai_enabled": self._ai.is_configured,
+            "ai_stats": self._ai.stats(),
             "feed_warnings": list(self._feed_warnings),
+            "source_statuses": [self._market_source_status(), *self._feed_source_statuses],
+            "brief_delta": brief_delta,
+            "timeframe_consensus": timeframe_consensus,
             "brief": brief.as_dict(items),
             "chart_series": {
                 "candles": candle_rows,

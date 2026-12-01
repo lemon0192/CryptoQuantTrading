@@ -3,6 +3,7 @@
 ## 이 앱
 - 목적: 실거래 주문이 원천 차단(`live_trading_enabled: false`)된 로컬 전용 암호화폐 백악관 상황실(PDB) 통합 트레이딩 관제 웹 워크스테이션.
 - 화면 구성: 4개 상황실 화면(`/` 집무실 브리핑 보드, `/surveillance` 제1·2본부 차트·이상 매매 감시실, `/intelligence` 제3·4·5본부 공직자 발언 해독·첩보 검증실, `/scenarios` 비서실장실 미래 3대 시나리오 작전판·참모 문답) + 상단 종목·시간단위 전환·일제 상황 갱신·화면 설정 모달.
-- 저장 데이터: 상황실 상태·발언/첩보·참모 문답(`situation_room.sqlite3`), UI 설정(`ui_settings.json`), 기존 퀀트 카탈로그/모의투자/리서치 원장(`catalog.sqlite3`, `paper_trading.sqlite3`, `research_ledger.sqlite3`), 보호 저장 LLM 설정(`llm_provider_config.json`, `.llm_secret.dpapi`).
-- 다음 계획: 코인·미국·한국 주식·거시 통합 상황실 확장 로드맵(Phase 11~16)은 `docs/ROADMAP_V2.md`. 실주문 연결은 범위 밖으로 영구 제외.
+- 저장 데이터: 상황실 상태·발언/첩보·참모 문답·브리핑 스냅샷(`situation_room.sqlite3` 내 `situation_brief_snapshots` 포함), UI 설정(`ui_settings.json`), 기존 퀀트 카탈로그/모의투자/리서치 원장(`catalog.sqlite3`, `paper_trading.sqlite3`, `research_ledger.sqlite3`), 보호 저장 LLM 설정(`llm_provider_config.json`, `.llm_secret.dpapi`).
+- Phase 11 완료 내용: 병렬 RSS/Atom/FRED 수집·서킷 브레이커·ETag/If-Modified-Since 캐시·부정문 반영 분류·유사 기사 병합, 시세 출처/신선도·시드 극단단계 제한, 완성 봉 기준 폐기선 근접/돌파 감시, 첩보 등급별 반감기, 제5본부 판정 근거 토글, 다중 시간 단위 합의, 이전 보고 대비 변화 요약, AI 입력 캐시·빠른/추론 모델 분리·일일 한도 폴백.
+- 다음 계획: Phase 12~16 통합 상황실 확장 로드맵은 `docs/ROADMAP_V2.md`. 실주문 연결은 범위 밖으로 영구 제외.
 - 핵심 결정: `core/`는 UI/웹/DB/네트워크를 import하지 않으며, 백악관 6대 참모 부서 교차검증·레드팀 반대 심문·VIP 3줄 브리핑을 `core/research/situation_room.py`에서 순수 도메인 로직으로 산출. 외부 AI 게이트웨이(`BAZE_API_KEY`/`BAZE_API_BASE`) 미설정 또는 장애 시에도 내장 규칙 기반 해독·시나리오 폴백으로 중단 없이 동작. 프론트엔드 빌드 산출물은 커밋하지 않고 CI에서 생성.
