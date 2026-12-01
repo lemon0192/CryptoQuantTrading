@@ -15,4 +15,6 @@
 
 **MVP 및 v1.0.0에서는 실주문을 제출하지 않는다 (`live_trading_enabled: false`, `simulation_only: true`).**
 
+이후 단계(Phase 10 상황실 ~ Phase 16 코인·주식·거시 통합 상황실)는 [ROADMAP_V2.md](./ROADMAP_V2.md)를 참고하십시오.
+
 Phase 0~9(`v1.0.0`) 전 과정을 완료했습니다. 상세 검수 내역은 [PHASE9_ACCEPTANCE.md](./PHASE9_ACCEPTANCE.md), [RELEASE_NOTES_v1.0.0.md](./RELEASE_NOTES_v1.0.0.md), [ADR-0010](./decisions/0010-phase9-v1-release-readiness.md)을 참고하십시오.

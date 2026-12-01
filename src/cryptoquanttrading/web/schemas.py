@@ -190,3 +190,16 @@ class SituationIntelSubmitRequest(BaseModel):
 
 class SituationAskRequest(BaseModel):
     question: str = ""
+
+
+class InspectorateLockRequest(BaseModel):
+    vip_stance: str = "none"
+    horizon_bars: int = 24
+
+
+class InspectorateApprovalRequest(BaseModel):
+    target_type: str = "weight_proposal"
+    target_id: str = ""
+    decision: str = "approved"
+    vip_stance: str = "none"
+    memo: str = ""

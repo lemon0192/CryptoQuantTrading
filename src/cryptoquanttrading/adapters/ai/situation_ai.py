@@ -2,16 +2,24 @@
 
 Server-only module: reads `BAZE_API_KEY` and `BAZE_API_BASE` from environment.
 Never exposes keys or raw upstream errors to client payloads.
+
+Phase 11-A upgrades:
+- SHA-256 input cache to avoid duplicate gateway calls for identical text/context.
+- Task-tiered model selection (`fast_model` for intake classification, `reasoning_model` for Q&A/memo).
+- Daily call budget (`CQT_AI_DAILY_LIMIT`) with automatic deterministic rule-engine fallback.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 
 from cryptoquanttrading.core.research.situation_room import (
     ImpactDirection,
@@ -29,6 +37,8 @@ RETRYABLE_AI_ERROR_MESSAGE = (
     "AI 요청을 완료하지 못했어요. 다시 시도해 주세요. 계속되면 앱 관리자에게 알려 주세요."
 )
 DEFAULT_BAZE_MODEL = "gpt-6-luna"
+DEFAULT_FAST_MODEL = "gpt-6-luna"
+DEFAULT_DAILY_AI_LIMIT = 50
 
 GatewayTransport = Callable[[str, dict[str, str], bytes, float], dict[str, object]]
 
@@ -73,7 +83,7 @@ def _default_gateway_post(
 
 
 class SituationGatewayAI:
-    """Calls BAZE AI Gateway when configured, with deterministic offline fallback."""
+    """Calls BAZE AI Gateway with input-hash cache, tiered models, daily budget, and offline fallback."""
 
     def __init__(
         self,
@@ -81,14 +91,27 @@ class SituationGatewayAI:
         api_key: str | None = None,
         api_base: str | None = None,
         model: str = DEFAULT_BAZE_MODEL,
+        fast_model: str | None = None,
+        reasoning_model: str | None = None,
+        daily_limit: int | None = None,
         transport: GatewayTransport | None = None,
         timeout_seconds: float = 20.0,
     ) -> None:
         self._api_key = api_key
         self._api_base = api_base
         self._model = model
+        self._fast_model = fast_model
+        self._reasoning_model = reasoning_model
+        self._explicit_daily_limit = daily_limit
         self._transport = transport if transport is not None else _default_gateway_post
         self._timeout = timeout_seconds
+
+        self._lock = threading.Lock()
+        self._decode_cache: dict[str, SituationIntelItem] = {}
+        self._memo_cache: dict[str, str] = {}
+        self._usage_date = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        self._daily_calls = 0
+        self._cache_hits = 0
 
     def _credentials(self) -> tuple[str, str]:
         key = (
@@ -103,15 +126,72 @@ class SituationGatewayAI:
         )
         return key, base
 
+    def _resolve_daily_limit(self) -> int:
+        if self._explicit_daily_limit is not None:
+            return max(0, self._explicit_daily_limit)
+        raw = os.environ.get("CQT_AI_DAILY_LIMIT", "").strip()
+        if raw.isdigit():
+            return int(raw)
+        return DEFAULT_DAILY_AI_LIMIT
+
+    def _resolve_model(self, tier: str) -> str:
+        if tier == "fast":
+            return (
+                self._fast_model
+                or os.environ.get("BAZE_FAST_MODEL", "").strip()
+                or self._model
+                or DEFAULT_FAST_MODEL
+            )
+        return (
+            self._reasoning_model
+            or os.environ.get("BAZE_REASONING_MODEL", "").strip()
+            or self._model
+            or DEFAULT_BAZE_MODEL
+        )
+
+    def _rollover_day_locked(self) -> None:
+        today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        if today != self._usage_date:
+            self._usage_date = today
+            self._daily_calls = 0
+
+    def _has_budget(self) -> bool:
+        limit = self._resolve_daily_limit()
+        with self._lock:
+            self._rollover_day_locked()
+            return self._daily_calls < limit
+
+    def _consume_budget(self) -> None:
+        with self._lock:
+            self._rollover_day_locked()
+            self._daily_calls += 1
+
     @property
     def is_configured(self) -> bool:
         key, base = self._credentials()
         return bool(key and base)
 
+    def stats(self) -> dict[str, object]:
+        limit = self._resolve_daily_limit()
+        with self._lock:
+            self._rollover_day_locked()
+            used = self._daily_calls
+            hits = self._cache_hits
+        return {
+            "configured": self.is_configured,
+            "daily_used": used,
+            "daily_limit": limit,
+            "budget_exhausted": used >= limit,
+            "cache_hits": hits,
+            "fast_model": self._resolve_model("fast"),
+            "reasoning_model": self._resolve_model("reasoning"),
+        }
+
     def _chat_completion(
         self,
         messages: list[dict[str, str]],
         *,
+        model_tier: str = "reasoning",
         json_mode: bool = False,
         max_tokens: int = 550,
     ) -> str:
@@ -124,13 +204,14 @@ class SituationGatewayAI:
             "Authorization": f"Bearer {key}",
         }
         payload: dict[str, object] = {
-            "model": self._model,
+            "model": self._resolve_model(model_tier),
             "messages": messages,
             "temperature": 0.2,
             "max_tokens": max_tokens,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        self._consume_budget()
         envelope = self._transport(
             url,
             headers,
@@ -171,6 +252,43 @@ class SituationGatewayAI:
             )
             return item, "rule_engine"
 
+        cache_key = hashlib.sha256(
+            f"{item_type.value}|{speaker_name.strip()}|{speaker_role.strip()}|{source_name.strip()}|{raw_text.strip()}".encode()
+        ).hexdigest()
+        with self._lock:
+            cached = self._decode_cache.get(cache_key)
+            if cached is not None:
+                self._cache_hits += 1
+        if cached is not None:
+            reused = SituationIntelItem(
+                intel_id=intel_id,
+                item_type=cached.item_type,
+                domain=cached.domain,
+                trust_tier=cached.trust_tier,
+                direction=cached.direction,
+                impact_score=cached.impact_score,
+                speaker_name=cached.speaker_name,
+                speaker_role=cached.speaker_role,
+                source_name=cached.source_name,
+                published_at=published_at,
+                surface_summary=cached.surface_summary,
+                hidden_context=cached.hidden_context,
+                is_example=False,
+            )
+            return reused, "baze_ai_cached"
+
+        if not self._has_budget():
+            item = decode_intel_heuristically(
+                raw_text,
+                intel_id=intel_id,
+                published_at=published_at,
+                item_type=item_type,
+                speaker_name=speaker_name,
+                speaker_role=speaker_role,
+                source_name=source_name,
+            )
+            return item, "budget_fallback"
+
         system_prompt = (
             "당신은 백악관 상황실 제3본부(공직자·정책 해독국) 및 제5본부(방첩·진위 검증실) 수석 분석관입니다. "
             "입력된 발언·뉴스·첩보를 분석해 반드시 순수 JSON 객체만 반환하세요. 마크다운 기호(**, #, -)는 절대 쓰지 마세요.\n"
@@ -191,11 +309,13 @@ class SituationGatewayAI:
             f"입력 출처: {source_name or '상황실 직접 접수'}\n"
             f"원문 내용: {raw_text.strip()}"
         )
+        tier_choice = "fast" if item_type is IntelType.MARKET_NEWS else "reasoning"
         raw_reply = self._chat_completion(
             [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            model_tier=tier_choice,
             json_mode=True,
             max_tokens=500,
         )
@@ -255,24 +375,24 @@ class SituationGatewayAI:
             else "현장 첩보 접수 · 격리 감시"
         )
 
-        return (
-            SituationIntelItem(
-                intel_id=intel_id,
-                item_type=item_type,
-                domain=domain,
-                trust_tier=trust_tier,
-                direction=direction,
-                impact_score=score,
-                speaker_name=eff_speaker,
-                speaker_role=eff_role,
-                source_name=eff_source,
-                published_at=published_at,
-                surface_summary=surface,
-                hidden_context=hidden,
-                is_example=False,
-            ),
-            "baze_ai",
+        result = SituationIntelItem(
+            intel_id=intel_id,
+            item_type=item_type,
+            domain=domain,
+            trust_tier=trust_tier,
+            direction=direction,
+            impact_score=score,
+            speaker_name=eff_speaker,
+            speaker_role=eff_role,
+            source_name=eff_source,
+            published_at=published_at,
+            surface_summary=surface,
+            hidden_context=hidden,
+            is_example=False,
         )
+        with self._lock:
+            self._decode_cache[cache_key] = result
+        return result, "baze_ai"
 
     def ask_chief_of_staff(
         self,
@@ -283,8 +403,9 @@ class SituationGatewayAI:
         recent_qa: Sequence[dict[str, str]] = (),
     ) -> tuple[str, str]:
         """Answer VIP question synthesizing all 6 desks in plain Korean sentences."""
-        if not self.is_configured:
-            return answer_vip_question_deterministically(question, brief, items), "rule_engine"
+        if not self.is_configured or not self._has_budget():
+            mode = "budget_fallback" if (self.is_configured and not self._has_budget()) else "rule_engine"
+            return answer_vip_question_deterministically(question, brief, items), mode
 
         verified_lines = [
             f"[{it.speaker_name}/{TRUST_LABEL(it.trust_tier)}] 표면: {it.surface_summary} / 속뜻: {it.hidden_context}"
@@ -324,7 +445,7 @@ class SituationGatewayAI:
             messages.append({"role": role, "content": str(turn.get("content", ""))})
         messages.append({"role": "user", "content": question.strip()})
 
-        reply = self._chat_completion(messages, json_mode=False, max_tokens=520)
+        reply = self._chat_completion(messages, model_tier="reasoning", json_mode=False, max_tokens=520)
         return strip_markdown_artifacts(reply), "baze_ai"
 
     def generate_executive_memo(
@@ -337,6 +458,20 @@ class SituationGatewayAI:
         if not self.is_configured:
             memo = answer_vip_question_deterministically("향후 3대 시나리오 핵심 대응 지침 요약", brief, items)
             return memo, "rule_engine"
+
+        memo_key = hashlib.sha256(
+            f"{brief.symbol}|{brief.timeframe}|{brief.posture_level}|{brief.up_prob_pct}|{brief.desk5.pattern_code}|{brief.desk6.invalidation_price}".encode()
+        ).hexdigest()
+        with self._lock:
+            cached = self._memo_cache.get(memo_key)
+            if cached is not None:
+                self._cache_hits += 1
+        if cached is not None:
+            return cached, "baze_ai_cached"
+
+        if not self._has_budget():
+            memo = answer_vip_question_deterministically("향후 3대 시나리오 핵심 대응 지침 요약", brief, items)
+            return memo, "budget_fallback"
 
         system_prompt = (
             "당신은 백악관 트레이딩 상황실 비서실장입니다. 현재 6개 부서 보고서와 3대 미래 시나리오를 바탕으로 "
@@ -354,10 +489,14 @@ class SituationGatewayAI:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            model_tier="reasoning",
             json_mode=False,
             max_tokens=420,
         )
-        return strip_markdown_artifacts(reply), "baze_ai"
+        cleaned = strip_markdown_artifacts(reply)
+        with self._lock:
+            self._memo_cache[memo_key] = cleaned
+        return cleaned, "baze_ai"
 
 
 def TRUST_LABEL(tier: TrustTier) -> str:

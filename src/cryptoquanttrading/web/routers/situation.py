@@ -6,6 +6,8 @@ from fastapi import APIRouter
 
 from cryptoquanttrading.web.deps import SessionDep
 from cryptoquanttrading.web.schemas import (
+    InspectorateApprovalRequest,
+    InspectorateLockRequest,
     SituationAskRequest,
     SituationContextRequest,
     SituationIntelSubmitRequest,
@@ -118,4 +120,47 @@ def generate_situation_memo(session: SessionDep) -> dict[str, object]:
         return safe_call(
             lambda: session.situation_vm.generate_memo(),
             "비서실장 특별 작전평 생성 실패",
+        )
+
+
+@router.post("/inspectorate/lock")
+def lock_inspectorate_forecast(
+    body: InspectorateLockRequest,
+    session: SessionDep,
+) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.lock_current_forecast(
+                vip_stance=body.vip_stance,
+                horizon_bars=body.horizon_bars,
+            ),
+            "시나리오 불변 원장 기록 실패",
+        )
+
+
+@router.post("/inspectorate/grade")
+def grade_inspectorate_forecasts(session: SessionDep) -> dict[str, object]:
+    with session.lock:
+        def _run() -> dict[str, object]:
+            session.situation_vm.grade_due_forecasts()
+            return session.situation_payload()
+
+        return safe_call(_run, "만기 시나리오 자동 채점 실패")
+
+
+@router.post("/inspectorate/approve")
+def approve_inspectorate_proposal(
+    body: InspectorateApprovalRequest,
+    session: SessionDep,
+) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.submit_inspectorate_approval(
+                target_type=body.target_type,
+                target_id=body.target_id,
+                decision=body.decision,
+                vip_stance=body.vip_stance,
+                memo=body.memo,
+            ),
+            "VIP 감찰 결재 처리 실패",
         )

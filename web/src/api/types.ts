@@ -393,6 +393,7 @@ export interface SituationIntelItemPayload {
   direction: "bullish" | "neutral" | "bearish";
   direction_label: string;
   impact_score: number;
+  decay_pct?: number;
   speaker_name: string;
   speaker_role: string;
   source_name: string;
@@ -402,6 +403,14 @@ export interface SituationIntelItemPayload {
   is_example: boolean;
   is_rumor: boolean;
   cross_check_note: string;
+}
+
+export interface EvidenceLinkPayload {
+  ref_id: string;
+  category_label: string;
+  title: string;
+  reason: string;
+  stance: "bullish" | "neutral" | "bearish" | string;
 }
 
 export interface Desk5VerificationPayload {
@@ -416,6 +425,18 @@ export interface Desk5VerificationPayload {
   official_count: number;
   quarantined_rumor_count: number;
   cross_adjustment: number;
+  evidence_links?: EvidenceLinkPayload[];
+}
+
+export interface InvalidationWatchPayload {
+  status: "safe" | "approaching" | "breached" | string;
+  status_label: string;
+  headline: string;
+  detail: string;
+  distance_pct: number;
+  checked_closed_close: number;
+  checked_bar_time: string;
+  skipped_incomplete_bars: number;
 }
 
 export interface Desk6RedTeamPayload {
@@ -424,6 +445,54 @@ export interface Desk6RedTeamPayload {
   blind_spots: string[];
   invalidation_price: number;
   invalidation_rule: string;
+  invalidation_watch?: InvalidationWatchPayload;
+  pattern_sample_count?: number | null;
+  sample_sufficiency_warning?: string;
+}
+
+export interface DataFreshnessPayload {
+  level: "fresh" | "aging" | "stale" | "seed" | string;
+  label: string;
+  stale_minutes: number;
+  confidence_multiplier: number;
+  extremes_suppressed: boolean;
+  notice: string;
+}
+
+export interface FeedSourceStatusPayload {
+  name: string;
+  kind: string;
+  status: "ok" | "cached" | "fallback" | "circuit_open" | "error" | "seed" | string;
+  item_count: number;
+  last_ok_at: string;
+  message: string;
+}
+
+export interface TimeframeVotePayload {
+  timeframe: string;
+  label: string;
+  stance: "bullish" | "neutral" | "bearish" | string;
+  stance_label: string;
+  score: number;
+  closed_bars: number;
+}
+
+export interface TimeframeConsensusPayload {
+  dominant_stance: "bullish" | "neutral" | "bearish" | string;
+  aligned_count: number;
+  total_count: number;
+  summary_line: string;
+  votes: TimeframeVotePayload[];
+}
+
+export interface AiStatsPayload {
+  configured: boolean;
+  daily_used: number;
+  daily_limit: number;
+  budget_exhausted: boolean;
+  cache_hits: number;
+  fast_model: string;
+  reasoning_model: string;
 }
 
 export interface FutureScenarioPayload {
@@ -467,6 +536,7 @@ export interface PresidentBriefPayload {
   desk6_red_team: Desk6RedTeamPayload;
   scenarios: FutureScenarioPayload[];
   weights: BriefingWeightsPayload;
+  freshness?: DataFreshnessPayload;
 }
 
 export interface SituationCandleBar {
@@ -490,6 +560,180 @@ export interface SituationQaMessage {
   created_at: string;
 }
 
+export interface InstrumentSpecPayload {
+  symbol: string;
+  display_name_ko: string;
+  asset_class: string;
+  asset_class_label: string;
+  theater: string;
+  theater_label: string;
+  venue: string;
+  currency: string;
+  calendar_code: string;
+  tick_size: string;
+  lot_size: string;
+}
+
+export interface SessionStatusPayload {
+  calendar_code: string;
+  state: string;
+  state_label: string;
+  is_trading_active: boolean;
+  is_regular: boolean;
+  local_timezone: string;
+  local_time_str: string;
+  kst_time_str: string;
+  as_of_utc: string;
+  holiday_name?: string;
+  early_close_reason?: string;
+}
+
+export interface TheaterSessionPayload extends SessionStatusPayload {
+  theater: string;
+  theater_label: string;
+  is_delayed?: boolean;
+}
+
+export interface EventStandbyItemPayload {
+  event_id: string;
+  category: string;
+  title_ko: string;
+  impact: string;
+  scheduled_utc: string;
+  scheduled_kst: string;
+  hours_until: number;
+  is_standby: boolean;
+  description_ko: string;
+}
+
+export interface EventStandbyPayload {
+  is_standby: boolean;
+  standby_label: string;
+  widen_scenario_dispersion: boolean;
+  standby_events: EventStandbyItemPayload[];
+  next_event: EventStandbyItemPayload | null;
+}
+
+export interface VipAgendaItemPayload {
+  agenda_id: string;
+  tag: string;
+  title: string;
+  detail: string;
+  tone: string;
+}
+
+export interface CrossMarketPayload {
+  coupling: {
+    regime: string;
+    regime_label: string;
+    correlation: number;
+    btc_change_pct: number;
+    qqq_change_pct: number;
+    breakdown_detected: boolean;
+    summary_line: string;
+  };
+  headwind: {
+    headwind_active: boolean;
+    us10y_level: number | null;
+    us10y_change_bp: number;
+    dxy_level: number | null;
+    dxy_change_pct: number;
+    status_label: string;
+    summary_line: string;
+  };
+  kimchi_premium: {
+    premium_pct: number | null;
+    status_label: string;
+    tone: string;
+    summary_line: string;
+  };
+  vip_agendas: VipAgendaItemPayload[];
+}
+
+export interface InspectorateDeskScorecardPayload {
+  desk_key: string;
+  desk_label: string;
+  judged_count: number;
+  hit_count: number;
+  hit_rate_pct: number | null;
+  current_weight: number;
+  suggested_weight: number;
+}
+
+export interface InspectorateWeightProposalPayload {
+  proposal_id: string;
+  has_changes: boolean;
+  current_weights: Record<string, number>;
+  suggested_weights: Record<string, number>;
+  rationale: string;
+  status: "pending" | "approved" | "deferred" | "rejected" | string;
+}
+
+export interface InspectorateMissPayload {
+  forecast_id: string;
+  symbol: string;
+  timeframe: string;
+  issued_at_utc: string;
+  brier_score: number;
+  realized_return_pct: number;
+  miss_root_cause: string;
+}
+
+export interface InspectorateApprovalPayload {
+  approval_id: string;
+  target_type: string;
+  target_id: string;
+  decision: "approved" | "deferred" | "rejected" | string;
+  vip_stance: "none" | "up" | "flat" | "down" | string;
+  memo: string;
+  created_at_utc: string;
+}
+
+export interface InspectorateForecastRowPayload {
+  forecast_id: string;
+  symbol: string;
+  timeframe: string;
+  theater: string;
+  pattern_code: string;
+  issued_at_utc: string;
+  expires_at_utc: string;
+  horizon_bars: number;
+  anchor_close: number;
+  up_prob_pct: number;
+  flat_prob_pct: number;
+  down_prob_pct: number;
+  predicted_top: string;
+  posture_level: number;
+  vip_stance: string;
+  integrity_ok: boolean;
+  grading: {
+    realized_outcome: string;
+    realized_close: number;
+    realized_return_pct: number;
+    brier_score: number;
+    is_hit: boolean;
+    vip_hit: boolean | null;
+    miss_root_cause: string;
+  } | null;
+}
+
+export interface InspectorateReportPayload {
+  period_label: string;
+  total_issued: number;
+  graded_count: number;
+  pending_count: number;
+  hit_rate_pct: number | null;
+  avg_brier_score: number | null;
+  brier_skill_vs_uniform: number | null;
+  vip_judged_count: number;
+  vip_hit_rate_pct: number | null;
+  top_misses: InspectorateMissPayload[];
+  desk_scorecards: InspectorateDeskScorecardPayload[];
+  weight_proposal: InspectorateWeightProposalPayload;
+  recent_forecasts: InspectorateForecastRowPayload[];
+  approvals: InspectorateApprovalPayload[];
+}
+
 export interface SituationRoomPayload {
   live_trading_enabled: false;
   simulation_only: true;
@@ -499,11 +743,25 @@ export interface SituationRoomPayload {
   timeframe: string;
   timeframe_label: string;
   supported_timeframes: Array<{ value: string; label: string }>;
+  theater?: string;
+  theater_label?: string;
+  instrument?: InstrumentSpecPayload;
+  session_status?: SessionStatusPayload;
+  theater_sessions?: TheaterSessionPayload[];
+  is_delayed?: boolean;
+  event_standby?: EventStandbyPayload;
+  cross_market?: CrossMarketPayload;
+  inspectorate?: InspectorateReportPayload;
   data_origin: string;
   data_origin_label: string;
+  market_venue?: string;
   last_refreshed_at: string;
   ai_enabled: boolean;
+  ai_stats?: AiStatsPayload;
   feed_warnings: string[];
+  source_statuses?: FeedSourceStatusPayload[];
+  brief_delta?: string;
+  timeframe_consensus?: TimeframeConsensusPayload;
   brief: PresidentBriefPayload;
   chart_series: {
     candles: SituationCandleBar[];

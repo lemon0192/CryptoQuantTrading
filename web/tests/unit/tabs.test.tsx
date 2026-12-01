@@ -6,6 +6,7 @@ import type { SituationRoomPayload } from "../../src/api/types";
 import { SettingsModal } from "../../src/components/SettingsModal";
 import { ChartSurveillancePage } from "../../src/pages/situation/ChartSurveillancePage";
 import { ExecutiveBriefPage } from "../../src/pages/situation/ExecutiveBriefPage";
+import { InspectoratePage } from "../../src/pages/situation/InspectoratePage";
 import { IntelVerificationPage } from "../../src/pages/situation/IntelVerificationPage";
 import { ScenarioCommandPage } from "../../src/pages/situation/ScenarioCommandPage";
 import { useWorkspaceStore } from "../../src/store/useWorkspaceStore";
@@ -35,6 +36,87 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
       { value: "1h", label: "1시간 흐름" },
       { value: "4h", label: "4시간 흐름" },
     ],
+    theater: "crypto",
+    theater_label: "코인 전구",
+    session_status: {
+      calendar_code: "CRYPTO_24_7",
+      state: "continuous_24_7",
+      state_label: "24시간 가동",
+      is_trading_active: true,
+      is_regular: true,
+      local_timezone: "UTC",
+      local_time_str: "2026-11-27 04:00 UTC",
+      kst_time_str: "2026-11-27 13:00 KST",
+      as_of_utc: "2026-11-27T04:00:00Z",
+    },
+    theater_sessions: [
+      {
+        theater: "crypto",
+        theater_label: "코인 전구",
+        calendar_code: "CRYPTO_24_7",
+        state: "continuous_24_7",
+        state_label: "24시간 가동",
+        is_trading_active: true,
+        is_regular: true,
+        local_timezone: "UTC",
+        local_time_str: "2026-11-27 04:00 UTC",
+        kst_time_str: "2026-11-27 13:00 KST",
+        as_of_utc: "2026-11-27T04:00:00Z",
+      },
+      {
+        theater: "us_equity",
+        theater_label: "미국 주식·ETF 전구",
+        calendar_code: "US_EQUITY",
+        state: "closed",
+        state_label: "장 마감",
+        is_trading_active: false,
+        is_regular: false,
+        local_timezone: "America/New_York",
+        local_time_str: "2026-11-26 23:00",
+        kst_time_str: "2026-11-27 13:00 KST",
+        as_of_utc: "2026-11-27T04:00:00Z",
+        is_delayed: true,
+      },
+    ],
+    is_delayed: false,
+    event_standby: {
+      is_standby: true,
+      standby_label: "이벤트 대기 · 미 연준 FOMC 금리 결정 (18시간 전)",
+      widen_scenario_dispersion: true,
+      standby_events: [],
+      next_event: null,
+    },
+    cross_market: {
+      coupling: {
+        regime: "coupled_risk_on",
+        regime_label: "동반 위험선호",
+        correlation: 0.68,
+        btc_change_pct: 1.5,
+        qqq_change_pct: 0.9,
+        breakdown_detected: false,
+        summary_line: "비트코인과 나스닥이 같은 방향입니다.",
+      },
+      headwind: {
+        headwind_active: false,
+        us10y_level: 4.25,
+        us10y_change_bp: 1.0,
+        dxy_level: 105.8,
+        dxy_change_pct: 0.1,
+        status_label: "거시 압력 보통",
+        summary_line: "금리·달러 압력이 안정적입니다.",
+      },
+      kimchi_premium: {
+        premium_pct: 1.2,
+        status_label: "김프 정상 (+1.2%)",
+        tone: "neutral",
+        summary_line: "정상 범위입니다.",
+      },
+      vip_agendas: [
+        { agenda_id: "agenda_coupling", tag: "크로스마켓 · ⑬", title: "동반 위험선호", detail: "비트코인과 나스닥이 같은 방향입니다.", tone: "bull" },
+        { agenda_id: "agenda_macro", tag: "거시 유동성 · ⑪", title: "거시 압력 보통", detail: "금리·달러 안정", tone: "neutral" },
+        { agenda_id: "agenda_event", tag: "48시간 일정", title: "이벤트 대기 경계", detail: "FOMC 18시간 전", tone: "warn" },
+      ],
+    },
     data_origin: "LIVE",
     data_origin_label: "실시간 공개 거래소 시세",
     last_refreshed_at: "2026-11-27 04:00 UTC",
@@ -186,6 +268,15 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
         official_count: 1,
         quarantined_rumor_count: 1,
         cross_adjustment: 10,
+        evidence_links: [
+          {
+            ref_id: "desk1-trend",
+            category_label: "제1본부 차트",
+            title: "상승 정배열 순항",
+            reason: "단기·장기 정배열 유지",
+            stance: "bullish",
+          },
+        ],
       },
       desk6_red_team: {
         dissent_headline: "기대감 선반영 후 차익 매물 출회 가능성 점검",
@@ -193,6 +284,24 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
         blind_spots: ["단기 차익 실현 물량"],
         invalidation_price: 86500,
         invalidation_rule: "$86,500 하향 이탈 시 상승 우위 판단 즉시 폐기",
+        invalidation_watch: {
+          status: calm ? "safe" : "approaching",
+          status_label: calm ? "안전 거리 유지" : "폐기선 접근 주의",
+          headline: calm ? "여유 유지 중" : "폐기 기준선까지 1.10% 남아 접근 경보가 켜졌습니다.",
+          detail: "직전 마감 봉 기준",
+          distance_pct: calm ? 4.2 : 1.1,
+          checked_closed_close: 87450,
+          checked_bar_time: "11-27 03:00 UTC",
+          skipped_incomplete_bars: 0,
+        },
+      },
+      freshness: {
+        level: "fresh",
+        label: "실시간 양호",
+        stale_minutes: 0,
+        confidence_multiplier: 1.0,
+        extremes_suppressed: false,
+        notice: "최신 시세 기준으로 정상 판독 중입니다.",
       },
       scenarios: [
         {
@@ -243,6 +352,31 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
       ],
     },
     executive_memo: "비서실장 종합 메모입니다.",
+    brief_delta: "지난 보고 대비: 상승 확률 +6%p",
+    timeframe_consensus: {
+      dominant_stance: "bullish",
+      aligned_count: 3,
+      total_count: 4,
+      summary_line: "4개 시간 단위 중 3개 상승 합의 (완성 봉 기준)",
+      votes: [
+        { timeframe: "15m", label: "15분", stance: "bullish", stance_label: "상승", score: 25, closed_bars: 40 },
+        { timeframe: "1h", label: "1시간", stance: "bullish", stance_label: "상승", score: 42, closed_bars: 40 },
+        { timeframe: "4h", label: "4시간", stance: "bullish", stance_label: "상승", score: 30, closed_bars: 40 },
+        { timeframe: "1d", label: "일간", stance: "neutral", stance_label: "중립", score: 5, closed_bars: 40 },
+      ],
+    },
+    source_statuses: [
+      { name: "Bybit 현물 시세", kind: "market", status: "ok", item_count: 96, last_ok_at: "04:00 UTC", message: "정상" },
+    ],
+    ai_stats: {
+      configured: true,
+      daily_used: 2,
+      daily_limit: 50,
+      budget_exhausted: false,
+      cache_hits: 1,
+      fast_model: "gpt-6-luna",
+      reasoning_model: "gpt-6-luna",
+    },
     qa_messages: [
       {
         id: "1",
@@ -279,6 +413,19 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(await screen.findByText(/4단계 · 우호적 흐름/)).toBeInTheDocument();
     expect(screen.getByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
     expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
+    expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
+    expect(screen.getByTestId("data-freshness-badge")).toHaveTextContent("실시간 양호");
+    expect(screen.getByTestId("theater-session-badge")).toHaveTextContent("코인 전구 · 24시간 가동");
+    expect(screen.getByTestId("theater-status-strip")).toHaveTextContent("코인 전구");
+    expect(screen.getByTestId("event-standby-strip")).toHaveTextContent("이벤트 대기");
+    expect(screen.getByTestId("vip-agenda-cards")).toHaveTextContent("크로스마켓 · ⑬");
+    expect(screen.getByTestId("invalidation-watch-badge")).toHaveTextContent("폐기선 접근 주의");
+    expect(screen.getByTestId("timeframe-consensus")).toHaveTextContent("3개 상승 합의");
+    expect(screen.getByTestId("source-status-strip")).toHaveTextContent("Bybit 현물 시세");
+
+    fireEvent.click(screen.getByTestId("toggle-evidence-btn"));
+    expect(screen.getByTestId("evidence-trace-list")).toHaveTextContent("상승 정배열 순항");
+
     expect(screen.queryByRole("button", { name: /실거래|실주문|매수 주문|매도 주문/ })).toBeNull();
   });
 
@@ -360,6 +507,31 @@ describe("White House Situation Room 4-Screen Suite", () => {
     );
     await waitFor(() => {
       expect(screen.getByRole("dialog", { name: "화면 · 접근성 설정" })).toBeInTheDocument();
+    });
+  });
+
+  it("renders InspectoratePage summary and triggers forecast lock mutation", async () => {
+    const fixture = makeSituationFixture(false);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<InspectoratePage />);
+    expect(await screen.findByTestId("inspectorate-summary-grid")).toBeInTheDocument();
+    const lockBtn = screen.getByTestId("lock-forecast-btn");
+    expect(lockBtn).toHaveTextContent(/현재 3대 시나리오 원장 기록/);
+
+    fireEvent.click(lockBtn);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });
