@@ -174,14 +174,14 @@ export function SituationTechnicalChart({
       if (desk2.events.length > 0) {
         const shortLabel = (kind: string, mult: number, bullish: boolean): string => {
           if (kind === "volume_explosion") {
-            return `${mult.toFixed(1)}배 ${bullish ? "매수폭증" : "매도폭증"}`;
+            return `${bullish ? "▲" : "▼"}${mult.toFixed(1)}x`;
           }
-          if (kind === "wick_absorption") return "저가 매집";
-          if (kind === "wick_distribution") return "고점 매도";
-          if (kind === "shock_bar") return bullish ? "급등 충격봉" : "급락 충격봉";
-          return bullish ? "수급 유입" : "매물 출회";
+          if (kind === "wick_absorption") return "매집";
+          if (kind === "wick_distribution") return "매도";
+          if (kind === "shock_bar") return bullish ? "▲충격" : "▼충격";
+          return bullish ? "▲유입" : "▼출회";
         };
-        const recentTop = [...desk2.events].slice(-4);
+        const recentTop = [...desk2.events].slice(-3);
         const byTime = new Map<number, SeriesMarker<Time>>();
         for (const ev of recentTop) {
           const sec = Math.floor(ev.timestamp_ms / 1000) as UTCTimestamp;
@@ -250,7 +250,7 @@ export function SituationTechnicalChart({
           color: bear,
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
+          axisLabelVisible: false,
           title: "과열 70",
         });
         rsiSeries.createPriceLine({
@@ -258,7 +258,7 @@ export function SituationTechnicalChart({
           color: bull,
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
+          axisLabelVisible: false,
           title: "침체 30",
         });
       }

@@ -1,6 +1,19 @@
-export function formatUsdPrice(value: number | null | undefined): string {
+export function formatInstrumentPrice(
+  value: number | null | undefined,
+  currency?: string | null,
+): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return "-";
+  }
+  const cur = (currency ?? "USDT").toUpperCase();
+  if (cur === "KRW") {
+    return `${Math.round(value).toLocaleString("ko-KR")}원`;
+  }
+  if (cur === "PCT") {
+    return `${value.toFixed(2)}%`;
+  }
+  if (cur === "PTS") {
+    return `${value.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}pt`;
   }
   const abs = Math.abs(value);
   const digits = abs >= 1000 ? 2 : abs >= 10 ? 2 : 4;
@@ -8,6 +21,10 @@ export function formatUsdPrice(value: number | null | undefined): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
+}
+
+export function formatUsdPrice(value: number | null | undefined): string {
+  return formatInstrumentPrice(value, "USD");
 }
 
 export function postureToneClass(level: number): "bull" | "warn" | "bear" {

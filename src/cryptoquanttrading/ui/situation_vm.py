@@ -14,9 +14,6 @@ from cryptoquanttrading.adapters.disclosures import (
     build_seed_disclosures,
     fetch_dart_disclosures,
 )
-from cryptoquanttrading.adapters.exchanges.public_klines import (
-    fetch_public_spot_candles_with_status,
-)
 from cryptoquanttrading.adapters.kr_market_sources import (
     KrEquityUnifiedSource,
     build_seed_kr_investor_flow,
@@ -344,13 +341,11 @@ class SituationRoomViewModel:
                 pass
         elif try_live:
             try:
-                live, venue, fetched_at = fetch_public_spot_candles_with_status(
-                    symbol, timeframe, bars=96, timeout=3.5
-                )
-                if len(live) >= 15:
+                _tf_key, live, venue, fetched_at, origin = self._fetch_tf_candles(symbol, timeframe)
+                if len(live) >= 10:
                     self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
-                    self._candle_cache[cache_key] = (live, "LIVE", venue)
-                    return live, "LIVE", venue
+                    self._candle_cache[cache_key] = (live, origin, venue)
+                    return live, origin, venue
             except Exception:
                 pass
 

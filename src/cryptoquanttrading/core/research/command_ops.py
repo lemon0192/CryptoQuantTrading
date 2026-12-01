@@ -24,6 +24,7 @@ from cryptoquanttrading.core.research.disclosures import (
 from cryptoquanttrading.core.research.situation_room import (
     PresidentDailyBrief,
     SituationIntelItem,
+    format_asset_price,
 )
 
 _KST = ZoneInfo("Asia/Seoul")
@@ -129,8 +130,12 @@ def build_periodic_report(
     """Compile a periodic briefing entry from the current 6-Desk brief."""
     gen = generated_at_utc.astimezone(UTC) if generated_at_utc.tzinfo else generated_at_utc.replace(tzinfo=UTC)
     prefix = "[부재중 보고] " if is_missed_catchup else ""
-    headline = f"{prefix}{slot.slot_label} — {brief.posture_label}"
-    summary = f"{brief.vip_line_essence} / {brief.vip_line_crosscheck} / 지침: {brief.vip_line_directive}"
+    slot_time_kst = slot.scheduled_utc.astimezone(_KST).strftime("%m/%d %H:%M KST")
+    headline = f"{prefix}{slot.slot_label} ({slot_time_kst}) — {brief.posture_label}"
+    summary = (
+        f"[{slot.slot_label}] {brief.symbol} · {brief.vip_line_crosscheck} / "
+        f"지침: {brief.vip_line_directive}"
+    )
     rid = f"per-{slot.slot_key}-{slot.scheduled_utc.strftime('%Y%m%d%H%M')}"
     return PeriodicReportRecord(
         report_id=rid,
@@ -325,13 +330,16 @@ def build_deterministic_staff_debate(
         ref = ref.replace(tzinfo=UTC)
 
     d1, d2, d5, d6 = brief.desk1, brief.desk2, brief.desk5, brief.desk6
+    close_s = format_asset_price(d1.latest_close, brief.symbol)
+    sup_s = format_asset_price(d1.support_price, brief.symbol)
+    inv_s = format_asset_price(d6.invalidation_price, brief.symbol)
     turns = (
         DebateTurn(
             round_no=1,
             speaker="강세 참모 (제1·3본부)",
             stance="bull",
             argument=(
-                f"{brief.symbol} 현재가 ${d1.latest_close:,.2f} 기준 차트는 '{d1.trend_label}'이고 "
+                f"{brief.symbol} 현재가 {close_s} 기준 차트는 '{d1.trend_label}'이고 "
                 f"제5본부 검증 점수(공식 {d5.official_score:+.0f})가 추세 지속 가능성을 지지합니다."
             ),
         ),
@@ -349,7 +357,7 @@ def build_deterministic_staff_debate(
             stance="bull",
             argument=(
                 f"거래량 배수 {d2.latest_volume_multiple:.2f}배({d2.flow_bias_label})와 핵심 지지선 "
-                f"${d1.support_price:,.2f} 방어가 유지되는 한 상방 시나리오 유효성은 남아 있습니다."
+                f"{sup_s} 방어가 유지되는 한 상방 시나리오 유효성은 남아 있습니다."
             ),
         ),
         DebateTurn(
@@ -357,7 +365,7 @@ def build_deterministic_staff_debate(
             speaker="레드팀 (최종 반박)",
             stance="redteam",
             argument=(
-                f"단, 판단 폐기 기준선 ${d6.invalidation_price:,.2f} 이탈 시 즉시 가정이 붕괴되므로 "
+                f"단, 판단 폐기 기준선 {inv_s} 이탈 시 즉시 가정이 붕괴되므로 "
                 f"과신 금지가 필수입니다. {d6.sample_sufficiency_warning}".strip()
             ),
         ),

@@ -19,7 +19,7 @@ import { api } from "../../api/client";
 import {
   alertSeverityPillClass,
   directionPillClass,
-  formatUsdPrice,
+  formatInstrumentPrice,
   postureToneClass,
   trustTierPillClass,
 } from "../../utils/situationFormat";
@@ -27,6 +27,7 @@ import {
 export function ExecutiveBriefPage() {
   const queryClient = useQueryClient();
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [periodicExpanded, setPeriodicExpanded] = useState(false);
   const [holdSym, setHoldSym] = useState("005930");
   const [holdWeight, setHoldWeight] = useState("25");
   const { data, isLoading, error } = useQuery({
@@ -70,6 +71,8 @@ export function ExecutiveBriefPage() {
   const { brief } = data;
   const d1 = brief.desk1_technical;
   const d2 = brief.desk2_anomaly;
+  const currency = data.instrument?.currency;
+  const fmtPx = (v: number | null | undefined) => formatInstrumentPrice(v, currency);
   const d5 = brief.desk5_verification;
   const d6 = brief.desk6_red_team;
   const tone = postureToneClass(brief.posture_level);
@@ -138,7 +141,7 @@ export function ExecutiveBriefPage() {
             <h1 className="pdb-headline">{brief.posture_label}</h1>
             <div className="pdb-submeta">
               <span className="num" style={{ fontWeight: 700, color: "var(--text-primary)" }}>
-                {data.symbol_label} · {formatUsdPrice(d1.latest_close)} (
+                {data.symbol_label} · {fmtPx(d1.latest_close)} (
                 <span style={{ color: d1.price_change_pct >= 0 ? "var(--bull)" : "var(--bear)" }}>
                   {changeSign}
                   {d1.price_change_pct.toFixed(2)}%
@@ -214,22 +217,9 @@ export function ExecutiveBriefPage() {
           </div>
         </div>
 
-        {/* Theater Status Strip (Crypto / US / Macro) + 48h Event Standby Strip */}
+        {/* Theater Status Strip (Crypto / US / KR / Macro) + 48h Event Standby Strip */}
         {(data.theater_sessions?.length || data.event_standby) ? (
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 8,
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 12px",
-              borderRadius: 10,
-              background: "rgba(15, 23, 42, 0.55)",
-              border: "1px solid var(--border-subtle)",
-              marginBottom: 12,
-            }}
-          >
+          <div className="theater-status-bar">
             {data.theater_sessions && data.theater_sessions.length > 0 ? (
               <div
                 style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}
@@ -304,28 +294,9 @@ export function ExecutiveBriefPage() {
 
         {/* Top-3 VIP Agenda Cards (Cross-Market / Macro / Event) */}
         {data.cross_market?.vip_agendas?.length ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: 10,
-              marginTop: 12,
-            }}
-            data-testid="vip-agenda-cards"
-          >
+          <div className="vip-agenda-grid" data-testid="vip-agenda-cards">
             {data.cross_market.vip_agendas.map((ag) => (
-              <div
-                key={ag.agenda_id}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "rgba(15, 23, 42, 0.45)",
-                  border: "1px solid var(--border-subtle)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
-              >
+              <div key={ag.agenda_id} className="vip-agenda-card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                   <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", fontWeight: 700 }}>
                     {ag.tag}
@@ -458,12 +429,12 @@ export function ExecutiveBriefPage() {
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <AlertTriangle size={14} aria-hidden="true" />
                 <span className="num">
-                  판단 폐기 기준선: {formatUsdPrice(d6.invalidation_price)}
+                  판단 폐기 기준선: {fmtPx(d6.invalidation_price)}
                 </span>
               </div>
               {watch ? (
                 <span className="num" style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                  마감 종가 {formatUsdPrice(watch.checked_closed_close)} ({watch.checked_bar_time})
+                  마감 종가 {fmtPx(watch.checked_closed_close)} ({watch.checked_bar_time})
                 </span>
               ) : null}
             </div>
@@ -506,8 +477,8 @@ export function ExecutiveBriefPage() {
             </div>
             <p className="desk-prose">{d1.summary_line}</p>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: "0.81rem" }} className="num muted">
-              <span>핵심 지지 {formatUsdPrice(d1.support_price)}</span>
-              <span>핵심 저항 {formatUsdPrice(d1.resistance_price)}</span>
+              <span>핵심 지지 {fmtPx(d1.support_price)}</span>
+              <span>핵심 저항 {fmtPx(d1.resistance_price)}</span>
               <span>RSI {d1.rsi_14 !== null ? d1.rsi_14.toFixed(1) : "-"}</span>
             </div>
             <div style={{ marginTop: "auto", paddingTop: 4 }}>
@@ -681,12 +652,26 @@ export function ExecutiveBriefPage() {
             </div>
             {data.periodic_reports && data.periodic_reports.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {data.periodic_reports.slice(0, 3).map((rep) => (
+                {(periodicExpanded ? data.periodic_reports.slice(0, 4) : data.periodic_reports.slice(0, 1)).map((rep) => (
                   <div key={rep.report_id} className="evidence-trace-item">
                     <div style={{ fontWeight: 700, fontSize: "0.83rem" }}>{rep.headline}</div>
                     <div className="secondary">{rep.summary}</div>
                   </div>
                 ))}
+                {data.periodic_reports.length > 1 ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ alignSelf: "flex-start" }}
+                    onClick={() => setPeriodicExpanded((v) => !v)}
+                  >
+                    <span>
+                      {periodicExpanded
+                        ? "최근 1건만 보기"
+                        : `이전 정기·부재중 보고 ${Math.min(3, data.periodic_reports.length - 1)}건 더보기`}
+                    </span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <p className="desk-prose">정기 보고 기준 시각 도래 시 자동 기록됩니다.</p>

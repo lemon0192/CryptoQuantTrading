@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Radar } from "lucide-react";
 import { api } from "../../api/client";
 import { SituationTechnicalChart } from "../../components/SituationTechnicalChart";
-import { alertSeverityPillClass, formatUsdPrice } from "../../utils/situationFormat";
+import { alertSeverityPillClass, formatInstrumentPrice } from "../../utils/situationFormat";
 
 export function ChartSurveillancePage() {
   const { data, isLoading, error } = useQuery({
@@ -28,6 +28,8 @@ export function ChartSurveillancePage() {
 
   const d1 = data.brief.desk1_technical;
   const d2 = data.brief.desk2_anomaly;
+  const currency = data.instrument?.currency;
+  const fmtPx = (v: number | null | undefined) => formatInstrumentPrice(v, currency);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -50,7 +52,7 @@ export function ChartSurveillancePage() {
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="kpi-label">현재 기준 가격</span>
-          <span className="kpi-value">{formatUsdPrice(d1.latest_close)}</span>
+          <span className="kpi-value">{fmtPx(d1.latest_close)}</span>
           <span className="kpi-hint">
             직전 봉 대비 {d1.price_change_pct >= 0 ? "+" : ""}
             {d1.price_change_pct.toFixed(2)}%
@@ -59,7 +61,7 @@ export function ChartSurveillancePage() {
         <div className="kpi-card">
           <span className="kpi-label">단기 · 장기 이동평균</span>
           <span className="kpi-value">
-            {formatUsdPrice(d1.sma_fast)} / {formatUsdPrice(d1.sma_slow)}
+            {fmtPx(d1.sma_fast)} / {fmtPx(d1.sma_slow)}
           </span>
           <span className="kpi-hint">
             {d1.sma_fast_period}봉 평균 vs {d1.sma_slow_period}봉 평균
@@ -68,7 +70,7 @@ export function ChartSurveillancePage() {
         <div className="kpi-card">
           <span className="kpi-label">핵심 방어 지지선 · 돌파 저항선</span>
           <span className="kpi-value">
-            {formatUsdPrice(d1.support_price)} · {formatUsdPrice(d1.resistance_price)}
+            {fmtPx(d1.support_price)} · {fmtPx(d1.resistance_price)}
           </span>
           <span className="kpi-hint">최근 24개 봉 저점 방어선 및 고점 저항대</span>
         </div>
@@ -114,8 +116,8 @@ export function ChartSurveillancePage() {
                 <p className="intel-layer-text">{d1.channel_detail}</p>
                 {d1.channel_upper !== null && d1.channel_lower !== null ? (
                   <div className="num muted" style={{ fontSize: "0.78rem", marginTop: 4 }}>
-                    통로 상단 {formatUsdPrice(d1.channel_upper)} · 중심 {formatUsdPrice(d1.channel_middle)} · 하단{" "}
-                    {formatUsdPrice(d1.channel_lower)}
+                    통로 상단 {fmtPx(d1.channel_upper)} · 중심 {fmtPx(d1.channel_middle)} · 하단{" "}
+                    {fmtPx(d1.channel_lower)}
                   </div>
                 ) : null}
               </div>
@@ -175,7 +177,7 @@ export function ChartSurveillancePage() {
                     </p>
                     <div className="num muted" style={{ fontSize: "0.75rem", marginTop: 4 }}>
                       포착 시각 {ev.iso_time.replace("T", " ").slice(0, 16)} UTC · 체결가{" "}
-                      {formatUsdPrice(ev.price)}
+                      {fmtPx(ev.price)}
                     </div>
                   </div>
                 ))}

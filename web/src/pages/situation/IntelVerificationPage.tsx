@@ -27,6 +27,8 @@ export function IntelVerificationPage() {
 
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const [domainFilter, setDomainFilter] = useState<DomainFilter>("all");
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [visibleCount, setVisibleCount] = useState(8);
 
   const submitMutation = useMutation({
     mutationFn: api.submitSituationIntel,
@@ -334,13 +336,14 @@ export function IntelVerificationPage() {
             </div>
           ) : (
             <div className="intel-list">
-              {filteredItems.map((item) => {
+              {filteredItems.slice(0, visibleCount).map((item) => {
                 const tierClass =
                   item.trust_tier === "tier1_official"
                     ? "tier1"
                     : item.trust_tier === "tier2_credible"
                       ? "tier2"
                       : "tier3";
+                const isOpen = Boolean(expandedIds[item.intel_id]);
                 return (
                   <article
                     key={item.intel_id}
@@ -362,58 +365,75 @@ export function IntelVerificationPage() {
                         </span>
                         <span className="pill pill-muted">{item.domain_label}</span>
                         <span className={directionPillClass(item.direction)}>
-                          {item.direction_label} · 파급력 {item.impact_score}
+                          {item.direction_label} · {item.impact_score}
                         </span>
                         {item.decay_pct !== undefined && item.decay_pct < 100 ? (
                           <span className="pill pill-muted num" title="시간 경과 반감기 반영 비율">
                             반감기 {item.decay_pct}%
                           </span>
                         ) : null}
-                        {item.is_example ? <span className="pill pill-muted">예시 사례</span> : null}
+                        {item.is_example ? <span className="pill pill-muted">예시</span> : null}
                       </div>
 
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        aria-label={`${item.speaker_name} 항목 제외`}
-                        onClick={() => deleteMutation.mutate(item.intel_id)}
-                        disabled={deleteMutation.isPending}
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                        <span>제외</span>
-                      </button>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            setExpandedIds((prev) => ({ ...prev, [item.intel_id]: !prev[item.intel_id] }))
+                          }
+                        >
+                          <span>{isOpen ? "접기" : "속뜻 · 대조 보기"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`${item.speaker_name} 항목 제외`}
+                          onClick={() => deleteMutation.mutate(item.intel_id)}
+                          disabled={deleteMutation.isPending}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>제외</span>
+                        </button>
+                      </div>
                     </div>
 
-                    <div style={{ fontSize: "0.87rem", fontWeight: 700 }}>
+                    <div style={{ fontSize: "0.86rem", fontWeight: 700 }}>
                       {item.speaker_name}
                       <span className="secondary" style={{ fontWeight: 500, marginLeft: 8 }}>
-                        {item.speaker_role} · 출처: {item.source_name} · {item.published_at}
+                        {item.source_name} · {item.published_at}
                       </span>
                     </div>
 
-                    <div className="intel-layer-grid">
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">표면 발언 · 보도 요지</div>
-                        <p className="intel-layer-text">{item.surface_summary}</p>
-                      </div>
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">
-                          제3본부 행간 속뜻 · 정책 배경 해독
+                    <p className="intel-compact-summary">{item.surface_summary}</p>
+
+                    {isOpen ? (
+                      <div className="intel-layer-grid">
+                        <div className="intel-layer-row">
+                          <div className="intel-layer-label">제3본부 행간 속뜻 · 정책 배경 해독</div>
+                          <p className="intel-layer-text">{item.hidden_context}</p>
                         </div>
-                        <p className="intel-layer-text">{item.hidden_context}</p>
-                      </div>
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">
-                          제5본부 차트 · 자금 흐름 대조 메모
+                        <div className="intel-layer-row">
+                          <div className="intel-layer-label">제5본부 차트 · 자금 흐름 대조 메모</div>
+                          <p className="intel-layer-text" style={{ color: "var(--text-secondary)" }}>
+                            {item.cross_check_note}
+                          </p>
                         </div>
-                        <p className="intel-layer-text" style={{ color: "var(--text-secondary)" }}>
-                          {item.cross_check_note}
-                        </p>
                       </div>
-                    </div>
+                    ) : null}
                   </article>
                 );
               })}
+              {filteredItems.length > visibleCount ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ alignSelf: "center" }}
+                  onClick={() => setVisibleCount((n) => n + 10)}
+                >
+                  <span>이전 첩보 더 보기 (남은 {filteredItems.length - visibleCount}건)</span>
+                </button>
+              ) : null}
             </div>
           )}
         </section>

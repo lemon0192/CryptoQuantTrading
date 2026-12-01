@@ -365,3 +365,17 @@ def test_red_team_five_rules_and_kr_temp_holiday_and_api(tmp_path: Path) -> None
         assert "cross_checks_7_12" in body
         assert "kr_preopen_brief" in body
         assert any(t["theater"] == "kr_equity" for t in body["theater_sessions"])
+
+
+def test_audit_currency_formatting_and_rss_noise_filter() -> None:
+    from cryptoquanttrading.adapters.macro.feeds import _is_market_relevant_news
+    from cryptoquanttrading.core.research.situation_room import format_asset_price
+
+    assert format_asset_price(Decimal("58400"), "005930") == "58,400원"
+    assert format_asset_price(Decimal("4.28"), "US10Y", compact=True) == "4.28%"
+    assert format_asset_price(Decimal("106.20"), "DXY") == "106.20pt"
+    assert format_asset_price(Decimal("88400"), "BTCUSDT", compact=True) == "$88,400"
+
+    assert _is_market_relevant_news("Fed holds interest rate steady amid inflation risks") is True
+    assert _is_market_relevant_news("Los Angeles braces for life-threatening storms") is False
+    assert _is_market_relevant_news("US judge pauses planned firing squad execution") is False

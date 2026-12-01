@@ -34,12 +34,46 @@ from cryptoquanttrading.core.markets.sessions import (
     is_closure_gap,
 )
 from cryptoquanttrading.core.markets.theaters import get_theater_profile
-from cryptoquanttrading.domain.instruments import CalendarCode, MarketTheater
+from cryptoquanttrading.domain.instruments import (
+    BUILTIN_INSTRUMENTS,
+    CalendarCode,
+    Currency,
+    MarketTheater,
+)
 from cryptoquanttrading.domain.models import Candle
 from cryptoquanttrading.errors import ValidationError
 
 _ZERO = Decimal("0")
 _HUNDRED = Decimal("100")
+
+
+def format_asset_price(
+    price: Decimal,
+    symbol: str = "",
+    *,
+    currency: Currency | None = None,
+    compact: bool = False,
+) -> str:
+    """Format an asset price/level with the right unit (₩/원, %, pt, $)."""
+    cur = currency
+    if cur is None and symbol:
+        spec = BUILTIN_INSTRUMENTS.get(symbol.strip().upper())
+        if spec is not None:
+            cur = spec.currency
+    if cur is None:
+        cur = Currency.USDT
+
+    if cur is Currency.KRW:
+        return f"{price:,.0f}원"
+    if cur is Currency.PCT:
+        return f"{price:.2f}%"
+    if cur is Currency.PTS:
+        return f"{price:,.2f}pt"
+    if compact and abs(price) >= Decimal("1000"):
+        return f"${price:,.0f}"
+    if abs(price) < Decimal("10"):
+        return f"${price:,.4f}"
+    return f"${price:,.2f}"
 
 
 class TrustTier(StrEnum):
@@ -843,7 +877,10 @@ def analyze_desk1_technical(candles: Sequence[Candle]) -> Desk1TechnicalReport:
         channel_detail = "가격 통로 폭이 매우 좁아 조만간 방향성 확대가 예상됩니다."
 
     score = _clamp_dec(score)
-    summary_line = f"{trend_label} · {rsi_label} · 핵심 지지 ${support:,.0f} / 저항 ${resistance:,.0f}"
+    sym = ordered[-1].market.symbol if ordered else ""
+    sup_s = format_asset_price(support, sym, compact=True)
+    res_s = format_asset_price(resistance, sym, compact=True)
+    summary_line = f"{trend_label} · {rsi_label} · 핵심 지지 {sup_s} / 저항 {res_s}"
 
     def _pts(seq: Sequence[Decimal | None]) -> tuple[IndicatorSeriesPoint, ...]:
         out: list[IndicatorSeriesPoint] = []
@@ -1535,6 +1572,9 @@ def evaluate_invalidation_watch(
 
     latest_closed = closed[-1]
     close_p = latest_closed.close
+    sym = latest_closed.market.symbol
+    close_s = format_asset_price(close_p, sym)
+    inv_s = format_asset_price(invalidation_price, sym)
     bar_time = latest_closed.open_time.strftime("%m-%d %H:%M UTC")
     prox_pct = Decimal("1.5")
 
@@ -1542,37 +1582,37 @@ def evaluate_invalidation_watch(
         dist = ((close_p - invalidation_price) / invalidation_price * _HUNDRED) if invalidation_price > _ZERO else _ZERO
         if close_p < invalidation_price:
             status, label = "breached", "결론 폐기 경보"
-            headline = f"마감 종가(${close_p:,.2f})가 폐기선(${invalidation_price:,.2f}) 아래로 이탈했습니다."
+            headline = f"마감 종가({close_s})가 폐기선({inv_s}) 아래로 이탈했습니다."
             detail = "상승 우위 결론을 즉시 폐기하고 방어 태세로 전환해야 합니다."
         elif dist <= prox_pct:
             status, label = "approaching", "폐기선 접근 주의"
             headline = f"폐기 기준선까지 {dist:.2f}% 남아 접근 경보가 켜졌습니다."
-            detail = f"직전 마감 봉(${close_p:,.2f})이 하단 폐기선(${invalidation_price:,.2f})에 바짝 다가섰습니다."
+            detail = f"직전 마감 봉({close_s})이 하단 폐기선({inv_s})에 바짝 다가섰습니다."
         else:
             status, label = "safe", "안전 거리 유지"
             headline = f"폐기 기준선 대비 +{dist:.2f}% 여유가 있습니다."
-            detail = f"완성 봉 종가(${close_p:,.2f})가 폐기선(${invalidation_price:,.2f}) 위에서 방어 중입니다."
+            detail = f"완성 봉 종가({close_s})가 폐기선({inv_s}) 위에서 방어 중입니다."
     elif composite_score <= Decimal("-12"):
         dist = ((invalidation_price - close_p) / invalidation_price * _HUNDRED) if invalidation_price > _ZERO else _ZERO
         if close_p > invalidation_price:
             status, label = "breached", "결론 폐기 경보"
-            headline = f"마감 종가(${close_p:,.2f})가 상단 폐기선(${invalidation_price:,.2f})을 상향 돌파했습니다."
+            headline = f"마감 종가({close_s})가 상단 폐기선({inv_s})을 상향 돌파했습니다."
             detail = "약세 경계 결론을 폐기하고 추세 전환 여부를 재점검해야 합니다."
         elif dist <= prox_pct:
             status, label = "approaching", "폐기선 접근 주의"
             headline = f"상단 폐기 기준선까지 {dist:.2f}% 남아 접근 경보가 켜졌습니다."
-            detail = f"직전 마감 봉(${close_p:,.2f})이 상단 폐기선(${invalidation_price:,.2f})에 근접했습니다."
+            detail = f"직전 마감 봉({close_s})이 상단 폐기선({inv_s})에 근접했습니다."
         else:
             status, label = "safe", "안전 거리 유지"
             headline = f"상단 폐기선 대비 {dist:.2f}% 아래에서 유지 중입니다."
-            detail = f"완성 봉 종가(${close_p:,.2f})가 상단 저항 폐기선(${invalidation_price:,.2f}) 아래에 있습니다."
+            detail = f"완성 봉 종가({close_s})가 상단 저항 폐기선({inv_s}) 아래에 있습니다."
     else:
         d_sup = ((close_p - support_price) / support_price * _HUNDRED) if support_price > _ZERO else _ZERO
         d_res = ((resistance_price - close_p) / resistance_price * _HUNDRED) if resistance_price > _ZERO else _ZERO
         dist = min(d_sup, d_res)
         if close_p < support_price or close_p > resistance_price:
             status, label = "breached", "박스권 이탈 경보"
-            headline = f"마감 종가(${close_p:,.2f})가 관망 박스권을 벗어났습니다."
+            headline = f"마감 종가({close_s})가 관망 박스권을 벗어났습니다."
             detail = "횡보 관망 전제를 폐기하고 이탈 방향으로 태세를 전환하세요."
         elif dist <= Decimal("1.0"):
             status, label = "approaching", "경계선 접근 주의"
@@ -1581,7 +1621,7 @@ def evaluate_invalidation_watch(
         else:
             status, label = "safe", "박스권 내부 유지"
             headline = f"지지·저항 박스권 안에서 {dist:.2f}% 여유를 두고 움직입니다."
-            detail = f"완성 봉 종가(${close_p:,.2f})가 박스권 내부에 머물러 있습니다."
+            detail = f"완성 봉 종가({close_s})가 박스권 내부에 머물러 있습니다."
 
     return InvalidationWatch(
         status=status,
@@ -1655,6 +1695,10 @@ def run_desk6_red_team(
             "최근 비정상 거래량·충격봉이 포착된 직후여서 호가창 쏠림에 따른 양방향 흔들기가 발생할 수 있습니다."
         )
 
+    sym = candles[-1].market.symbol if candles else ""
+    sup_s = format_asset_price(desk1.support_price, sym)
+    res_s = format_asset_price(desk1.resistance_price, sym)
+
     if composite_score >= Decimal("12"):
         dissent_headline = "강세 낙관 경계 — 기대감 선반영 및 지지선 붕괴 시 급락 위험 점검"
         dissent_detail = (
@@ -1663,7 +1707,7 @@ def run_desk6_red_team(
         )
         inv_price = desk1.support_price
         inv_rule = (
-            f"핵심 지지선 ${inv_price:,.2f} 아래로 봉 마감 시 상승 우위 판단을 즉시 폐기하고 방어 태세로 전환하십시오."
+            f"핵심 지지선 {sup_s} 아래로 봉 마감 시 상승 우위 판단을 즉시 폐기하고 방어 태세로 전환하십시오."
         )
         if not spots:
             spots.append("돌파 실패 시 상단 저항선 부근 매물이 단기 실망 매도로 돌아설 가능성")
@@ -1675,7 +1719,7 @@ def run_desk6_red_team(
         )
         inv_price = desk1.resistance_price
         inv_rule = (
-            f"상단 저항선 ${inv_price:,.2f} 위로 봉 마감 안착 시 약세 경계 판단을 폐기하고 추세 전환으로 재편하십시오."
+            f"상단 저항선 {res_s} 위로 봉 마감 안착 시 약세 경계 판단을 폐기하고 추세 전환으로 재편하십시오."
         )
         if not spots:
             spots.append("저점 부근 대기 매수세가 유입될 경우 하락 추격자가 역방향에 갇힐 위험")
@@ -1687,7 +1731,7 @@ def run_desk6_red_team(
         )
         inv_price = desk1.support_price
         inv_rule = (
-            f"하단 ${desk1.support_price:,.2f} 마감 이탈 시 전면 방어로, 상단 ${desk1.resistance_price:,.2f} 돌파 시 "
+            f"하단 {sup_s} 마감 이탈 시 전면 방어로, 상단 {res_s} 돌파 시 "
             f"추세 추종으로 관망 입장을 즉시 수정하십시오."
         )
         if not spots:
@@ -1883,68 +1927,74 @@ def compile_president_daily_brief(
             flat_p += down_p - cap
             down_p = cap
 
+    close_s = format_asset_price(desk1.latest_close, symbol)
+    sup_s = format_asset_price(desk1.support_price, symbol, compact=True)
+    res_s = format_asset_price(desk1.resistance_price, symbol, compact=True)
+
     vip_essence = (
-        f"{symbol}({timeframe}) 현재가 ${desk1.latest_close:,.2f} 기준, "
+        f"{symbol}({timeframe}) 현재가 {close_s} 기준, "
         f"차트는 '{desk1.trend_label}', 자금 감시망은 '{desk2.flow_bias_label}' 상태를 가리키고 있습니다."
     )
     vip_crosscheck = f"[{desk5.alignment_status}] {desk5.summary_verdict}"
     if freshness.extremes_suppressed and data_origin == "SEED":
         vip_directive = (
             f"내장 예시 시세로 브리핑 중입니다. 상단 '일제 상황 갱신'으로 실시간 시세를 불러온 뒤 "
-            f"${desk1.support_price:,.0f} 지지 유지 여부를 확인하십시오."
+            f"{sup_s} 지지 유지 여부를 확인하십시오."
         )
     elif posture_level >= 4:
         vip_directive = (
-            f"우호적 시나리오를 기본으로 두되 추격 매수 대신 ${desk1.support_price:,.0f} 지지 유지 여부를 기준점으로 삼으십시오."
+            f"우호적 시나리오를 기본으로 두되 추격 매수 대신 {sup_s} 지지 유지 여부를 기준점으로 삼으십시오."
         )
     elif posture_level <= 2:
         vip_directive = (
-            f"하방 경계가 우선인 구간입니다. ${desk1.resistance_price:,.0f} 회복과 거래량 안정이 확인되기 전까지 보수적으로 대응하십시오."
+            f"하방 경계가 우선인 구간입니다. {res_s} 회복과 거래량 안정이 확인되기 전까지 보수적으로 대응하십시오."
         )
     else:
         vip_directive = (
-            f"섣부른 방향 예단보다 상단 ${desk1.resistance_price:,.0f} 돌파 또는 하단 ${desk1.support_price:,.0f} 지지 확인 후 움직이는 것이 유리합니다."
+            f"섣부른 방향 예단보다 상단 {res_s} 돌파 또는 하단 {sup_s} 지지 확인 후 움직이는 것이 유리합니다."
         )
 
     upside_target = desk1.resistance_price * Decimal("1.035")
     downside_target = desk1.support_price * Decimal("0.965")
+    up_t_s = format_asset_price(upside_target, symbol, compact=True)
+    dn_t_s = format_asset_price(downside_target, symbol, compact=True)
 
     scenarios = (
         FutureScenarioCard(
             code="bull_case",
-            title="강세 전개 시나리오 (상방 돌파 및 추세 확산)",
+            title="강세 전개 시나리오 (상방 돌파 · 추세 확산)",
             stance="bullish",
             probability_pct=up_p,
             trigger_condition=(
-                f"상단 저항선 ${desk1.resistance_price:,.0f}을 평소 대비 1.5배 이상 거래량으로 돌파하고 완화적 정책 기조가 유지될 때"
+                f"상단 저항선 {res_s}을 평소 대비 1.5배 이상 거래량으로 돌파하고 완화적 정책 기조가 유지될 때"
             ),
-            target_zone=f"${desk1.resistance_price:,.0f} 안착 후 ${upside_target:,.0f} 구간 시도",
+            target_zone=f"{res_s} 안착 후 {up_t_s} 구간 시도",
             vip_action="돌파 직후 눌림목 지지 확인 시 우호적 비중 유지, 과열(RSI 70+) 도달 시 분할 점검",
-            invalidation_line=f"${desk1.support_price:,.0f} 핵심 지지선 하향 이탈 시 즉시 폐기",
+            invalidation_line=f"{sup_s} 핵심 지지선 하향 이탈 시 즉시 폐기",
         ),
         FutureScenarioCard(
             code="base_range",
-            title="박스권 수렴 시나리오 (에너지 응축 및 관망)",
+            title="박스권 수렴 시나리오 (에너지 응축 · 관망)",
             stance="neutral",
             probability_pct=flat_p,
             trigger_condition=(
-                f"추가 공식 발언 전까지 ${desk1.support_price:,.0f} ~ ${desk1.resistance_price:,.0f} 통로 안에서 매수·매도세가 팽팽히 맞설 때"
+                f"추가 공식 발언 전까지 {sup_s} ~ {res_s} 통로 안에서 매수·매도세가 팽팽히 맞설 때"
             ),
-            target_zone=f"${desk1.support_price:,.0f} ~ ${desk1.resistance_price:,.0f} 박스권 등락",
+            target_zone=f"{sup_s} ~ {res_s} 박스권 등락",
             vip_action="박스권 한가운데 추격 자제, 다음 고위 공직자 발표 및 이상 거래량 발생 대기",
             invalidation_line="거래량 2배 이상 동반한 상·하단 통로 이탈 발생 시 종료",
         ),
         FutureScenarioCard(
             code="bear_case",
-            title="하락 경계 시나리오 (지지 붕괴 또는 정책·수급 충격)",
+            title="하락 경계 시나리오 (지지 붕괴 · 정책 충격)",
             stance="bearish",
             probability_pct=down_p,
             trigger_condition=(
-                f"핵심 방어선 ${desk1.support_price:,.0f}이 대량 매도세와 함께 무너지거나 긴축·규제 악재가 공식 확인될 때"
+                f"핵심 방어선 {sup_s}이 대량 매도세와 함께 무너지거나 긴축·규제 악재가 공식 확인될 때"
             ),
-            target_zone=f"${desk1.support_price:,.0f} 이탈 시 ${downside_target:,.0f} 하방 지지 탐색",
+            target_zone=f"{sup_s} 이탈 시 {dn_t_s} 하방 지지 탐색",
             vip_action="레드팀 판단 폐기 기준 발동 — 성급한 물타기 금지 및 현금·방어 최우선 유지",
-            invalidation_line=f"${desk1.resistance_price:,.0f} 재탈환 및 매수 거래량 회복 시 경계 완화",
+            invalidation_line=f"{res_s} 재탈환 및 매수 거래량 회복 시 경계 완화",
         ),
     )
 
