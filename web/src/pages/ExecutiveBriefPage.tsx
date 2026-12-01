@@ -131,7 +131,10 @@ export function ExecutiveBriefPage() {
               <span>·</span>
               <span>{data.timeframe_label}</span>
               <span>·</span>
-              <span className="pill pill-muted">{data.data_origin_label}</span>
+              <span className={`pill ${data.is_delayed ? "pill-warn" : "pill-muted"}`}>
+                {data.is_delayed ? "지연 시세 · " : ""}
+                {data.data_origin_label}
+              </span>
               {data.theater_label && data.session_status ? (
                 <span
                   className={`pill ${data.session_status.is_trading_active ? "pill-accent" : "pill-muted"}`}
@@ -194,6 +197,50 @@ export function ExecutiveBriefPage() {
           </div>
         </div>
 
+        {/* Theater Status Strip (Crypto / US / Macro) + 48h Event Standby Strip */}
+        {(data.theater_sessions?.length || data.event_standby) ? (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 12px",
+              borderRadius: 10,
+              background: "rgba(15, 23, 42, 0.55)",
+              border: "1px solid var(--border-subtle)",
+              marginBottom: 12,
+            }}
+          >
+            {data.theater_sessions && data.theater_sessions.length > 0 ? (
+              <div
+                style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}
+                data-testid="theater-status-strip"
+              >
+                {data.theater_sessions.map((ts) => (
+                  <span
+                    key={ts.theater}
+                    className={`pill ${ts.is_trading_active ? "pill-accent" : "pill-muted"}`}
+                    title={`한국 시각 ${ts.kst_time_str}`}
+                  >
+                    {ts.theater_label} · {ts.state_label}
+                    {ts.is_delayed ? " (지연)" : ""}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {data.event_standby ? (
+              <span
+                className={`pill ${data.event_standby.is_standby ? "pill-warn" : "pill-muted"}`}
+                data-testid="event-standby-strip"
+              >
+                {data.event_standby.standby_label}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* What changed since previous report */}
         {data.brief_delta ? (
           <div className="delta-strip" data-testid="brief-delta-line">
@@ -237,6 +284,50 @@ export function ExecutiveBriefPage() {
             <div className="prob-seg-bear" style={{ width: `${brief.down_prob_pct}%` }} />
           </div>
         </div>
+
+        {/* Top-3 VIP Agenda Cards (Cross-Market / Macro / Event) */}
+        {data.cross_market?.vip_agendas?.length ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: 10,
+              marginTop: 12,
+            }}
+            data-testid="vip-agenda-cards"
+          >
+            {data.cross_market.vip_agendas.map((ag) => (
+              <div
+                key={ag.agenda_id}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "rgba(15, 23, 42, 0.45)",
+                  border: "1px solid var(--border-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", fontWeight: 700 }}>
+                    {ag.tag}
+                  </span>
+                  <span
+                    className={`pill ${
+                      ag.tone === "warn" ? "pill-warn" : ag.tone === "bull" ? "pill-bull" : "pill-muted"
+                    }`}
+                  >
+                    {ag.title}
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--text-secondary)", lineHeight: 1.55 }}>
+                  {ag.detail}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         {/* Multi-Timeframe Directional Consensus */}
         {consensus && consensus.votes.length > 0 ? (

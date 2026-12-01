@@ -589,6 +589,63 @@ export interface SessionStatusPayload {
 export interface TheaterSessionPayload extends SessionStatusPayload {
   theater: string;
   theater_label: string;
+  is_delayed?: boolean;
+}
+
+export interface EventStandbyItemPayload {
+  event_id: string;
+  category: string;
+  title_ko: string;
+  impact: string;
+  scheduled_utc: string;
+  scheduled_kst: string;
+  hours_until: number;
+  is_standby: boolean;
+  description_ko: string;
+}
+
+export interface EventStandbyPayload {
+  is_standby: boolean;
+  standby_label: string;
+  widen_scenario_dispersion: boolean;
+  standby_events: EventStandbyItemPayload[];
+  next_event: EventStandbyItemPayload | null;
+}
+
+export interface VipAgendaItemPayload {
+  agenda_id: string;
+  tag: string;
+  title: string;
+  detail: string;
+  tone: string;
+}
+
+export interface CrossMarketPayload {
+  coupling: {
+    regime: string;
+    regime_label: string;
+    correlation: number;
+    btc_change_pct: number;
+    qqq_change_pct: number;
+    breakdown_detected: boolean;
+    summary_line: string;
+  };
+  headwind: {
+    headwind_active: boolean;
+    us10y_level: number | null;
+    us10y_change_bp: number;
+    dxy_level: number | null;
+    dxy_change_pct: number;
+    status_label: string;
+    summary_line: string;
+  };
+  kimchi_premium: {
+    premium_pct: number | null;
+    status_label: string;
+    tone: string;
+    summary_line: string;
+  };
+  vip_agendas: VipAgendaItemPayload[];
 }
 
 export interface SituationRoomPayload {
@@ -605,6 +662,9 @@ export interface SituationRoomPayload {
   instrument?: InstrumentSpecPayload;
   session_status?: SessionStatusPayload;
   theater_sessions?: TheaterSessionPayload[];
+  is_delayed?: boolean;
+  event_standby?: EventStandbyPayload;
+  cross_market?: CrossMarketPayload;
   data_origin: string;
   data_origin_label: string;
   market_venue?: string;
