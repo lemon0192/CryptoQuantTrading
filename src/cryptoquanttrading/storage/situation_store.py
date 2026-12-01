@@ -8,6 +8,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from cryptoquanttrading.core.research.command_ops import (
+    HoldingPosition,
+    PeriodicReportRecord,
+)
 from cryptoquanttrading.core.research.inspectorate import (
     ForecastOutcomeGrading,
     ImmutableForecastRecord,
@@ -277,6 +281,29 @@ class SituationRoomStore:
                 BEGIN
                     SELECT RAISE(ABORT, 'immutable append-only inspectorate_approvals ledger');
                 END;
+
+                CREATE TABLE IF NOT EXISTS periodic_reports (
+                    report_id TEXT PRIMARY KEY,
+                    slot_key TEXT NOT NULL,
+                    slot_label TEXT NOT NULL,
+                    scheduled_for_utc TEXT NOT NULL,
+                    generated_at_utc TEXT NOT NULL,
+                    is_missed_catchup INTEGER NOT NULL,
+                    symbol TEXT NOT NULL,
+                    posture_level INTEGER NOT NULL,
+                    headline TEXT NOT NULL,
+                    summary TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS holdings_exposure (
+                    holding_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    weight_pct TEXT NOT NULL,
+                    avg_price TEXT,
+                    memo TEXT NOT NULL DEFAULT '',
+                    updated_at_utc TEXT NOT NULL
+                );
                 """
             )
             state_cols = {
@@ -851,3 +878,114 @@ class SituationRoomStore:
                 """
             ).fetchall()
         return {str(r["pattern_code"]): int(r["cnt"]) for r in rows}
+
+    # --- Phase 16: Periodic Reports & Manual Holdings Exposure ---
+
+    def save_periodic_report(self, report: PeriodicReportRecord) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO periodic_reports (
+                    report_id, slot_key, slot_label, scheduled_for_utc, generated_at_utc,
+                    is_missed_catchup, symbol, posture_level, headline, summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report.report_id,
+                    report.slot_key,
+                    report.slot_label,
+                    report.scheduled_for_utc.astimezone(UTC).isoformat(),
+                    report.generated_at_utc.astimezone(UTC).isoformat(),
+                    1 if report.is_missed_catchup else 0,
+                    report.symbol,
+                    report.posture_level,
+                    report.headline,
+                    report.summary,
+                ),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def existing_periodic_keys(self) -> set[tuple[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT slot_key, scheduled_for_utc FROM periodic_reports"
+            ).fetchall()
+        out: set[tuple[str, str]] = set()
+        for r in rows:
+            dt = datetime.fromisoformat(str(r["scheduled_for_utc"])).astimezone(UTC)
+            out.add((str(r["slot_key"]), dt.strftime("%Y-%m-%dT%H:%M")))
+        return out
+
+    def list_periodic_reports(self, limit: int = 20) -> list[PeriodicReportRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM periodic_reports ORDER BY scheduled_for_utc DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            PeriodicReportRecord(
+                report_id=str(r["report_id"]),
+                slot_key=str(r["slot_key"]),
+                slot_label=str(r["slot_label"]),
+                scheduled_for_utc=datetime.fromisoformat(str(r["scheduled_for_utc"])).astimezone(UTC),
+                generated_at_utc=datetime.fromisoformat(str(r["generated_at_utc"])).astimezone(UTC),
+                is_missed_catchup=bool(r["is_missed_catchup"]),
+                symbol=str(r["symbol"]),
+                posture_level=int(r["posture_level"]),
+                headline=str(r["headline"]),
+                summary=str(r["summary"]),
+            )
+            for r in rows
+        ]
+
+    def upsert_holding(self, pos: HoldingPosition) -> None:
+        now_iso = (pos.updated_at_utc or datetime.now(tz=UTC)).astimezone(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO holdings_exposure (
+                    holding_id, symbol, display_name, weight_pct, avg_price, memo, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(holding_id) DO UPDATE SET
+                    symbol = excluded.symbol,
+                    display_name = excluded.display_name,
+                    weight_pct = excluded.weight_pct,
+                    avg_price = excluded.avg_price,
+                    memo = excluded.memo,
+                    updated_at_utc = excluded.updated_at_utc
+                """,
+                (
+                    pos.holding_id,
+                    pos.symbol.upper(),
+                    pos.display_name,
+                    str(pos.weight_pct),
+                    str(pos.avg_price) if pos.avg_price is not None else None,
+                    pos.memo,
+                    now_iso,
+                ),
+            )
+            conn.commit()
+
+    def delete_holding(self, holding_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM holdings_exposure WHERE holding_id = ?", (holding_id,))
+            conn.commit()
+
+    def list_holdings(self) -> list[HoldingPosition]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM holdings_exposure ORDER BY updated_at_utc DESC"
+            ).fetchall()
+        return [
+            HoldingPosition(
+                holding_id=str(r["holding_id"]),
+                symbol=str(r["symbol"]),
+                display_name=str(r["display_name"]),
+                weight_pct=Decimal(str(r["weight_pct"])),
+                avg_price=Decimal(str(r["avg_price"])) if r["avg_price"] is not None else None,
+                memo=str(r["memo"]),
+                updated_at_utc=datetime.fromisoformat(str(r["updated_at_utc"])).astimezone(UTC),
+            )
+            for r in rows
+        ]

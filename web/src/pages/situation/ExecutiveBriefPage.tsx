@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
@@ -25,10 +25,27 @@ import {
 } from "../../utils/situationFormat";
 
 export function ExecutiveBriefPage() {
+  const queryClient = useQueryClient();
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [holdSym, setHoldSym] = useState("005930");
+  const [holdWeight, setHoldWeight] = useState("25");
   const { data, isLoading, error } = useQuery({
     queryKey: ["situation"],
     queryFn: api.getSituation,
+  });
+
+  const addHoldingMutation = useMutation({
+    mutationFn: api.upsertHolding,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+    },
+  });
+
+  const removeHoldingMutation = useMutation({
+    mutationFn: api.deleteHolding,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+    },
   });
 
   if (isLoading && !data) {
@@ -648,6 +665,95 @@ export function ExecutiveBriefPage() {
                 ))}
               </div>
             ) : null}
+          </article>
+        </section>
+      ) : null}
+
+      {/* Phase 16: Missed/Periodic Reports & Local Holdings Exposure Monitor */}
+      {( (data.periodic_reports && data.periodic_reports.length > 0) || data.holdings_exposure !== undefined ) ? (
+        <section className="verdict-grid" aria-label="24시간 정기 보고 및 보유 종목 노출 관제" data-testid="phase16-ops-panel">
+          <article className="desk-card">
+            <div className="desk-card-head">
+              <span className="desk-dept-title">24시간 정기 보고 · 부재중 보고</span>
+              <span className={`pill ${(data.missed_report_count ?? 0) > 0 ? "pill-warn" : "pill-muted"} num`}>
+                부재중 {data.missed_report_count ?? 0}건
+              </span>
+            </div>
+            {data.periodic_reports && data.periodic_reports.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {data.periodic_reports.slice(0, 3).map((rep) => (
+                  <div key={rep.report_id} className="evidence-trace-item">
+                    <div style={{ fontWeight: 700, fontSize: "0.83rem" }}>{rep.headline}</div>
+                    <div className="secondary">{rep.summary}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="desk-prose">정기 보고 기준 시각 도래 시 자동 기록됩니다.</p>
+            )}
+          </article>
+
+          <article className="desk-card">
+            <div className="desk-card-head">
+              <span className="desk-dept-title">보유 종목 노출 관제 (로컬 전용 · 주문 없음)</span>
+              <span className="pill pill-muted num">{data.holdings_exposure?.length ?? 0}종목</span>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                type="text"
+                className="input"
+                aria-label="보유 종목 코드"
+                value={holdSym}
+                onChange={(e) => setHoldSym(e.target.value)}
+                style={{ width: 96 }}
+                placeholder="BTCUSDT"
+              />
+              <input
+                type="number"
+                className="input"
+                aria-label="보유 비중(%)"
+                value={holdWeight}
+                onChange={(e) => setHoldWeight(e.target.value)}
+                style={{ width: 84 }}
+                min={1}
+                max={100}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="add-holding-btn"
+                onClick={() => addHoldingMutation.mutate({ symbol: holdSym, weight_pct: Number(holdWeight) || 10 })}
+                disabled={addHoldingMutation.isPending}
+              >
+                <span>관제 등록</span>
+              </button>
+            </div>
+            {data.holdings_exposure && data.holdings_exposure.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                {data.holdings_exposure.map((h) => (
+                  <div key={h.holding_id} className="evidence-trace-item">
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "center" }}>
+                      <span style={{ fontWeight: 700 }}>{h.symbol} ({h.weight_pct}%)</span>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <span className={`pill ${h.risk_level === "경계" ? "pill-bear" : h.risk_level === "주의" || h.risk_level === "점검" ? "pill-warn" : "pill-bull"}`}>
+                          {h.risk_level}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => removeHoldingMutation.mutate(h.holding_id)}
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                    <div className="secondary">{h.impact_summary}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="desk-prose">보유 종목을 입력하면 브리핑·공시·역풍이 내 비중에 미치는 영향을 점검합니다.</p>
+            )}
           </article>
         </section>
       ) : null}

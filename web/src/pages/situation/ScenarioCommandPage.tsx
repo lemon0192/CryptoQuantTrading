@@ -26,6 +26,9 @@ export function ScenarioCommandPage() {
   const [question, setQuestion] = useState("");
   const [askError, setAskError] = useState("");
   const [memoError, setMemoError] = useState("");
+  const [warPrompt, setWarPrompt] = useState("FOMC가 기준금리를 0.5%p 올리면?");
+  const [warError, setWarError] = useState("");
+  const [debateError, setDebateError] = useState("");
 
   useEffect(() => {
     if (data?.brief?.weights) {
@@ -64,6 +67,28 @@ export function ScenarioCommandPage() {
       } else {
         setAskError("AI 요청을 완료하지 못했어요. 작성하신 질문은 그대로 두었으니 다시 시도해 주세요.");
       }
+    },
+  });
+
+  const warMutation = useMutation({
+    mutationFn: api.runWarGame,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+      setWarError("");
+    },
+    onError: (err: unknown) => {
+      setWarError(err instanceof ApiClientError ? err.detail || err.message : "전쟁 게임 실행에 실패했어요.");
+    },
+  });
+
+  const debateMutation = useMutation({
+    mutationFn: api.runStaffDebate,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+      setDebateError("");
+    },
+    onError: (err: unknown) => {
+      setDebateError(err instanceof ApiClientError ? err.detail || err.message : "참모 찬반 토론 생성에 실패했어요.");
     },
   });
 
@@ -407,6 +432,97 @@ export function ScenarioCommandPage() {
               </button>
             </div>
           </form>
+        </section>
+      </div>
+
+      {/* Phase 16: War Game Simulator & 2-Round Staff Debate */}
+      <div className="grid-2-asymmetric">
+        <section className="panel" aria-label="전쟁 게임 가정 시뮬레이터" data-testid="wargame-panel">
+          <div className="panel-header">
+            <h2 className="panel-title">전쟁 게임 · 가정 시뮬레이터</h2>
+            <span className="pill pill-warn">실제 브리핑과 분리</span>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[
+              "FOMC가 기준금리를 0.5%p 올리면?",
+              "원/달러 1,450원 돌파 및 외국인 순매도",
+              "대형주 유상증자 희석 공시 발생",
+            ].map((preset) => (
+              <button key={preset} type="button" className="btn btn-sm" onClick={() => setWarPrompt(preset)}>
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input
+              type="text"
+              className="input"
+              aria-label="가정 시나리오 입력"
+              value={warPrompt}
+              onChange={(e) => setWarPrompt(e.target.value)}
+              style={{ flex: 1 }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="run-wargame-btn"
+              onClick={() => warMutation.mutate(warPrompt)}
+              disabled={warMutation.isPending}
+            >
+              <span>{warMutation.isPending ? "계산 중..." : "가정 시뮬레이션"}</span>
+            </button>
+          </div>
+          {warError ? <div className="status-banner error" role="alert">{warError}</div> : null}
+          {data.last_war_game ? (
+            <div className="evidence-trace-item" data-testid="wargame-result">
+              <div style={{ fontWeight: 700, color: "var(--brass)", marginBottom: 4 }}>
+                {data.last_war_game.isolation_notice}
+              </div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                예상 태세: {data.last_war_game.simulated_posture_label} (상승 {data.last_war_game.simulated_up_pct}% · 횡보 {data.last_war_game.simulated_flat_pct}% · 하락 {data.last_war_game.simulated_down_pct}%)
+              </div>
+              <ul style={{ margin: "4px 0", paddingLeft: 18, fontSize: "0.82rem" }}>
+                {data.last_war_game.desk_impacts.map((imp, idx) => <li key={idx}>{imp}</li>)}
+              </ul>
+              <div className="secondary">{data.last_war_game.recommended_contingency}</div>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="panel" aria-label="참모 찬반 토론 회의록" data-testid="staff-debate-panel">
+          <div className="panel-header">
+            <h2 className="panel-title">참모 찬반 토론 회의록 (2라운드)</h2>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="run-debate-btn"
+              onClick={() => debateMutation.mutate()}
+              disabled={debateMutation.isPending}
+            >
+              <span>{debateMutation.isPending ? "토론 진행 중..." : "찬반 토론 소집"}</span>
+            </button>
+          </div>
+          {debateError ? <div className="status-banner error" role="alert">{debateError}</div> : null}
+          {data.last_debate ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }} data-testid="debate-transcript">
+              <div style={{ fontWeight: 700, color: "var(--accent)" }}>
+                {data.last_debate.verdict_headline} ({data.last_debate.mode === "ai" ? "AI 심층" : "규칙 기반"})
+              </div>
+              {data.last_debate.turns.map((turn, idx) => (
+                <div key={idx} className="evidence-trace-item">
+                  <div style={{ fontWeight: 700, fontSize: "0.82rem" }}>
+                    [{turn.round_no}라운드] {turn.speaker}
+                  </div>
+                  <div className="secondary">{turn.argument}</div>
+                </div>
+              ))}
+              <div className="secondary">권고 지침: {data.last_debate.action_guideline}</div>
+            </div>
+          ) : (
+            <p className="field-hint" style={{ margin: 0 }}>
+              강세 참모와 레드팀의 2라운드 공방이 필요할 때만 버튼을 눌러 실행합니다.
+            </p>
+          )}
         </section>
       </div>
     </div>

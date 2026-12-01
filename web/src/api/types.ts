@@ -495,6 +495,64 @@ export interface AiStatsPayload {
   cache_hits: number;
   fast_model: string;
   reasoning_model: string;
+  tier_policy?: Array<{ tier: string; label: string; cost: string; scope: string }>;
+}
+
+export interface PeriodicReportPayload {
+  report_id: string;
+  slot_key: string;
+  slot_label: string;
+  scheduled_for_utc: string;
+  generated_at_utc: string;
+  is_missed_catchup: boolean;
+  symbol: string;
+  posture_level: number;
+  headline: string;
+  summary: string;
+}
+
+export interface HoldingExposurePayload {
+  holding_id: string;
+  symbol: string;
+  display_name: string;
+  weight_pct: number;
+  risk_level: string;
+  impact_summary: string;
+  action_hint: string;
+}
+
+export interface WarGameResultPayload {
+  scenario_prompt: string;
+  is_simulation: boolean;
+  isolation_notice: string;
+  baseline_posture_level: number;
+  simulated_posture_level: number;
+  simulated_posture_label: string;
+  simulated_up_pct: number;
+  simulated_flat_pct: number;
+  simulated_down_pct: number;
+  desk_impacts: string[];
+  recommended_contingency: string;
+}
+
+export interface StaffDebatePayload {
+  symbol: string;
+  generated_at_utc: string;
+  mode: string;
+  turns: Array<{ round_no: number; speaker: string; stance: string; argument: string }>;
+  winner_stance: string;
+  verdict_headline: string;
+  action_guideline: string;
+}
+
+export interface NewsClusterPayload {
+  cluster_id: string;
+  representative_id: string;
+  representative_title: string;
+  domain: string;
+  direction: string;
+  item_ids: string[];
+  duplicate_count: number;
 }
 
 export interface FutureScenarioPayload {
@@ -814,6 +872,12 @@ export interface SituationRoomPayload {
   kr_supply?: KrSupplyPayload;
   cross_checks_7_12?: CrossCheckFindingPayload[];
   kr_preopen_brief?: UsToKrPreOpenBriefPayload;
+  periodic_reports?: PeriodicReportPayload[];
+  missed_report_count?: number;
+  holdings_exposure?: HoldingExposurePayload[];
+  last_war_game?: WarGameResultPayload | null;
+  last_debate?: StaffDebatePayload | null;
+  news_clusters?: NewsClusterPayload[];
   inspectorate?: InspectorateReportPayload;
   data_origin: string;
   data_origin_label: string;

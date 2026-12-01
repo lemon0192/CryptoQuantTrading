@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
@@ -30,6 +30,15 @@ from cryptoquanttrading.adapters.us_macro_sources import (
 )
 from cryptoquanttrading.core.markets.events import evaluate_event_standby
 from cryptoquanttrading.core.markets.sessions import evaluate_market_session
+from cryptoquanttrading.core.research.command_ops import (
+    HoldingPosition,
+    StaffDebateTranscript,
+    WarGameResult,
+    build_periodic_report,
+    due_periodic_slots,
+    evaluate_holdings_exposure,
+    simulate_war_game,
+)
 from cryptoquanttrading.core.research.cross_market import build_cross_market_report
 from cryptoquanttrading.core.research.disclosures import (
     DisclosureRecord,
@@ -290,6 +299,8 @@ class SituationRoomViewModel:
         self._btc_krw_price: Decimal | None = None
         self._disclosures: list[DisclosureRecord] = build_seed_disclosures()
         self._kr_flow_by_symbol: dict[str, KrInvestorFlowSnapshot] = {}
+        self._last_war_game: WarGameResult | None = None
+        self._last_debate: StaffDebateTranscript | None = None
         self._market_venue: str = str(saved.get("market_venue") or "seed")
         self._market_fetched_at: str = self._last_refreshed_at
         raw_statuses = saved.get("source_statuses")
@@ -302,6 +313,7 @@ class SituationRoomViewModel:
         )
         # Auto-grade any forecasts that matured while the app was closed
         self.grade_due_forecasts()
+        self.catch_up_periodic_reports(is_catchup=True)
 
     @property
     def symbol(self) -> str:
@@ -519,6 +531,7 @@ class SituationRoomViewModel:
         self._store.record_brief_snapshot(brief)
         self.grade_due_forecasts(as_of_utc=now_utc)
         self.lock_current_forecast(brief=brief, issued_at_utc=now_utc)
+        self.catch_up_periodic_reports(as_of_utc=now_utc, is_catchup=False)
         return self.payload()
 
     def submit_intel(
@@ -774,6 +787,85 @@ class SituationRoomViewModel:
         )
         return self.payload()
 
+    def catch_up_periodic_reports(
+        self,
+        *,
+        as_of_utc: datetime | None = None,
+        since_utc: datetime | None = None,
+        is_catchup: bool = True,
+    ) -> int:
+        """Generate any due 24-hour periodic reports (tagging offline gaps as 부재중 보고)."""
+        now_utc = (
+            as_of_utc.astimezone(UTC)
+            if as_of_utc is not None and as_of_utc.tzinfo
+            else (as_of_utc.replace(tzinfo=UTC) if as_of_utc is not None else datetime.now(tz=UTC))
+        )
+        start_utc = since_utc or (now_utc - timedelta(hours=24))
+        existing = self._store.existing_periodic_keys()
+        slots = due_periodic_slots(since_utc=start_utc, now_utc=now_utc, existing_keys=existing)
+        if not slots:
+            return 0
+        brief, _items = self.current_brief()
+        saved = 0
+        for slot in slots:
+            rec = build_periodic_report(
+                slot,
+                brief,
+                generated_at_utc=now_utc,
+                is_missed_catchup=is_catchup,
+            )
+            if self._store.save_periodic_report(rec):
+                saved += 1
+        return saved
+
+    def run_war_game(self, scenario_prompt: str) -> dict[str, object]:
+        """Run isolated What-If simulation without mutating live brief or inspectorate."""
+        brief, _items = self.current_brief()
+        self._last_war_game = simulate_war_game(scenario_prompt, brief)
+        return self.payload()
+
+    def run_staff_debate(self) -> dict[str, object]:
+        """On-demand 2-round Bull vs. Red Team debate + Chief of Staff verdict."""
+        brief, items = self.current_brief()
+        self._last_debate = self._ai.generate_staff_debate(brief=brief, items=items)
+        return self.payload()
+
+    def upsert_holding(
+        self,
+        *,
+        symbol: str,
+        weight_pct: float,
+        display_name: str = "",
+        avg_price: str = "",
+        memo: str = "",
+    ) -> dict[str, object]:
+        sym = symbol.strip().upper()
+        if not sym:
+            raise ValidationError("보유 종목 코드를 입력해 주세요.")
+        if weight_pct <= 0 or weight_pct > 100:
+            raise ValidationError("보유 비중(%)은 0 초과 100 이하로 입력해 주세요.")
+        parsed_avg: Decimal | None = None
+        if avg_price.strip():
+            try:
+                parsed_avg = Decimal(avg_price.strip().replace(",", ""))
+            except InvalidOperation as exc:
+                raise ValidationError("평균 매입가는 숫자로 입력해 주세요.") from exc
+        pos = HoldingPosition(
+            holding_id=f"hold-{sym.lower()}",
+            symbol=sym,
+            display_name=display_name.strip() or sym,
+            weight_pct=Decimal(str(weight_pct)),
+            avg_price=parsed_avg,
+            memo=memo.strip(),
+            updated_at_utc=datetime.now(tz=UTC),
+        )
+        self._store.upsert_holding(pos)
+        return self.payload()
+
+    def remove_holding(self, holding_id: str) -> dict[str, object]:
+        self._store.delete_holding(holding_id.strip())
+        return self.payload()
+
     def inspectorate_report(self, *, as_of_utc: datetime | None = None) -> dict[str, object]:
         records = self._store.list_inspectorate_forecasts()
         gradings = self._store.list_inspectorate_gradings()
@@ -969,6 +1061,16 @@ class SituationRoomViewModel:
             disclosures=self._disclosures,
             as_of_utc=now_utc,
         )
+        periodic_rows = self._store.list_periodic_reports(limit=12)
+        holdings_rows = self._store.list_holdings()
+        holdings_alerts = evaluate_holdings_exposure(
+            holdings_rows,
+            brief=brief,
+            disclosures=self._disclosures,
+            cross_checks_7_12=cross_checks_7_12,
+            rate_dollar_headwind=cross_market.headwind.headwind_active,
+        )
+        news_clusters = self._ai.cluster_news_for_ai(items)
         return {
             "live_trading_enabled": False,
             "simulation_only": True,
@@ -990,6 +1092,12 @@ class SituationRoomViewModel:
             "kr_supply": kr_supply.as_dict(),
             "cross_checks_7_12": [c.as_dict() for c in cross_checks_7_12],
             "kr_preopen_brief": kr_preopen_brief.as_dict(),
+            "periodic_reports": [r.as_dict() for r in periodic_rows],
+            "missed_report_count": sum(1 for r in periodic_rows if r.is_missed_catchup),
+            "holdings_exposure": [a.as_dict() for a in holdings_alerts],
+            "last_war_game": self._last_war_game.as_dict() if self._last_war_game else None,
+            "last_debate": self._last_debate.as_dict() if self._last_debate else None,
+            "news_clusters": [c.as_dict() for c in news_clusters],
             "inspectorate": self.inspectorate_report(as_of_utc=now_utc),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),

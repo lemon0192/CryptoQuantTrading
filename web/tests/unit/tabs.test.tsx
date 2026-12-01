@@ -608,4 +608,44 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(panel).toHaveTextContent(/⑫ 희석 공시 충격 · 경보/);
     expect(panel).toHaveTextContent(/금융감독원 DART/);
   });
+
+  it("renders Phase 16 War Game & Staff Debate on ScenarioCommandPage", async () => {
+    const fixture = makeSituationFixture(false);
+    fixture.last_war_game = {
+      scenario_prompt: "FOMC가 기준금리를 0.5%p 올리면?",
+      is_simulation: true,
+      isolation_notice: "가정 시뮬레이션 결과 — 실제 일일 브리핑 및 감찰관실 원장과 완전히 분리되어 있습니다.",
+      baseline_posture_level: 3,
+      simulated_posture_level: 2,
+      simulated_posture_label: "2단계 · 경계 강화 (가정 스트레스)",
+      simulated_up_pct: 22,
+      simulated_flat_pct: 28,
+      simulated_down_pct: 50,
+      desk_impacts: ["제3본부(정책): 매파적 긴축 충격"],
+      recommended_contingency: "경계 강화",
+    };
+    fixture.last_debate = {
+      symbol: "BTCUSDT",
+      generated_at_utc: "2026-12-01T00:00:00+00:00",
+      mode: "rule",
+      turns: [
+        { round_no: 1, speaker: "강세 참모", stance: "bull", argument: "추세 지지" },
+        { round_no: 1, speaker: "레드팀", stance: "redteam", argument: "선반영 경계" },
+      ],
+      winner_stance: "balanced",
+      verdict_headline: "비서실장 판결: 조건부 관망",
+      action_guideline: "지지선 확인",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      }),
+    );
+
+    wrap(<ScenarioCommandPage />);
+    expect(await screen.findByTestId("wargame-result")).toHaveTextContent(/가정 시뮬레이션 결과/);
+    expect(screen.getByTestId("debate-transcript")).toHaveTextContent(/비서실장 판결: 조건부 관망/);
+  });
 });

@@ -21,6 +21,14 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
+from cryptoquanttrading.core.research.command_ops import (
+    AI_TIER_POLICY,
+    DebateTurn,
+    NewsCluster,
+    StaffDebateTranscript,
+    build_deterministic_staff_debate,
+    cluster_intel_items,
+)
 from cryptoquanttrading.core.research.situation_room import (
     ImpactDirection,
     IntelDomain,
@@ -185,6 +193,7 @@ class SituationGatewayAI:
             "cache_hits": hits,
             "fast_model": self._resolve_model("fast"),
             "reasoning_model": self._resolve_model("reasoning"),
+            "tier_policy": list(AI_TIER_POLICY),
         }
 
     def _chat_completion(
@@ -497,6 +506,67 @@ class SituationGatewayAI:
         with self._lock:
             self._memo_cache[memo_key] = cleaned
         return cleaned, "baze_ai"
+
+    def cluster_news_for_ai(self, items: Sequence[SituationIntelItem]) -> tuple[NewsCluster, ...]:
+        """Group semantically overlapping intel items so AI only decodes 1 representative each."""
+        return cluster_intel_items(items)
+
+    def generate_staff_debate(
+        self,
+        *,
+        brief: PresidentDailyBrief,
+        items: Sequence[SituationIntelItem],
+    ) -> StaffDebateTranscript:
+        """On-demand 2-round Staff Debate (AI when configured & budgeted, else rule fallback)."""
+        if not self.is_configured or not self._has_budget():
+            return build_deterministic_staff_debate(brief)
+        clusters = self.cluster_news_for_ai(items)
+        rep_summary = "; ".join(c.representative_title for c in clusters[:4])
+        prompt = (
+            f"종목 {brief.symbol}({brief.timeframe}), 태세 {brief.posture_label}. "
+            f"강세 주장(제1·3본부) vs 레드팀(제6본부) 2라운드 찬반 토론 후 비서실장 판결을 JSON으로 작성하세요. "
+            f"키: winner_stance(bull|redteam|balanced), verdict_headline, action_guideline, "
+            f"turns(배열 4건: round_no 1..2, speaker, stance bull|redteam, argument). "
+            f"대표 첩보 요약: {rep_summary}"
+        )
+        try:
+            raw = self._chat_completion(
+                [
+                    {"role": "system", "content": "백악관 트레이딩 상황실 토론 사회자. 마크다운 기호 금지, 순수 한국어 JSON만 응답."},
+                    {"role": "user", "content": prompt},
+                ],
+                model_tier="reasoning",
+                json_mode=True,
+                max_tokens=650,
+            )
+            data = json.loads(raw)
+            raw_turns = data.get("turns") or []
+            turns = tuple(
+                DebateTurn(
+                    round_no=int(t.get("round_no", idx // 2 + 1)),
+                    speaker=strip_markdown_artifacts(str(t.get("speaker", "참모"))),
+                    stance=str(t.get("stance", "bull")) if str(t.get("stance", "")) in {"bull", "redteam"} else "bull",
+                    argument=strip_markdown_artifacts(str(t.get("argument", ""))),
+                )
+                for idx, t in enumerate(raw_turns[:4])
+                if str(t.get("argument", "")).strip()
+            )
+            if len(turns) < 4:
+                return build_deterministic_staff_debate(brief)
+            winner = str(data.get("winner_stance", "balanced"))
+            if winner not in {"bull", "redteam", "balanced"}:
+                winner = "balanced"
+            return StaffDebateTranscript(
+                symbol=brief.symbol,
+                generated_at_utc=datetime.now(tz=UTC),
+                mode="ai",
+                turns=turns,
+                winner_stance=winner,
+                verdict_headline=strip_markdown_artifacts(str(data.get("verdict_headline", "비서실장 판결"))),
+                action_guideline=strip_markdown_artifacts(str(data.get("action_guideline", brief.vip_line_directive))),
+            )
+        except (DataSourceError, ValueError, TypeError, json.JSONDecodeError):
+            return build_deterministic_staff_debate(brief)
 
 
 def TRUST_LABEL(tier: TrustTier) -> str:

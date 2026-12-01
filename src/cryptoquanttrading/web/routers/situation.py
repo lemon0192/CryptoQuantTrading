@@ -10,7 +10,9 @@ from cryptoquanttrading.web.schemas import (
     InspectorateLockRequest,
     SituationAskRequest,
     SituationContextRequest,
+    SituationHoldingRequest,
     SituationIntelSubmitRequest,
+    SituationWarGameRequest,
     SituationWeightsRequest,
 )
 from cryptoquanttrading.web.state import safe_call
@@ -164,3 +166,64 @@ def approve_inspectorate_proposal(
             ),
             "VIP 감찰 결재 처리 실패",
         )
+
+
+@router.post("/wargame")
+def run_situation_wargame(
+    body: SituationWarGameRequest,
+    session: SessionDep,
+) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.run_war_game(body.scenario_prompt),
+            "가정 전쟁 게임 시뮬레이션 실패",
+        )
+
+
+@router.post("/debate")
+def run_situation_debate(session: SessionDep) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.run_staff_debate(),
+            "참모 찬반 토론 생성 실패",
+        )
+
+
+@router.post("/holdings")
+def upsert_situation_holding(
+    body: SituationHoldingRequest,
+    session: SessionDep,
+) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.upsert_holding(
+                symbol=body.symbol,
+                weight_pct=body.weight_pct,
+                display_name=body.display_name,
+                avg_price=body.avg_price,
+                memo=body.memo,
+            ),
+            "보유 종목 등록 실패",
+        )
+
+
+@router.delete("/holdings/{holding_id}")
+def delete_situation_holding(
+    holding_id: str,
+    session: SessionDep,
+) -> dict[str, object]:
+    with session.lock:
+        return safe_call(
+            lambda: session.situation_vm.remove_holding(holding_id),
+            "보유 종목 삭제 실패",
+        )
+
+
+@router.post("/periodic-reports/catchup")
+def catchup_periodic_reports(session: SessionDep) -> dict[str, object]:
+    with session.lock:
+        def _run() -> dict[str, object]:
+            session.situation_vm.catch_up_periodic_reports(is_catchup=True)
+            return session.situation_payload()
+
+        return safe_call(_run, "정기 보고 보충 생성 실패")

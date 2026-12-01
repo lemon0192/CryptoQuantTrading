@@ -394,4 +394,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  runWarGame: (scenario_prompt: string) =>
+    requestJson<SituationRoomPayload>("/api/situation/wargame", {
+      method: "POST",
+      body: JSON.stringify({ scenario_prompt }),
+    }),
+  runStaffDebate: () =>
+    requestJson<SituationRoomPayload>("/api/situation/debate", { method: "POST" }),
+  upsertHolding: (body: {
+    symbol: string;
+    weight_pct: number;
+    display_name?: string;
+    avg_price?: string;
+    memo?: string;
+  }) =>
+    requestJson<SituationRoomPayload>("/api/situation/holdings", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteHolding: (holdingId: string) =>
+    requestJson<SituationRoomPayload>(
+      `/api/situation/holdings/${encodeURIComponent(holdingId)}`,
+      { method: "DELETE" },
+    ),
+  catchupPeriodicReports: () =>
+    requestJson<SituationRoomPayload>("/api/situation/periodic-reports/catchup", {
+      method: "POST",
+    }),
 };
