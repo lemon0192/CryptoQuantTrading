@@ -14,6 +14,8 @@ from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_public_spot_candles_with_status,
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
+from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
+from cryptoquanttrading.core.markets.sessions import evaluate_market_session
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
 from cryptoquanttrading.core.research.macro import MacroDirection, MacroDomain, MacroIntelItem
 from cryptoquanttrading.core.research.situation_room import (
@@ -28,6 +30,12 @@ from cryptoquanttrading.core.research.situation_room import (
     compile_president_daily_brief,
     compute_brief_delta,
     decode_intel_heuristically,
+)
+from cryptoquanttrading.domain.instruments import (
+    THEATER_LABELS_KO,
+    CalendarCode,
+    MarketTheater,
+    get_instrument_spec,
 )
 from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 from cryptoquanttrading.errors import ValidationError
@@ -331,10 +339,13 @@ class SituationRoomViewModel:
     def _fetch_tf_candles(self, symbol: str, tf: Timeframe) -> tuple[str, list[Candle], str, datetime]:
         if self._candle_fetcher is not None:
             return tf.value, self._candle_fetcher(symbol, tf), "custom", datetime.now(tz=UTC)
-        candles, venue, fetched_at = fetch_public_spot_candles_with_status(
-            symbol, tf, bars=96, timeout=5.0
-        )
-        return tf.value, candles, venue, fetched_at
+        source = PublicKlinesUnifiedSource(timeframe=tf, bars=96)
+        result = source.collect(symbol=symbol)
+        candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
+        if not candles:
+            raise RuntimeError(result.warning or "시세 수신 실패")
+        venue = result.records[0].source_name
+        return tf.value, candles, venue, result.fetched_at_utc
 
     def refresh_all(self) -> dict[str, object]:
         """Fetch latest live public candles (multi-TF) + parallel RSS/FRED feeds & re-compile PDB."""
@@ -433,16 +444,7 @@ class SituationRoomViewModel:
         if not clean:
             raise ValidationError("참모단에게 물어볼 질문을 입력해 주세요.")
 
-        items = self._store.list_intel()
-        brief = compile_president_daily_brief(
-            symbol=self._symbol,
-            timeframe=self._timeframe.value,
-            candles=self._candles,
-            items=items,
-            weights=self._weights,
-            data_origin=self._data_origin,
-            as_of=datetime.now(tz=UTC),
-        )
+        brief, items = self.current_brief()
         recent_qa = self._store.list_qa(limit=6)
         answer, mode = self._ai.ask_chief_of_staff(
             clean,
@@ -483,7 +485,10 @@ class SituationRoomViewModel:
         return self.payload()
 
     def current_brief(self) -> tuple[PresidentDailyBrief, list[SituationIntelItem]]:
+        now_utc = datetime.now(tz=UTC)
         items = self._store.list_intel()
+        instrument = get_instrument_spec(self._symbol)
+        session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
         brief = compile_president_daily_brief(
             symbol=self._symbol,
             timeframe=self._timeframe.value,
@@ -491,7 +496,10 @@ class SituationRoomViewModel:
             items=items,
             weights=self._weights,
             data_origin=self._data_origin,
-            as_of=datetime.now(tz=UTC),
+            as_of=now_utc,
+            theater=instrument.theater,
+            calendar_code=instrument.calendar_code,
+            session_snapshot=session_snapshot,
         )
         return brief, items
 
@@ -574,6 +582,20 @@ class SituationRoomViewModel:
             (t["label"] for t in SUPPORTED_TIMEFRAMES if t["value"] == self._timeframe.value),
             self._timeframe.value,
         )
+        instrument = get_instrument_spec(self._symbol)
+        session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
+        theater_sessions = [
+            {
+                "theater": th.value,
+                "theater_label": THEATER_LABELS_KO[th],
+                **evaluate_market_session(cal, now_utc).as_dict(),
+            }
+            for th, cal in (
+                (MarketTheater.CRYPTO, CalendarCode.CRYPTO_24_7),
+                (MarketTheater.US_EQUITY, CalendarCode.US_EQUITY),
+                (MarketTheater.KR_EQUITY, CalendarCode.KR_EQUITY),
+            )
+        ]
         return {
             "live_trading_enabled": False,
             "simulation_only": True,
@@ -583,6 +605,11 @@ class SituationRoomViewModel:
             "timeframe": self._timeframe.value,
             "timeframe_label": tf_label,
             "supported_timeframes": list(SUPPORTED_TIMEFRAMES),
+            "theater": instrument.theater.value,
+            "theater_label": instrument.theater_label,
+            "instrument": instrument.as_dict(),
+            "session_status": session_snapshot.as_dict(),
+            "theater_sessions": theater_sessions,
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),
             "market_venue": self._market_venue,

@@ -35,6 +35,19 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
       { value: "1h", label: "1시간 흐름" },
       { value: "4h", label: "4시간 흐름" },
     ],
+    theater: "crypto",
+    theater_label: "코인 전구",
+    session_status: {
+      calendar_code: "CRYPTO_24_7",
+      state: "continuous_24_7",
+      state_label: "24시간 가동",
+      is_trading_active: true,
+      is_regular: true,
+      local_timezone: "UTC",
+      local_time_str: "2026-11-27 04:00 UTC",
+      kst_time_str: "2026-11-27 13:00 KST",
+      as_of_utc: "2026-11-27T04:00:00Z",
+    },
     data_origin: "LIVE",
     data_origin_label: "실시간 공개 거래소 시세",
     last_refreshed_at: "2026-11-27 04:00 UTC",
@@ -333,6 +346,7 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
     expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
     expect(screen.getByTestId("data-freshness-badge")).toHaveTextContent("실시간 양호");
+    expect(screen.getByTestId("theater-session-badge")).toHaveTextContent("코인 전구 · 24시간 가동");
     expect(screen.getByTestId("invalidation-watch-badge")).toHaveTextContent("폐기선 접근 주의");
     expect(screen.getByTestId("timeframe-consensus")).toHaveTextContent("3개 상승 합의");
     expect(screen.getByTestId("source-status-strip")).toHaveTextContent("Bybit 현물 시세");
