@@ -26,6 +26,14 @@ from cryptoquanttrading.core.indicators.technical import (
     rsi_series,
     sma_series,
 )
+from cryptoquanttrading.core.markets.adjustments import bar_turnover
+from cryptoquanttrading.core.markets.sessions import (
+    CalendarOverride,
+    SessionSnapshot,
+    is_closure_gap,
+)
+from cryptoquanttrading.core.markets.theaters import get_theater_profile
+from cryptoquanttrading.domain.instruments import CalendarCode, MarketTheater
 from cryptoquanttrading.domain.models import Candle
 from cryptoquanttrading.errors import ValidationError
 
@@ -627,6 +635,8 @@ def evaluate_data_freshness(
     timeframe: str,
     data_origin: str = "LIVE",
     as_of: datetime | None = None,
+    theater: MarketTheater = MarketTheater.CRYPTO,
+    session_snapshot: SessionSnapshot | None = None,
 ) -> DataFreshnessReport:
     """Assess data recency, attenuate stale conviction, and ban extreme alerts on SEED data."""
     if data_origin == "SEED":
@@ -650,12 +660,28 @@ def evaluate_data_freshness(
             notice="최신 시세 기준으로 정상 판독 중입니다.",
         )
 
+    profile = get_theater_profile(theater)
     ref_utc = as_of.astimezone(UTC) if as_of.tzinfo else as_of.replace(tzinfo=UTC)
     latest_avail = ordered[-1].available_at.astimezone(UTC)
     stale_min = max(0, int((ref_utc - latest_avail).total_seconds() // 60))
 
-    fresh_cutoff = 1560 if timeframe == "1d" else 300 if timeframe == "4h" else 95
-    aging_cutoff = 2880 if timeframe == "1d" else 720 if timeframe == "4h" else 360
+    if (
+        profile.allow_closed_session_grace
+        and session_snapshot is not None
+        and not session_snapshot.is_trading_active
+        and stale_min <= 72 * 60
+    ):
+        return DataFreshnessReport(
+            level="fresh",
+            label=f"{session_snapshot.state_label} (최신 종가)",
+            stale_minutes=stale_min,
+            confidence_multiplier=Decimal("1.0"),
+            extremes_suppressed=False,
+            notice=f"{profile.label_ko} 휴장·마감 시간대이므로 직전 정규장 종가를 정상 기준으로 유지합니다.",
+        )
+
+    fresh_cutoff = profile.fresh_cutoff_minutes.get(timeframe, 95)
+    aging_cutoff = profile.aging_cutoff_minutes.get(timeframe, 360)
 
     if stale_min <= fresh_cutoff:
         return DataFreshnessReport(
@@ -934,10 +960,29 @@ def build_timeframe_consensus(
     )
 
 
-def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
+def analyze_desk2_anomalies(
+    candles: Sequence[Candle],
+    *,
+    theater: MarketTheater = MarketTheater.CRYPTO,
+    calendar_code: CalendarCode | None = None,
+    calendar_overrides: CalendarOverride | None = None,
+    use_turnover: bool | None = None,
+) -> Desk2AnomalyReport:
     """Run Desk 2 (이상 매매·자금 추적국) strictly point-in-time anomaly detection."""
     if not candles:
         raise ValidationError("이상 매매를 검사할 캔들 데이터가 없어요.")
+
+    profile = get_theater_profile(theater)
+    eff_turnover = profile.use_turnover_for_flow if use_turnover is None else use_turnover
+    eff_calendar = calendar_code or (
+        CalendarCode.US_EQUITY
+        if theater is MarketTheater.US_EQUITY
+        else CalendarCode.KR_EQUITY
+        if theater is MarketTheater.KR_EQUITY
+        else CalendarCode.MACRO_DAILY
+        if theater is MarketTheater.MACRO
+        else CalendarCode.CRYPTO_24_7
+    )
 
     ordered = tuple(sorted(candles, key=lambda c: c.open_time))
     events: list[AnomalyEvent] = []
@@ -951,12 +996,16 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
         if not prior:
             continue
         bar = ordered[idx]
-        avg_vol = sum((c.volume for c in prior), start=_ZERO) / Decimal(len(prior))
+        avg_vol = sum(
+            ((bar_turnover(c) if eff_turnover else c.volume) for c in prior),
+            start=_ZERO,
+        ) / Decimal(len(prior))
         avg_range = sum((c.high - c.low for c in prior), start=_ZERO) / Decimal(len(prior))
         prior_high = max(c.high for c in prior)
         prior_low = min(c.low for c in prior)
 
-        vol_mult = (bar.volume / avg_vol) if avg_vol > _ZERO else Decimal("1")
+        bar_flow = bar_turnover(bar) if eff_turnover else bar.volume
+        vol_mult = (bar_flow / avg_vol) if avg_vol > _ZERO else Decimal("1")
         if idx == len(ordered) - 1:
             latest_vol_mult = vol_mult
 
@@ -965,11 +1014,20 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
         bar_chg = ((bar.close - bar.open) / bar.open * _HUNDRED) if bar.open > _ZERO else _ZERO
         bullish_bar = bar.close >= bar.open
 
+        reopen_after_closure = profile.ignore_closure_reopen_shock and is_closure_gap(
+            eff_calendar,
+            prior[-1].open_time,
+            bar.open_time,
+            bar.timeframe.duration,
+            overrides=calendar_overrides,
+        )
+
         upper_wick = bar.high - max(bar.open, bar.close)
         lower_wick = min(bar.open, bar.close) - bar.low
         ts_ms = int(bar.open_time.timestamp() * 1000)
         iso_str = bar.open_time.strftime("%m-%d %H:%M")
 
+        flow_word = "거래대금" if eff_turnover else "거래량"
         if vol_mult >= Decimal("2.0"):
             sev = "경계" if vol_mult >= Decimal("2.8") else "주의"
             direction_word = "대량 매수 유입" if bullish_bar else "대량 매도 출회"
@@ -978,14 +1036,14 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                     timestamp_ms=ts_ms,
                     iso_time=iso_str,
                     kind="volume_explosion",
-                    kind_label=f"거래량 {vol_mult:.1f}배 폭증 ({direction_word})",
+                    kind_label=f"{flow_word} {vol_mult:.1f}배 폭증 ({direction_word})",
                     severity=sev,
                     is_bullish_flow=bullish_bar,
                     price=bar.close,
                     volume_multiple=vol_mult,
                     price_change_pct=bar_chg,
                     explanation=(
-                        f"직전 평균 대비 {vol_mult:.1f}배 거래량이 한꺼번에 터지며 "
+                        f"직전 평균 대비 {vol_mult:.1f}배 {flow_word}이 한꺼번에 터지며 "
                         f"{'가격을 끌어올린 기관·대형 자금 유입' if bullish_bar else '물량을 쏟아낸 집중 매도'} 흔적이 포착되었습니다."
                     ),
                 )
@@ -1007,7 +1065,7 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                         price_change_pct=bar_chg,
                         explanation=(
                             f"장중 급락 물량을 아래에서 강하게 받아 올리며 긴 아래꼬리를 남겼습니다 "
-                            f"(평소 대비 거래량 {vol_mult:.1f}배)."
+                            f"(평소 대비 {flow_word} {vol_mult:.1f}배)."
                         ),
                     )
                 )
@@ -1026,13 +1084,13 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                         price_change_pct=bar_chg,
                         explanation=(
                             f"고점 돌파 시도 직후 대기 매도 물량이 쏟아지며 긴 윗꼬리가 발생했습니다 "
-                            f"(거래량 {vol_mult:.1f}배)."
+                            f"({flow_word} {vol_mult:.1f}배)."
                         ),
                     )
                 )
                 continue
 
-        if range_mult >= Decimal("2.2"):
+        if not reopen_after_closure and range_mult >= Decimal("2.2"):
             sev = "경계" if range_mult >= Decimal("3.0") else "주의"
             events.append(
                 AnomalyEvent(
@@ -1066,7 +1124,7 @@ def analyze_desk2_anomalies(candles: Sequence[Candle]) -> Desk2AnomalyReport:
                     volume_multiple=vol_mult,
                     price_change_pct=bar_chg,
                     explanation=(
-                        f"거래량 증가({vol_mult:.1f}배)와 함께 직전 {len(prior)}봉 "
+                        f"{flow_word} 증가({vol_mult:.1f}배)와 함께 직전 {len(prior)}봉 "
                         f"{'최고가를 상향 돌파' if up_break else '최저가를 하향 이탈'}했습니다."
                     ),
                 )
@@ -1560,14 +1618,28 @@ def compile_president_daily_brief(
     weights: BriefingWeights | None = None,
     data_origin: str = "LIVE",
     as_of: datetime | None = None,
+    theater: MarketTheater = MarketTheater.CRYPTO,
+    calendar_code: CalendarCode | None = None,
+    calendar_overrides: CalendarOverride | None = None,
+    session_snapshot: SessionSnapshot | None = None,
 ) -> PresidentDailyBrief:
     """Execute the full 6-Desk White House Situation Room pipeline and produce the VIP PDB."""
     eff_weights = weights or BriefingWeights()
     desk1 = analyze_desk1_technical(candles)
-    desk2 = analyze_desk2_anomalies(candles)
+    desk2 = analyze_desk2_anomalies(
+        candles,
+        theater=theater,
+        calendar_code=calendar_code,
+        calendar_overrides=calendar_overrides,
+    )
     desk5 = run_desk5_cross_refinement(desk1, desk2, items, as_of=as_of)
     freshness = evaluate_data_freshness(
-        candles, timeframe=timeframe, data_origin=data_origin, as_of=as_of
+        candles,
+        timeframe=timeframe,
+        data_origin=data_origin,
+        as_of=as_of,
+        theater=theater,
+        session_snapshot=session_snapshot,
     )
 
     raw_composite = (

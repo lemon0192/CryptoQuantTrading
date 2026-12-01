@@ -132,6 +132,15 @@ export function ExecutiveBriefPage() {
               <span>{data.timeframe_label}</span>
               <span>·</span>
               <span className="pill pill-muted">{data.data_origin_label}</span>
+              {data.theater_label && data.session_status ? (
+                <span
+                  className={`pill ${data.session_status.is_trading_active ? "pill-accent" : "pill-muted"}`}
+                  data-testid="theater-session-badge"
+                  title={`한국 시각 ${data.session_status.kst_time_str} (${data.session_status.local_timezone}: ${data.session_status.local_time_str})`}
+                >
+                  {data.theater_label} · {data.session_status.state_label}
+                </span>
+              ) : null}
               {freshness ? (
                 <span
                   className={`pill ${freshnessPillClass}`}

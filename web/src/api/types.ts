@@ -558,6 +558,39 @@ export interface SituationQaMessage {
   created_at: string;
 }
 
+export interface InstrumentSpecPayload {
+  symbol: string;
+  display_name_ko: string;
+  asset_class: string;
+  asset_class_label: string;
+  theater: string;
+  theater_label: string;
+  venue: string;
+  currency: string;
+  calendar_code: string;
+  tick_size: string;
+  lot_size: string;
+}
+
+export interface SessionStatusPayload {
+  calendar_code: string;
+  state: string;
+  state_label: string;
+  is_trading_active: boolean;
+  is_regular: boolean;
+  local_timezone: string;
+  local_time_str: string;
+  kst_time_str: string;
+  as_of_utc: string;
+  holiday_name?: string;
+  early_close_reason?: string;
+}
+
+export interface TheaterSessionPayload extends SessionStatusPayload {
+  theater: string;
+  theater_label: string;
+}
+
 export interface SituationRoomPayload {
   live_trading_enabled: false;
   simulation_only: true;
@@ -567,6 +600,11 @@ export interface SituationRoomPayload {
   timeframe: string;
   timeframe_label: string;
   supported_timeframes: Array<{ value: string; label: string }>;
+  theater?: string;
+  theater_label?: string;
+  instrument?: InstrumentSpecPayload;
+  session_status?: SessionStatusPayload;
+  theater_sessions?: TheaterSessionPayload[];
   data_origin: string;
   data_origin_label: string;
   market_venue?: string;
