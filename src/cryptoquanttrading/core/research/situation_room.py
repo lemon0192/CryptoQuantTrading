@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -30,6 +30,7 @@ from cryptoquanttrading.core.markets.adjustments import bar_turnover
 from cryptoquanttrading.core.markets.sessions import (
     CalendarOverride,
     SessionSnapshot,
+    evaluate_market_session,
     is_closure_gap,
 )
 from cryptoquanttrading.core.markets.theaters import get_theater_profile
@@ -996,10 +997,30 @@ def analyze_desk2_anomalies(
         if not prior:
             continue
         bar = ordered[idx]
+        # Same-session volume comparison for intraday equity bars when >= 3 matching-session bars exist
+        vol_baseline_bars = prior
+        if (
+            theater in {MarketTheater.US_EQUITY, MarketTheater.KR_EQUITY}
+            and bar.timeframe.duration < timedelta(days=1)
+        ):
+            bar_state = evaluate_market_session(
+                eff_calendar, bar.open_time, overrides=calendar_overrides
+            ).state
+            same_session = [
+                c
+                for c in prior
+                if evaluate_market_session(
+                    eff_calendar, c.open_time, overrides=calendar_overrides
+                ).state
+                is bar_state
+            ]
+            if len(same_session) >= 3:
+                vol_baseline_bars = same_session
+
         avg_vol = sum(
-            ((bar_turnover(c) if eff_turnover else c.volume) for c in prior),
+            ((bar_turnover(c) if eff_turnover else c.volume) for c in vol_baseline_bars),
             start=_ZERO,
-        ) / Decimal(len(prior))
+        ) / Decimal(len(vol_baseline_bars))
         avg_range = sum((c.high - c.low for c in prior), start=_ZERO) / Decimal(len(prior))
         prior_high = max(c.high for c in prior)
         prior_low = min(c.low for c in prior)
@@ -1028,6 +1049,90 @@ def analyze_desk2_anomalies(
         iso_str = bar.open_time.strftime("%m-%d %H:%M")
 
         flow_word = "거래대금" if eff_turnover else "거래량"
+
+        # Equity gap-up/gap-down & gap-fill success/failure check (Phase 13 Desk 2)
+        if theater in {MarketTheater.US_EQUITY, MarketTheater.KR_EQUITY} and prior[-1].close > _ZERO:
+            prev_close = prior[-1].close
+            gap_pct = (bar.open - prev_close) / prev_close * _HUNDRED
+            if gap_pct >= Decimal("1.2"):
+                gap_filled = bar.low <= prev_close
+                if gap_filled and bar.close < bar.open:
+                    events.append(
+                        AnomalyEvent(
+                            timestamp_ms=ts_ms,
+                            iso_time=iso_str,
+                            kind="equity_gap_fill_failure",
+                            kind_label=f"갭 상승 후 메우기 하락 ({gap_pct:+.1f}%)",
+                            severity="주의",
+                            is_bullish_flow=False,
+                            price=bar.close,
+                            volume_multiple=vol_mult,
+                            price_change_pct=bar_chg,
+                            explanation=(
+                                f"전일 종가 대비 {gap_pct:+.1f}% 갭 상승 출발했으나 시가 방어에 실패하고 "
+                                f"전일 종가 부근까지 갭이 메워지며 매도 압력이 우위를 보였습니다."
+                            ),
+                        )
+                    )
+                    continue
+                if not gap_filled and bar.close >= bar.open:
+                    events.append(
+                        AnomalyEvent(
+                            timestamp_ms=ts_ms,
+                            iso_time=iso_str,
+                            kind="equity_gap_hold",
+                            kind_label=f"갭 상승 안착 ({gap_pct:+.1f}%)",
+                            severity="관심",
+                            is_bullish_flow=True,
+                            price=bar.close,
+                            volume_multiple=vol_mult,
+                            price_change_pct=bar_chg,
+                            explanation=(
+                                f"전일 종가 대비 {gap_pct:+.1f}% 갭 상승 후 갭을 메우지 않고 상단 안착에 성공했습니다."
+                            ),
+                        )
+                    )
+                    continue
+            elif gap_pct <= Decimal("-1.2"):
+                gap_filled = bar.high >= prev_close
+                if gap_filled and bar.close > bar.open:
+                    events.append(
+                        AnomalyEvent(
+                            timestamp_ms=ts_ms,
+                            iso_time=iso_str,
+                            kind="equity_gap_fill_success",
+                            kind_label=f"갭 하락 후 메우기 반등 ({gap_pct:+.1f}%)",
+                            severity="주의",
+                            is_bullish_flow=True,
+                            price=bar.close,
+                            volume_multiple=vol_mult,
+                            price_change_pct=bar_chg,
+                            explanation=(
+                                f"전일 종가 대비 {gap_pct:+.1f}% 갭 하락 출발했으나 저가 매수가 유입되며 "
+                                f"전일 종가까지 갭 메우기에 성공했습니다."
+                            ),
+                        )
+                    )
+                    continue
+                if not gap_filled and bar.close <= bar.open:
+                    events.append(
+                        AnomalyEvent(
+                            timestamp_ms=ts_ms,
+                            iso_time=iso_str,
+                            kind="equity_gap_breakdown",
+                            kind_label=f"갭 하락 이탈 ({gap_pct:+.1f}%)",
+                            severity="경계",
+                            is_bullish_flow=False,
+                            price=bar.close,
+                            volume_multiple=vol_mult,
+                            price_change_pct=bar_chg,
+                            explanation=(
+                                f"전일 종가 대비 {gap_pct:+.1f}% 갭 하락 후 반등 메우기 없이 하방 압력이 이어졌습니다."
+                            ),
+                        )
+                    )
+                    continue
+
         if vol_mult >= Decimal("2.0"):
             sev = "경계" if vol_mult >= Decimal("2.8") else "주의"
             direction_word = "대량 매수 유입" if bullish_bar else "대량 매도 출회"
@@ -1622,6 +1727,7 @@ def compile_president_daily_brief(
     calendar_code: CalendarCode | None = None,
     calendar_overrides: CalendarOverride | None = None,
     session_snapshot: SessionSnapshot | None = None,
+    widen_scenario_dispersion: bool = False,
 ) -> PresidentDailyBrief:
     """Execute the full 6-Desk White House Situation Room pipeline and produce the VIP PDB."""
     eff_weights = weights or BriefingWeights()
@@ -1697,6 +1803,19 @@ def compile_president_daily_brief(
     up_ratio = max(0.12, min(0.88, 0.5 + score_f / 135.0))
     up_p = round(rem * up_ratio)
     down_p = 100 - flat_p - up_p
+
+    if widen_scenario_dispersion:
+        # 48h event-standby: widen tail/uncertainty dispersion so no single scenario dominates excessively
+        up_p = max(24, min(48, round(up_p * 0.78 + 7)))
+        down_p = max(24, min(48, round(down_p * 0.78 + 7)))
+        flat_p = 100 - up_p - down_p
+        if flat_p < 18:
+            diff = 18 - flat_p
+            if up_p >= down_p:
+                up_p -= diff
+            else:
+                down_p -= diff
+            flat_p = 18
 
     vip_essence = (
         f"{symbol}({timeframe}) 현재가 ${desk1.latest_close:,.2f} 기준, "

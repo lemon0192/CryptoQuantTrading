@@ -48,6 +48,74 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
       kst_time_str: "2026-11-27 13:00 KST",
       as_of_utc: "2026-11-27T04:00:00Z",
     },
+    theater_sessions: [
+      {
+        theater: "crypto",
+        theater_label: "코인 전구",
+        calendar_code: "CRYPTO_24_7",
+        state: "continuous_24_7",
+        state_label: "24시간 가동",
+        is_trading_active: true,
+        is_regular: true,
+        local_timezone: "UTC",
+        local_time_str: "2026-11-27 04:00 UTC",
+        kst_time_str: "2026-11-27 13:00 KST",
+        as_of_utc: "2026-11-27T04:00:00Z",
+      },
+      {
+        theater: "us_equity",
+        theater_label: "미국 주식·ETF 전구",
+        calendar_code: "US_EQUITY",
+        state: "closed",
+        state_label: "장 마감",
+        is_trading_active: false,
+        is_regular: false,
+        local_timezone: "America/New_York",
+        local_time_str: "2026-11-26 23:00",
+        kst_time_str: "2026-11-27 13:00 KST",
+        as_of_utc: "2026-11-27T04:00:00Z",
+        is_delayed: true,
+      },
+    ],
+    is_delayed: false,
+    event_standby: {
+      is_standby: true,
+      standby_label: "이벤트 대기 · 미 연준 FOMC 금리 결정 (18시간 전)",
+      widen_scenario_dispersion: true,
+      standby_events: [],
+      next_event: null,
+    },
+    cross_market: {
+      coupling: {
+        regime: "coupled_risk_on",
+        regime_label: "동반 위험선호",
+        correlation: 0.68,
+        btc_change_pct: 1.5,
+        qqq_change_pct: 0.9,
+        breakdown_detected: false,
+        summary_line: "비트코인과 나스닥이 같은 방향입니다.",
+      },
+      headwind: {
+        headwind_active: false,
+        us10y_level: 4.25,
+        us10y_change_bp: 1.0,
+        dxy_level: 105.8,
+        dxy_change_pct: 0.1,
+        status_label: "거시 압력 보통",
+        summary_line: "금리·달러 압력이 안정적입니다.",
+      },
+      kimchi_premium: {
+        premium_pct: 1.2,
+        status_label: "김프 정상 (+1.2%)",
+        tone: "neutral",
+        summary_line: "정상 범위입니다.",
+      },
+      vip_agendas: [
+        { agenda_id: "agenda_coupling", tag: "크로스마켓 · ⑬", title: "동반 위험선호", detail: "비트코인과 나스닥이 같은 방향입니다.", tone: "bull" },
+        { agenda_id: "agenda_macro", tag: "거시 유동성 · ⑪", title: "거시 압력 보통", detail: "금리·달러 안정", tone: "neutral" },
+        { agenda_id: "agenda_event", tag: "48시간 일정", title: "이벤트 대기 경계", detail: "FOMC 18시간 전", tone: "warn" },
+      ],
+    },
     data_origin: "LIVE",
     data_origin_label: "실시간 공개 거래소 시세",
     last_refreshed_at: "2026-11-27 04:00 UTC",
@@ -347,6 +415,9 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
     expect(screen.getByTestId("data-freshness-badge")).toHaveTextContent("실시간 양호");
     expect(screen.getByTestId("theater-session-badge")).toHaveTextContent("코인 전구 · 24시간 가동");
+    expect(screen.getByTestId("theater-status-strip")).toHaveTextContent("코인 전구");
+    expect(screen.getByTestId("event-standby-strip")).toHaveTextContent("이벤트 대기");
+    expect(screen.getByTestId("vip-agenda-cards")).toHaveTextContent("크로스마켓 · ⑬");
     expect(screen.getByTestId("invalidation-watch-badge")).toHaveTextContent("폐기선 접근 주의");
     expect(screen.getByTestId("timeframe-consensus")).toHaveTextContent("3개 상승 합의");
     expect(screen.getByTestId("source-status-strip")).toHaveTextContent("Bybit 현물 시세");

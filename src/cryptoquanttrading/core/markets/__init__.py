@@ -6,6 +6,14 @@ from cryptoquanttrading.core.markets.adjustments import (
     apply_corporate_actions,
     bar_turnover,
 )
+from cryptoquanttrading.core.markets.events import (
+    EventCategory,
+    EventImpact,
+    EventStandbyReport,
+    ScheduledMarketEvent,
+    build_scheduled_events,
+    evaluate_event_standby,
+)
 from cryptoquanttrading.core.markets.feed_contract import (
     DataSourceKind,
     NormalizedSourceRecord,
@@ -44,8 +52,12 @@ __all__ = [
     "CorporateAction",
     "CorporateActionType",
     "DataSourceKind",
+    "EventCategory",
+    "EventImpact",
+    "EventStandbyReport",
     "MarketSessionState",
     "NormalizedSourceRecord",
+    "ScheduledMarketEvent",
     "SessionSnapshot",
     "THEATER_PROFILES",
     "TheaterRuleProfile",
@@ -54,8 +66,10 @@ __all__ = [
     "align_cross_market_series",
     "apply_corporate_actions",
     "bar_turnover",
+    "build_scheduled_events",
     "common_session_close_anchors",
     "ensure_utc",
+    "evaluate_event_standby",
     "evaluate_market_session",
     "format_kst",
     "get_theater_profile",

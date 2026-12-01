@@ -15,7 +15,14 @@ from cryptoquanttrading.adapters.exchanges.public_klines import (
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
+from cryptoquanttrading.adapters.us_macro_sources import (
+    MacroSeriesUnifiedSource,
+    UsEquityUnifiedSource,
+    fetch_upbit_btc_krw_price,
+)
+from cryptoquanttrading.core.markets.events import evaluate_event_standby
 from cryptoquanttrading.core.markets.sessions import evaluate_market_session
+from cryptoquanttrading.core.research.cross_market import build_cross_market_report
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
 from cryptoquanttrading.core.research.macro import MacroDirection, MacroDomain, MacroIntelItem
 from cryptoquanttrading.core.research.situation_room import (
@@ -47,6 +54,15 @@ SUPPORTED_SYMBOLS: tuple[dict[str, str], ...] = (
     {"value": "BTCUSDT", "label": "BTCUSDT · 비트코인"},
     {"value": "ETHUSDT", "label": "ETHUSDT · 이더리움"},
     {"value": "SOLUSDT", "label": "SOLUSDT · 솔라나"},
+    {"value": "SPY", "label": "[미국] SPY · S&P 500 ETF"},
+    {"value": "QQQ", "label": "[미국] QQQ · 나스닥 100 ETF"},
+    {"value": "SOXX", "label": "[미국] SOXX · 반도체 ETF"},
+    {"value": "IBIT", "label": "[미국] IBIT · BTC 현물 ETF"},
+    {"value": "DXY", "label": "[거시] DXY · 달러 인덱스"},
+    {"value": "US10Y", "label": "[거시] US10Y · 미 10년물 금리"},
+    {"value": "US2Y", "label": "[거시] US2Y · 미 2년물 금리"},
+    {"value": "VIX", "label": "[거시] VIX · 변동성 지수"},
+    {"value": "USDKRW", "label": "[거시] USDKRW · 원/달러 환율"},
 )
 
 SUPPORTED_TIMEFRAMES: tuple[dict[str, str], ...] = (
@@ -60,10 +76,20 @@ _SYMBOL_ANCHORS: dict[str, Decimal] = {
     "BTCUSDT": Decimal("88400.00"),
     "ETHUSDT": Decimal("2960.00"),
     "SOLUSDT": Decimal("188.50"),
+    "SPY": Decimal("598.00"),
+    "QQQ": Decimal("512.00"),
+    "SOXX": Decimal("224.00"),
+    "IBIT": Decimal("52.40"),
+    "DXY": Decimal("106.20"),
+    "US10Y": Decimal("4.28"),
+    "US2Y": Decimal("4.18"),
+    "VIX": Decimal("15.80"),
+    "USDKRW": Decimal("1398.00"),
 }
 
 _ORIGIN_LABELS: dict[str, str] = {
     "LIVE": "실시간 공개 거래소 시세",
+    "DELAYED": "무료 일봉 · 지연 시세",
     "SNAPSHOT": "저장된 시세 스냅샷",
     "SEED": "내장 기준 시세 (예시 · 일제 갱신 전)",
 }
@@ -233,6 +259,7 @@ class SituationRoomViewModel:
         self._last_refreshed_at: str = str(saved["last_refreshed_at"])
         self._feed_warnings: list[str] = []
         self._candle_cache: dict[tuple[str, str], tuple[list[Candle], str, str]] = {}
+        self._btc_krw_price: Decimal | None = None
         self._market_venue: str = str(saved.get("market_venue") or "seed")
         self._market_fetched_at: str = self._last_refreshed_at
         raw_statuses = saved.get("source_statuses")
@@ -336,33 +363,56 @@ class SituationRoomViewModel:
         self._store.save_weights(weights)
         return self.payload()
 
-    def _fetch_tf_candles(self, symbol: str, tf: Timeframe) -> tuple[str, list[Candle], str, datetime]:
+    def _fetch_tf_candles(self, symbol: str, tf: Timeframe) -> tuple[str, list[Candle], str, datetime, str]:
         if self._candle_fetcher is not None:
-            return tf.value, self._candle_fetcher(symbol, tf), "custom", datetime.now(tz=UTC)
-        source = PublicKlinesUnifiedSource(timeframe=tf, bars=96)
-        result = source.collect(symbol=symbol)
+            return tf.value, self._candle_fetcher(symbol, tf), "custom", datetime.now(tz=UTC), "LIVE"
+        inst = get_instrument_spec(symbol)
+        if inst.theater is MarketTheater.US_EQUITY:
+            source = UsEquityUnifiedSource()
+            result = source.collect(symbol=symbol)
+            candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
+            if not candles:
+                raise RuntimeError(result.warning or "미국 시세 수신 실패")
+            venue = result.records[0].source_name
+            origin = "DELAYED" if result.status == "delayed" else "LIVE"
+            return tf.value, candles, venue, result.fetched_at_utc, origin
+        if inst.theater is MarketTheater.MACRO:
+            source_m = MacroSeriesUnifiedSource()
+            result = source_m.collect(symbol=symbol)
+            candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
+            if not candles:
+                raise RuntimeError(result.warning or "거시 지표 수신 실패")
+            venue = result.records[0].source_name
+            return tf.value, candles, venue, result.fetched_at_utc, "DELAYED"
+
+        source_c = PublicKlinesUnifiedSource(timeframe=tf, bars=96)
+        result = source_c.collect(symbol=symbol)
         candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
         if not candles:
             raise RuntimeError(result.warning or "시세 수신 실패")
         venue = result.records[0].source_name
-        return tf.value, candles, venue, result.fetched_at_utc
+        return tf.value, candles, venue, result.fetched_at_utc, "LIVE"
 
     def refresh_all(self) -> dict[str, object]:
         """Fetch latest live public candles (multi-TF) + parallel RSS/FRED feeds & re-compile PDB."""
         warnings: list[str] = []
-        all_tfs = [Timeframe(t["value"]) for t in SUPPORTED_TIMEFRAMES]
+        inst = get_instrument_spec(self._symbol)
+        if inst.theater is MarketTheater.CRYPTO:
+            all_tfs = [Timeframe(t["value"]) for t in SUPPORTED_TIMEFRAMES]
+        else:
+            all_tfs = [self._timeframe]
         live_ok = False
 
         with ThreadPoolExecutor(max_workers=len(all_tfs)) as pool:
             futures = {pool.submit(self._fetch_tf_candles, self._symbol, tf): tf for tf in all_tfs}
             for fut, tf in futures.items():
                 try:
-                    tf_key, live_candles, venue, fetched_at = fut.result()
+                    tf_key, live_candles, venue, fetched_at, origin = fut.result()
                     if len(live_candles) >= 10:
-                        self._candle_cache[(self._symbol, tf_key)] = (live_candles, "LIVE", venue)
+                        self._candle_cache[(self._symbol, tf_key)] = (live_candles, origin, venue)
                         if tf == self._timeframe:
                             self._candles = live_candles
-                            self._data_origin = "LIVE"
+                            self._data_origin = origin
                             self._market_venue = venue
                             self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
                             live_ok = True
@@ -372,6 +422,30 @@ class SituationRoomViewModel:
 
         if not live_ok and self._data_origin == "SEED" and not warnings:
             warnings.append("실시간 시세 연결이 지연되어 직전 기준 시세를 유지했어요.")
+
+        # Independent cross-market reference refresh (never blocks primary symbol)
+        if self._candle_fetcher is None:
+            for ref_sym, ref_tf in (
+                ("BTCUSDT", Timeframe.DAY_1),
+                ("QQQ", Timeframe.DAY_1),
+                ("US10Y", Timeframe.DAY_1),
+                ("DXY", Timeframe.DAY_1),
+                ("USDKRW", Timeframe.DAY_1),
+            ):
+                if ref_sym == self._symbol and live_ok:
+                    continue
+                try:
+                    _, ref_bars, ref_venue, _, ref_origin = self._fetch_tf_candles(ref_sym, ref_tf)
+                    if len(ref_bars) >= 5:
+                        self._candle_cache[(ref_sym, ref_tf.value)] = (ref_bars, ref_origin, ref_venue)
+                except Exception:
+                    pass
+            try:
+                krw_px = fetch_upbit_btc_krw_price(timeout=2.5)
+                if krw_px is not None:
+                    self._btc_krw_price = krw_px
+            except Exception:
+                pass
 
         try:
             snap = self._collector.collect_all()
@@ -489,6 +563,7 @@ class SituationRoomViewModel:
         items = self._store.list_intel()
         instrument = get_instrument_spec(self._symbol)
         session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
+        event_standby = evaluate_event_standby(now_utc)
         brief = compile_president_daily_brief(
             symbol=self._symbol,
             timeframe=self._timeframe.value,
@@ -500,6 +575,7 @@ class SituationRoomViewModel:
             theater=instrument.theater,
             calendar_code=instrument.calendar_code,
             session_snapshot=session_snapshot,
+            widen_scenario_dispersion=event_standby.widen_scenario_dispersion,
         )
         return brief, items
 
@@ -518,6 +594,10 @@ class SituationRoomViewModel:
                 if status == "ok"
                 else f"기본 경로 지연으로 {venue_name} 전환 수신"
             )
+        elif self._data_origin == "DELAYED":
+            venue_name = f"{self._market_venue.upper()} 무료 일봉 (지연)"
+            status = "delayed"
+            msg = f"무료 일봉·지연 시세 기준 ({len(self._candles)}봉)"
         elif self._data_origin == "SNAPSHOT":
             venue_name = "로컬 시세 스냅샷"
             status = "cached"
@@ -584,16 +664,51 @@ class SituationRoomViewModel:
         )
         instrument = get_instrument_spec(self._symbol)
         session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
+        event_standby = evaluate_event_standby(now_utc)
+
+        def _ref_series(sym: str, tf: Timeframe = Timeframe.DAY_1) -> list[Candle]:
+            if sym == self._symbol and self._timeframe == tf:
+                return self._candles
+            cached = self._candle_cache.get((sym, tf.value))
+            if cached is not None:
+                return cached[0]
+            return build_fallback_situation_candles(sym, tf, now=now_utc, count=30)
+
+        btc_ref = _ref_series("BTCUSDT", Timeframe.DAY_1)
+        qqq_ref = _ref_series("QQQ", Timeframe.DAY_1)
+        us10y_ref = _ref_series("US10Y", Timeframe.DAY_1)
+        dxy_ref = _ref_series("DXY", Timeframe.DAY_1)
+        usdkrw_ref = _ref_series("USDKRW", Timeframe.DAY_1)
+        btc_usd_px = btc_ref[-1].close if btc_ref else None
+        usdkrw_px = usdkrw_ref[-1].close if usdkrw_ref else None
+        cross_market = build_cross_market_report(
+            btc_candles=btc_ref,
+            qqq_candles=qqq_ref,
+            us10y_candles=us10y_ref,
+            dxy_candles=dxy_ref,
+            btc_krw_price=self._btc_krw_price,
+            btc_usd_price=btc_usd_px,
+            usdkrw_rate=usdkrw_px,
+            event_standby_label=event_standby.standby_label,
+            event_is_standby=event_standby.is_standby,
+            as_of_utc=now_utc,
+        )
+
         theater_sessions = [
             {
                 "theater": th.value,
                 "theater_label": THEATER_LABELS_KO[th],
+                "is_delayed": th in {MarketTheater.US_EQUITY, MarketTheater.MACRO}
+                and (
+                    self._data_origin == "DELAYED"
+                    or (self._candle_cache.get((ref_sym, Timeframe.DAY_1.value), (None, "SEED", ""))[1] == "DELAYED")
+                ),
                 **evaluate_market_session(cal, now_utc).as_dict(),
             }
-            for th, cal in (
-                (MarketTheater.CRYPTO, CalendarCode.CRYPTO_24_7),
-                (MarketTheater.US_EQUITY, CalendarCode.US_EQUITY),
-                (MarketTheater.KR_EQUITY, CalendarCode.KR_EQUITY),
+            for th, cal, ref_sym in (
+                (MarketTheater.CRYPTO, CalendarCode.CRYPTO_24_7, "BTCUSDT"),
+                (MarketTheater.US_EQUITY, CalendarCode.US_EQUITY, "QQQ"),
+                (MarketTheater.MACRO, CalendarCode.MACRO_DAILY, "US10Y"),
             )
         ]
         return {
@@ -610,6 +725,9 @@ class SituationRoomViewModel:
             "instrument": instrument.as_dict(),
             "session_status": session_snapshot.as_dict(),
             "theater_sessions": theater_sessions,
+            "is_delayed": self._data_origin == "DELAYED",
+            "event_standby": event_standby.as_dict(as_of_utc=now_utc),
+            "cross_market": cross_market.as_dict(),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),
             "market_venue": self._market_venue,
