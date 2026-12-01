@@ -446,6 +446,8 @@ export interface Desk6RedTeamPayload {
   invalidation_price: number;
   invalidation_rule: string;
   invalidation_watch?: InvalidationWatchPayload;
+  pattern_sample_count?: number | null;
+  sample_sufficiency_warning?: string;
 }
 
 export interface DataFreshnessPayload {
@@ -648,6 +650,90 @@ export interface CrossMarketPayload {
   vip_agendas: VipAgendaItemPayload[];
 }
 
+export interface InspectorateDeskScorecardPayload {
+  desk_key: string;
+  desk_label: string;
+  judged_count: number;
+  hit_count: number;
+  hit_rate_pct: number | null;
+  current_weight: number;
+  suggested_weight: number;
+}
+
+export interface InspectorateWeightProposalPayload {
+  proposal_id: string;
+  has_changes: boolean;
+  current_weights: Record<string, number>;
+  suggested_weights: Record<string, number>;
+  rationale: string;
+  status: "pending" | "approved" | "deferred" | "rejected" | string;
+}
+
+export interface InspectorateMissPayload {
+  forecast_id: string;
+  symbol: string;
+  timeframe: string;
+  issued_at_utc: string;
+  brier_score: number;
+  realized_return_pct: number;
+  miss_root_cause: string;
+}
+
+export interface InspectorateApprovalPayload {
+  approval_id: string;
+  target_type: string;
+  target_id: string;
+  decision: "approved" | "deferred" | "rejected" | string;
+  vip_stance: "none" | "up" | "flat" | "down" | string;
+  memo: string;
+  created_at_utc: string;
+}
+
+export interface InspectorateForecastRowPayload {
+  forecast_id: string;
+  symbol: string;
+  timeframe: string;
+  theater: string;
+  pattern_code: string;
+  issued_at_utc: string;
+  expires_at_utc: string;
+  horizon_bars: number;
+  anchor_close: number;
+  up_prob_pct: number;
+  flat_prob_pct: number;
+  down_prob_pct: number;
+  predicted_top: string;
+  posture_level: number;
+  vip_stance: string;
+  integrity_ok: boolean;
+  grading: {
+    realized_outcome: string;
+    realized_close: number;
+    realized_return_pct: number;
+    brier_score: number;
+    is_hit: boolean;
+    vip_hit: boolean | null;
+    miss_root_cause: string;
+  } | null;
+}
+
+export interface InspectorateReportPayload {
+  period_label: string;
+  total_issued: number;
+  graded_count: number;
+  pending_count: number;
+  hit_rate_pct: number | null;
+  avg_brier_score: number | null;
+  brier_skill_vs_uniform: number | null;
+  vip_judged_count: number;
+  vip_hit_rate_pct: number | null;
+  top_misses: InspectorateMissPayload[];
+  desk_scorecards: InspectorateDeskScorecardPayload[];
+  weight_proposal: InspectorateWeightProposalPayload;
+  recent_forecasts: InspectorateForecastRowPayload[];
+  approvals: InspectorateApprovalPayload[];
+}
+
 export interface SituationRoomPayload {
   live_trading_enabled: false;
   simulation_only: true;
@@ -665,6 +751,7 @@ export interface SituationRoomPayload {
   is_delayed?: boolean;
   event_standby?: EventStandbyPayload;
   cross_market?: CrossMarketPayload;
+  inspectorate?: InspectorateReportPayload;
   data_origin: string;
   data_origin_label: string;
   market_venue?: string;

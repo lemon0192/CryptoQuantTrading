@@ -408,6 +408,8 @@ class RedTeamAssessment:
     invalidation_price: Decimal
     invalidation_rule: str
     invalidation_watch: InvalidationWatch | None = None
+    pattern_sample_count: int | None = None
+    sample_sufficiency_warning: str = ""
 
     def as_dict(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -416,6 +418,8 @@ class RedTeamAssessment:
             "blind_spots": list(self.blind_spots),
             "invalidation_price": float(round(self.invalidation_price, 2)),
             "invalidation_rule": self.invalidation_rule,
+            "pattern_sample_count": self.pattern_sample_count,
+            "sample_sufficiency_warning": self.sample_sufficiency_warning,
         }
         if self.invalidation_watch is not None:
             out["invalidation_watch"] = self.invalidation_watch.as_dict()
@@ -1595,9 +1599,17 @@ def run_desk6_red_team(
     *,
     candles: Sequence[Candle] = (),
     as_of: datetime | None = None,
+    pattern_sample_count: int | None = None,
 ) -> RedTeamAssessment:
     """Run Desk 6 (레드팀 반대 심문관): challenge the consensus and set invalidation line."""
     spots: list[str] = []
+    sample_warning = ""
+    if pattern_sample_count is not None and pattern_sample_count < 20:
+        sample_warning = (
+            f"표본 부족 경고: '{desk5.pattern_title}' 과거 채점 표본이 "
+            f"{pattern_sample_count}건(20건 미만)이므로 과신하지 말고 보수적으로 대응하세요."
+        )
+        spots.append(sample_warning)
     if desk5.quarantined_rumor_count > 0:
         spots.append(
             f"격리 중인 미확인 첩보 {desk5.quarantined_rumor_count}건이 공식 사실로 확인될 경우 급격한 변동성 폭발 위험이 있습니다."
@@ -1673,6 +1685,8 @@ def run_desk6_red_team(
         invalidation_price=inv_price,
         invalidation_rule=inv_rule,
         invalidation_watch=watch,
+        pattern_sample_count=pattern_sample_count,
+        sample_sufficiency_warning=sample_warning,
     )
 
 
@@ -1728,6 +1742,8 @@ def compile_president_daily_brief(
     calendar_overrides: CalendarOverride | None = None,
     session_snapshot: SessionSnapshot | None = None,
     widen_scenario_dispersion: bool = False,
+    pattern_sample_count: int | None = None,
+    pattern_sample_lookup: dict[str, int] | None = None,
 ) -> PresidentDailyBrief:
     """Execute the full 6-Desk White House Situation Room pipeline and produce the VIP PDB."""
     eff_weights = weights or BriefingWeights()
@@ -1756,6 +1772,11 @@ def compile_president_daily_brief(
     ) / _HUNDRED
 
     composite = _clamp_dec((raw_composite + desk5.cross_adjustment) * freshness.confidence_multiplier)
+    eff_sample_count = (
+        pattern_sample_lookup.get(desk5.pattern_code, 0)
+        if pattern_sample_lookup is not None
+        else pattern_sample_count
+    )
     desk6 = run_desk6_red_team(
         composite,
         desk1,
@@ -1763,6 +1784,7 @@ def compile_president_daily_brief(
         desk5,
         candles=candles,
         as_of=as_of,
+        pattern_sample_count=eff_sample_count,
     )
 
     # Readiness Posture 1..5 (suppress extreme levels 1 & 5 on SEED/stale data)

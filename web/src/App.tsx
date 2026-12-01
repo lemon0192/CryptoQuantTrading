@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { ChartSurveillancePage } from "./pages/ChartSurveillancePage";
 import { ExecutiveBriefPage } from "./pages/ExecutiveBriefPage";
+import { InspectoratePage } from "./pages/InspectoratePage";
 import { IntelVerificationPage } from "./pages/IntelVerificationPage";
 import { ScenarioCommandPage } from "./pages/ScenarioCommandPage";
 
@@ -25,6 +26,7 @@ export function App() {
             <Route path="surveillance" element={<ChartSurveillancePage />} />
             <Route path="intelligence" element={<IntelVerificationPage />} />
             <Route path="scenarios" element={<ScenarioCommandPage />} />
+            <Route path="inspectorate" element={<InspectoratePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

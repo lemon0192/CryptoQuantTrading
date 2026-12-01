@@ -376,4 +376,22 @@ export const api = {
     }),
   generateSituationMemo: () =>
     requestJson<SituationRoomPayload>("/api/situation/memo", { method: "POST" }),
+  lockInspectorateForecast: (body: { vip_stance?: string; horizon_bars?: number }) =>
+    requestJson<SituationRoomPayload>("/api/situation/inspectorate/lock", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  gradeInspectorateForecasts: () =>
+    requestJson<SituationRoomPayload>("/api/situation/inspectorate/grade", { method: "POST" }),
+  approveInspectorateProposal: (body: {
+    target_type: "weight_proposal" | "forecast_call";
+    target_id: string;
+    decision: "approved" | "deferred" | "rejected";
+    vip_stance?: "none" | "up" | "flat" | "down";
+    memo?: string;
+  }) =>
+    requestJson<SituationRoomPayload>("/api/situation/inspectorate/approve", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

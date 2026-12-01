@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -24,6 +24,12 @@ from cryptoquanttrading.core.markets.events import evaluate_event_standby
 from cryptoquanttrading.core.markets.sessions import evaluate_market_session
 from cryptoquanttrading.core.research.cross_market import build_cross_market_report
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
+from cryptoquanttrading.core.research.inspectorate import (
+    VipApprovalEntry,
+    build_immutable_forecast_record,
+    build_monthly_inspectorate_report,
+    grade_due_forecast,
+)
 from cryptoquanttrading.core.research.macro import MacroDirection, MacroDomain, MacroIntelItem
 from cryptoquanttrading.core.research.situation_room import (
     BriefingWeights,
@@ -270,6 +276,8 @@ class SituationRoomViewModel:
         self._candles, self._data_origin, self._market_venue = self._resolve_candles(
             self._symbol, self._timeframe, try_live=self._allow_live_market
         )
+        # Auto-grade any forecasts that matured while the app was closed
+        self.grade_due_forecasts()
 
     @property
     def symbol(self) -> str:
@@ -471,6 +479,8 @@ class SituationRoomViewModel:
 
         brief, _items = self.current_brief()
         self._store.record_brief_snapshot(brief)
+        self.grade_due_forecasts(as_of_utc=now_utc)
+        self.lock_current_forecast(brief=brief, issued_at_utc=now_utc)
         return self.payload()
 
     def submit_intel(
@@ -576,8 +586,172 @@ class SituationRoomViewModel:
             calendar_code=instrument.calendar_code,
             session_snapshot=session_snapshot,
             widen_scenario_dispersion=event_standby.widen_scenario_dispersion,
+            pattern_sample_lookup=self._store.pattern_graded_counts(),
         )
         return brief, items
+
+    def lock_current_forecast(
+        self,
+        *,
+        brief: PresidentDailyBrief | None = None,
+        vip_stance: str = "none",
+        issued_at_utc: datetime | None = None,
+        horizon_bars: int = 24,
+    ) -> dict[str, object]:
+        """Persist the 3-scenario brief into the immutable append-only Inspectorate ledger."""
+        stance = vip_stance.strip().lower()
+        if stance not in {"none", "up", "flat", "down"}:
+            raise ValidationError("VIP 판단 방향은 none, up, flat, down 중 하나여야 합니다.")
+        eff_brief = brief if brief is not None else self.current_brief()[0]
+        now_utc = (
+            issued_at_utc.astimezone(UTC)
+            if issued_at_utc is not None and issued_at_utc.tzinfo
+            else (issued_at_utc.replace(tzinfo=UTC) if issued_at_utc is not None else datetime.now(tz=UTC))
+        )
+        instrument = get_instrument_spec(eff_brief.symbol)
+        bucket = int(now_utc.timestamp() // max(60, int(Timeframe(eff_brief.timeframe).duration.total_seconds())))
+        fid = f"fc_{eff_brief.symbol}_{eff_brief.timeframe}_{bucket}"
+        rec = build_immutable_forecast_record(
+            forecast_id=fid,
+            symbol=eff_brief.symbol,
+            timeframe=eff_brief.timeframe,
+            theater=instrument.theater.value,
+            pattern_code=eff_brief.desk5.pattern_code,
+            issued_at_utc=now_utc,
+            anchor_close=eff_brief.desk1.latest_close,
+            up_prob_pct=eff_brief.up_prob_pct,
+            flat_prob_pct=eff_brief.flat_prob_pct,
+            down_prob_pct=eff_brief.down_prob_pct,
+            desk1_score=eff_brief.desk1.technical_score,
+            desk2_score=eff_brief.desk2.flow_score,
+            desk3_score=eff_brief.desk5.official_score,
+            desk4_score=eff_brief.desk5.intel_score,
+            weights_chart=eff_brief.weights.chart,
+            weights_anomaly=eff_brief.weights.anomaly,
+            weights_official=eff_brief.weights.official,
+            weights_intel=eff_brief.weights.intel,
+            posture_level=eff_brief.posture_level,
+            invalidation_price=eff_brief.desk6.invalidation_price,
+            horizon_bars=horizon_bars,
+            vip_stance=stance,
+        )
+        self._store.append_inspectorate_forecast(rec)
+        if stance in {"up", "flat", "down"}:
+            self._store.append_inspectorate_approval(
+                VipApprovalEntry(
+                    approval_id=f"vip_{uuid.uuid4().hex[:10]}",
+                    target_type="forecast_call",
+                    target_id=fid,
+                    decision="approved",
+                    vip_stance=stance,
+                    memo="시나리오 발행 시점 VIP 판단 등록",
+                    created_at_utc=now_utc,
+                )
+            )
+        return self.payload()
+
+    def grade_due_forecasts(
+        self,
+        candles_override: Sequence[Candle] | None = None,
+        *,
+        as_of_utc: datetime | None = None,
+    ) -> int:
+        """Grade any expired ungraded forecasts strictly from post-issue, pre-expiry candles."""
+        now_utc = (
+            as_of_utc.astimezone(UTC)
+            if as_of_utc is not None and as_of_utc.tzinfo
+            else (as_of_utc.replace(tzinfo=UTC) if as_of_utc is not None else datetime.now(tz=UTC))
+        )
+        due = self._store.list_ungraded_due_forecasts(now_utc)
+        graded_count = 0
+        for rec in due:
+            if candles_override is not None:
+                bars = list(candles_override)
+            elif rec.symbol == self._symbol and rec.timeframe == self._timeframe.value:
+                bars = list(self._candles)
+            else:
+                bars, _orig, _ven = self._resolve_candles(
+                    rec.symbol, Timeframe(rec.timeframe), try_live=self._allow_live_market
+                )
+            grading = grade_due_forecast(rec, bars, as_of_utc=now_utc)
+            if grading is not None and self._store.save_inspectorate_grading(grading):
+                graded_count += 1
+        return graded_count
+
+    def submit_inspectorate_approval(
+        self,
+        *,
+        target_type: str,
+        target_id: str,
+        decision: str,
+        vip_stance: str = "none",
+        memo: str = "",
+    ) -> dict[str, object]:
+        """Record VIP approval/deferral/rejection. Weight changes apply ONLY upon explicit approval."""
+        t_type = target_type.strip().lower()
+        dec = decision.strip().lower()
+        stance = vip_stance.strip().lower()
+        if t_type not in {"weight_proposal", "forecast_call"}:
+            raise ValidationError("결재 대상 유형은 weight_proposal 또는 forecast_call 이어야 합니다.")
+        if dec not in {"approved", "deferred", "rejected"}:
+            raise ValidationError("결재 결정은 approved, deferred, rejected 중 하나여야 합니다.")
+        if stance not in {"none", "up", "flat", "down"}:
+            raise ValidationError("VIP 판단은 none, up, flat, down 중 하나여야 합니다.")
+        clean_id = target_id.strip()
+        if not clean_id:
+            raise ValidationError("결재 대상 ID가 비어 있습니다.")
+
+        now_utc = datetime.now(tz=UTC)
+        if t_type == "weight_proposal" and dec == "approved":
+            report = self.inspectorate_report(as_of_utc=now_utc)
+            prop = report["weight_proposal"]
+            sug = prop["suggested_weights"]  # type: ignore[index]
+            self._weights = BriefingWeights(
+                chart=int(sug["chart"]),
+                anomaly=int(sug["anomaly"]),
+                official=int(sug["official"]),
+                intel=int(sug["intel"]),
+            )
+            self._store.save_weights(self._weights)
+
+        self._store.append_inspectorate_approval(
+            VipApprovalEntry(
+                approval_id=f"apr_{uuid.uuid4().hex[:10]}",
+                target_type=t_type,
+                target_id=clean_id,
+                decision=dec,
+                vip_stance=stance,
+                memo=memo.strip(),
+                created_at_utc=now_utc,
+            )
+        )
+        return self.payload()
+
+    def inspectorate_report(self, *, as_of_utc: datetime | None = None) -> dict[str, object]:
+        records = self._store.list_inspectorate_forecasts()
+        gradings = self._store.list_inspectorate_gradings()
+        approvals = self._store.list_inspectorate_approvals()
+        cur_w = {
+            "chart": self._weights.chart,
+            "anomaly": self._weights.anomaly,
+            "official": self._weights.official,
+            "intel": self._weights.intel,
+        }
+        base_report = build_monthly_inspectorate_report(
+            records=records,
+            gradings=gradings,
+            current_weights=cur_w,
+            approvals=approvals,
+            as_of_utc=as_of_utc,
+        )
+        prop_id = str(base_report["weight_proposal"]["proposal_id"])  # type: ignore[index]
+        latest_dec = next(
+            (a.decision for a in reversed(approvals) if a.target_type == "weight_proposal" and a.target_id == prop_id),
+            None,
+        )
+        if latest_dec is not None:
+            base_report["weight_proposal"]["status"] = latest_dec  # type: ignore[index]
+        return base_report
 
     def _market_source_status(self) -> dict[str, object]:
         if self._data_origin == "LIVE":
@@ -728,6 +902,7 @@ class SituationRoomViewModel:
             "is_delayed": self._data_origin == "DELAYED",
             "event_standby": event_standby.as_dict(as_of_utc=now_utc),
             "cross_market": cross_market.as_dict(),
+            "inspectorate": self.inspectorate_report(as_of_utc=now_utc),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),
             "market_venue": self._market_venue,

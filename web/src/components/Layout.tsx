@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Award,
   Compass,
   FileCheck2,
   Landmark,
@@ -51,6 +52,14 @@ export const SITUATION_ROOMS = [
     Icon: Compass,
     end: false,
   },
+  {
+    path: "/inspectorate",
+    title: "감찰관실 · 사후 검증 & 결재",
+    desc: "적중률 채점 · 가중치 VIP 결재",
+    shortcut: "Ctrl+5",
+    Icon: Award,
+    end: false,
+  },
 ] as const;
 
 export function Layout() {
@@ -92,7 +101,7 @@ export function Layout() {
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key >= "1" && ev.key <= "4") {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key >= "1" && ev.key <= "5") {
         const idx = Number(ev.key) - 1;
         const room = SITUATION_ROOMS[idx];
         if (room) {

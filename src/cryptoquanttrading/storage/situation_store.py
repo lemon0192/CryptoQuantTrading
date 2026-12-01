@@ -5,8 +5,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
+from cryptoquanttrading.core.research.inspectorate import (
+    ForecastOutcomeGrading,
+    ImmutableForecastRecord,
+    VipApprovalEntry,
+)
 from cryptoquanttrading.core.research.situation_room import (
     BriefingWeights,
     ImpactDirection,
@@ -178,6 +184,99 @@ class SituationRoomStore:
                     latest_close REAL NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS inspectorate_forecasts (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    forecast_id TEXT NOT NULL UNIQUE,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    theater TEXT NOT NULL,
+                    pattern_code TEXT NOT NULL,
+                    issued_at_utc TEXT NOT NULL,
+                    expires_at_utc TEXT NOT NULL,
+                    horizon_bars INTEGER NOT NULL,
+                    anchor_close TEXT NOT NULL,
+                    up_prob_pct INTEGER NOT NULL,
+                    flat_prob_pct INTEGER NOT NULL,
+                    down_prob_pct INTEGER NOT NULL,
+                    desk1_score TEXT NOT NULL,
+                    desk2_score TEXT NOT NULL,
+                    desk3_score TEXT NOT NULL,
+                    desk4_score TEXT NOT NULL,
+                    weights_chart INTEGER NOT NULL,
+                    weights_anomaly INTEGER NOT NULL,
+                    weights_official INTEGER NOT NULL,
+                    weights_intel INTEGER NOT NULL,
+                    posture_level INTEGER NOT NULL,
+                    invalidation_price TEXT NOT NULL,
+                    content_digest TEXT NOT NULL
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_forecasts_no_update
+                BEFORE UPDATE ON inspectorate_forecasts
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_forecasts ledger');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_forecasts_no_delete
+                BEFORE DELETE ON inspectorate_forecasts
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_forecasts ledger');
+                END;
+
+                CREATE TABLE IF NOT EXISTS inspectorate_gradings (
+                    forecast_id TEXT PRIMARY KEY REFERENCES inspectorate_forecasts(forecast_id),
+                    realized_outcome TEXT NOT NULL,
+                    realized_close TEXT NOT NULL,
+                    realized_return_pct TEXT NOT NULL,
+                    brier_score TEXT NOT NULL,
+                    predicted_top TEXT NOT NULL,
+                    is_hit INTEGER NOT NULL,
+                    vip_hit INTEGER,
+                    desk1_hit INTEGER,
+                    desk2_hit INTEGER,
+                    desk3_hit INTEGER,
+                    desk4_hit INTEGER,
+                    graded_at_utc TEXT NOT NULL,
+                    outcome_bar_open_utc TEXT NOT NULL,
+                    outcome_bar_known_utc TEXT NOT NULL,
+                    miss_root_cause TEXT NOT NULL
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_gradings_no_update
+                BEFORE UPDATE ON inspectorate_gradings
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_gradings ledger');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_gradings_no_delete
+                BEFORE DELETE ON inspectorate_gradings
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_gradings ledger');
+                END;
+
+                CREATE TABLE IF NOT EXISTS inspectorate_approvals (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    approval_id TEXT NOT NULL UNIQUE,
+                    target_type TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    vip_stance TEXT NOT NULL,
+                    memo TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_approvals_no_update
+                BEFORE UPDATE ON inspectorate_approvals
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_approvals ledger');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_approvals_no_delete
+                BEFORE DELETE ON inspectorate_approvals
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_approvals ledger');
+                END;
                 """
             )
             state_cols = {
@@ -513,3 +612,242 @@ class SituationRoomStore:
                 return dict(rows[1])
             return None
         return latest
+
+    def append_inspectorate_forecast(self, record: ImmutableForecastRecord) -> bool:
+        """Append an immutable forecast snapshot (returns False if already locked)."""
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT forecast_id FROM inspectorate_forecasts WHERE forecast_id = ?",
+                (record.forecast_id,),
+            ).fetchone()
+            if existing is not None:
+                return False
+            conn.execute(
+                """
+                INSERT INTO inspectorate_forecasts (
+                    forecast_id, symbol, timeframe, theater, pattern_code,
+                    issued_at_utc, expires_at_utc, horizon_bars, anchor_close,
+                    up_prob_pct, flat_prob_pct, down_prob_pct,
+                    desk1_score, desk2_score, desk3_score, desk4_score,
+                    weights_chart, weights_anomaly, weights_official, weights_intel,
+                    posture_level, invalidation_price, content_digest
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.forecast_id,
+                    record.symbol,
+                    record.timeframe,
+                    record.theater,
+                    record.pattern_code,
+                    record.issued_at_utc.astimezone(UTC).isoformat(),
+                    record.expires_at_utc.astimezone(UTC).isoformat(),
+                    int(record.horizon_bars),
+                    str(record.anchor_close),
+                    int(record.up_prob_pct),
+                    int(record.flat_prob_pct),
+                    int(record.down_prob_pct),
+                    str(record.desk1_score),
+                    str(record.desk2_score),
+                    str(record.desk3_score),
+                    str(record.desk4_score),
+                    int(record.weights_chart),
+                    int(record.weights_anomaly),
+                    int(record.weights_official),
+                    int(record.weights_intel),
+                    int(record.posture_level),
+                    str(record.invalidation_price),
+                    record.content_digest,
+                ),
+            )
+            conn.commit()
+            return True
+
+    def list_inspectorate_forecasts(self, limit: int = 200) -> list[ImmutableForecastRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM inspectorate_forecasts ORDER BY seq ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            stance_rows = conn.execute(
+                """
+                SELECT target_id, vip_stance FROM inspectorate_approvals
+                WHERE target_type = 'forecast_call' AND vip_stance IN ('up', 'flat', 'down')
+                ORDER BY seq ASC
+                """
+            ).fetchall()
+        stance_map: dict[str, str] = {str(r["target_id"]): str(r["vip_stance"]) for r in stance_rows}
+        out: list[ImmutableForecastRecord] = []
+        for r in rows:
+            fid = str(r["forecast_id"])
+            out.append(
+                ImmutableForecastRecord(
+                    forecast_id=fid,
+                    symbol=str(r["symbol"]),
+                    timeframe=str(r["timeframe"]),
+                    theater=str(r["theater"]),
+                    pattern_code=str(r["pattern_code"]),
+                    issued_at_utc=datetime.fromisoformat(str(r["issued_at_utc"])).astimezone(UTC),
+                    expires_at_utc=datetime.fromisoformat(str(r["expires_at_utc"])).astimezone(UTC),
+                    horizon_bars=int(r["horizon_bars"]),
+                    anchor_close=Decimal(str(r["anchor_close"])),
+                    up_prob_pct=int(r["up_prob_pct"]),
+                    flat_prob_pct=int(r["flat_prob_pct"]),
+                    down_prob_pct=int(r["down_prob_pct"]),
+                    desk1_score=Decimal(str(r["desk1_score"])),
+                    desk2_score=Decimal(str(r["desk2_score"])),
+                    desk3_score=Decimal(str(r["desk3_score"])),
+                    desk4_score=Decimal(str(r["desk4_score"])),
+                    weights_chart=int(r["weights_chart"]),
+                    weights_anomaly=int(r["weights_anomaly"]),
+                    weights_official=int(r["weights_official"]),
+                    weights_intel=int(r["weights_intel"]),
+                    posture_level=int(r["posture_level"]),
+                    invalidation_price=Decimal(str(r["invalidation_price"])),
+                    content_digest=str(r["content_digest"]),
+                    vip_stance=stance_map.get(fid, "none"),
+                )
+            )
+        return out
+
+    def list_ungraded_due_forecasts(self, as_of_utc: datetime) -> list[ImmutableForecastRecord]:
+        ref_iso = as_of_utc.astimezone(UTC).isoformat()
+        with self._connect() as conn:
+            due_ids = {
+                str(r["forecast_id"])
+                for r in conn.execute(
+                    """
+                    SELECT f.forecast_id
+                    FROM inspectorate_forecasts f
+                    LEFT JOIN inspectorate_gradings g ON f.forecast_id = g.forecast_id
+                    WHERE g.forecast_id IS NULL AND f.expires_at_utc <= ?
+                    """,
+                    (ref_iso,),
+                ).fetchall()
+            }
+        if not due_ids:
+            return []
+        return [r for r in self.list_inspectorate_forecasts(limit=500) if r.forecast_id in due_ids]
+
+    def save_inspectorate_grading(self, grading: ForecastOutcomeGrading) -> bool:
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT forecast_id FROM inspectorate_gradings WHERE forecast_id = ?",
+                (grading.forecast_id,),
+            ).fetchone()
+            if existing is not None:
+                return False
+            conn.execute(
+                """
+                INSERT INTO inspectorate_gradings (
+                    forecast_id, realized_outcome, realized_close, realized_return_pct,
+                    brier_score, predicted_top, is_hit, vip_hit,
+                    desk1_hit, desk2_hit, desk3_hit, desk4_hit,
+                    graded_at_utc, outcome_bar_open_utc, outcome_bar_known_utc, miss_root_cause
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    grading.forecast_id,
+                    grading.realized_outcome,
+                    str(grading.realized_close),
+                    str(grading.realized_return_pct),
+                    str(grading.brier_score),
+                    grading.predicted_top,
+                    1 if grading.is_hit else 0,
+                    (1 if grading.vip_hit else 0) if grading.vip_hit is not None else None,
+                    (1 if grading.desk1_hit else 0) if grading.desk1_hit is not None else None,
+                    (1 if grading.desk2_hit else 0) if grading.desk2_hit is not None else None,
+                    (1 if grading.desk3_hit else 0) if grading.desk3_hit is not None else None,
+                    (1 if grading.desk4_hit else 0) if grading.desk4_hit is not None else None,
+                    grading.graded_at_utc.astimezone(UTC).isoformat(),
+                    grading.outcome_bar_open_utc.astimezone(UTC).isoformat(),
+                    grading.outcome_bar_known_utc.astimezone(UTC).isoformat(),
+                    grading.miss_root_cause,
+                ),
+            )
+            conn.commit()
+            return True
+
+    def list_inspectorate_gradings(self, limit: int = 200) -> list[ForecastOutcomeGrading]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM inspectorate_gradings ORDER BY graded_at_utc ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+
+        def _opt_bool(v: object) -> bool | None:
+            if v is None:
+                return None
+            return bool(int(v))  # type: ignore[arg-type]
+
+        return [
+            ForecastOutcomeGrading(
+                forecast_id=str(r["forecast_id"]),
+                realized_outcome=str(r["realized_outcome"]),
+                realized_close=Decimal(str(r["realized_close"])),
+                realized_return_pct=Decimal(str(r["realized_return_pct"])),
+                brier_score=Decimal(str(r["brier_score"])),
+                predicted_top=str(r["predicted_top"]),
+                is_hit=bool(int(r["is_hit"])),
+                vip_hit=_opt_bool(r["vip_hit"]),
+                desk1_hit=_opt_bool(r["desk1_hit"]),
+                desk2_hit=_opt_bool(r["desk2_hit"]),
+                desk3_hit=_opt_bool(r["desk3_hit"]),
+                desk4_hit=_opt_bool(r["desk4_hit"]),
+                graded_at_utc=datetime.fromisoformat(str(r["graded_at_utc"])).astimezone(UTC),
+                outcome_bar_open_utc=datetime.fromisoformat(str(r["outcome_bar_open_utc"])).astimezone(UTC),
+                outcome_bar_known_utc=datetime.fromisoformat(str(r["outcome_bar_known_utc"])).astimezone(UTC),
+                miss_root_cause=str(r["miss_root_cause"]),
+            )
+            for r in rows
+        ]
+
+    def append_inspectorate_approval(self, entry: VipApprovalEntry) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO inspectorate_approvals (
+                    approval_id, target_type, target_id, decision, vip_stance, memo, created_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.approval_id,
+                    entry.target_type,
+                    entry.target_id,
+                    entry.decision,
+                    entry.vip_stance,
+                    entry.memo,
+                    entry.created_at_utc.astimezone(UTC).isoformat(),
+                ),
+            )
+            conn.commit()
+
+    def list_inspectorate_approvals(self, limit: int = 100) -> list[VipApprovalEntry]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM inspectorate_approvals ORDER BY seq ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            VipApprovalEntry(
+                approval_id=str(r["approval_id"]),
+                target_type=str(r["target_type"]),
+                target_id=str(r["target_id"]),
+                decision=str(r["decision"]),
+                vip_stance=str(r["vip_stance"]),
+                memo=str(r["memo"]),
+                created_at_utc=datetime.fromisoformat(str(r["created_at_utc"])).astimezone(UTC),
+            )
+            for r in rows
+        ]
+
+    def pattern_graded_counts(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT f.pattern_code, COUNT(*) AS cnt
+                FROM inspectorate_forecasts f
+                JOIN inspectorate_gradings g ON f.forecast_id = g.forecast_id
+                GROUP BY f.pattern_code
+                """
+            ).fetchall()
+        return {str(r["pattern_code"]): int(r["cnt"]) for r in rows}
