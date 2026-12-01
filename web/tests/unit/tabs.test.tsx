@@ -6,6 +6,7 @@ import type { SituationRoomPayload } from "../../src/api/types";
 import { SettingsModal } from "../../src/components/SettingsModal";
 import { ChartSurveillancePage } from "../../src/pages/ChartSurveillancePage";
 import { ExecutiveBriefPage } from "../../src/pages/ExecutiveBriefPage";
+import { InspectoratePage } from "../../src/pages/InspectoratePage";
 import { IntelVerificationPage } from "../../src/pages/IntelVerificationPage";
 import { ScenarioCommandPage } from "../../src/pages/ScenarioCommandPage";
 import { useWorkspaceStore } from "../../src/store/useWorkspaceStore";
@@ -506,6 +507,31 @@ describe("White House Situation Room 4-Screen Suite", () => {
     );
     await waitFor(() => {
       expect(screen.getByRole("dialog", { name: "화면 · 접근성 설정" })).toBeInTheDocument();
+    });
+  });
+
+  it("renders InspectoratePage summary and triggers forecast lock mutation", async () => {
+    const fixture = makeSituationFixture(false);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<InspectoratePage />);
+    expect(await screen.findByTestId("inspectorate-summary-grid")).toBeInTheDocument();
+    const lockBtn = screen.getByTestId("lock-forecast-btn");
+    expect(lockBtn).toHaveTextContent(/현재 3대 시나리오 원장 기록/);
+
+    fireEvent.click(lockBtn);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });
