@@ -410,6 +410,8 @@ class RedTeamAssessment:
     invalidation_watch: InvalidationWatch | None = None
     pattern_sample_count: int | None = None
     sample_sufficiency_warning: str = ""
+    confidence_cap_pct: int | None = None
+    red_team_rules_triggered: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -420,6 +422,8 @@ class RedTeamAssessment:
             "invalidation_rule": self.invalidation_rule,
             "pattern_sample_count": self.pattern_sample_count,
             "sample_sufficiency_warning": self.sample_sufficiency_warning,
+            "confidence_cap_pct": self.confidence_cap_pct,
+            "red_team_rules_triggered": list(self.red_team_rules_triggered),
         }
         if self.invalidation_watch is not None:
             out["invalidation_watch"] = self.invalidation_watch.as_dict()
@@ -1600,9 +1604,14 @@ def run_desk6_red_team(
     candles: Sequence[Candle] = (),
     as_of: datetime | None = None,
     pattern_sample_count: int | None = None,
+    event_is_standby: bool = False,
+    is_low_liquidity: bool = False,
+    counter_asset_note: str = "",
 ) -> RedTeamAssessment:
     """Run Desk 6 (레드팀 반대 심문관): challenge the consensus and set invalidation line."""
     spots: list[str] = []
+    triggered_rules: list[str] = []
+    confidence_cap_pct: int | None = None
     sample_warning = ""
     if pattern_sample_count is not None and pattern_sample_count < 20:
         sample_warning = (
@@ -1610,6 +1619,25 @@ def run_desk6_red_team(
             f"{pattern_sample_count}건(20건 미만)이므로 과신하지 말고 보수적으로 대응하세요."
         )
         spots.append(sample_warning)
+        triggered_rules.append("sample_insufficiency")
+    # Phase 15 Red Team 5 rules
+    if event_is_standby:
+        confidence_cap_pct = 65
+        triggered_rules.append("event_confidence_cap")
+        spots.append("이벤트 48시간 대기 구간으로 방향 확신 확률 상한(65%)을 제한합니다.")
+    if abs(composite_score) >= Decimal("12"):
+        triggered_rules.append("priced_in_check")
+        spots.append("의무 점검 — '이 재료가 이미 가격에 선반영됐는가?' 호가·거래량 둔화 여부를 확인하세요.")
+    if counter_asset_note.strip():
+        triggered_rules.append("counter_asset_exposure")
+        spots.append(f"반대 방향 자산 경고: {counter_asset_note.strip()}")
+    if desk5.verified_count <= 1 and abs(composite_score) >= Decimal("12"):
+        triggered_rules.append("single_source_warning")
+        spots.append("단일 근거 의존 경고: 교차 확인된 공식 근거가 1건 이하이므로 변동성에 유의하세요.")
+    if is_low_liquidity:
+        confidence_cap_pct = min(confidence_cap_pct, 60) if confidence_cap_pct is not None else 60
+        triggered_rules.append("low_liquidity_discount")
+        spots.append("저유동성 할인: 평소 거래대금 대비 체결량이 얇아 신호 신뢰도를 낮춰 적용합니다.")
     if desk5.quarantined_rumor_count > 0:
         spots.append(
             f"격리 중인 미확인 첩보 {desk5.quarantined_rumor_count}건이 공식 사실로 확인될 경우 급격한 변동성 폭발 위험이 있습니다."
@@ -1681,12 +1709,14 @@ def run_desk6_red_team(
     return RedTeamAssessment(
         dissent_headline=dissent_headline,
         dissent_detail=dissent_detail,
-        blind_spots=tuple(spots[:3]),
+        blind_spots=tuple(spots[:5]),
         invalidation_price=inv_price,
         invalidation_rule=inv_rule,
         invalidation_watch=watch,
         pattern_sample_count=pattern_sample_count,
         sample_sufficiency_warning=sample_warning,
+        confidence_cap_pct=confidence_cap_pct,
+        red_team_rules_triggered=tuple(triggered_rules),
     )
 
 
@@ -1744,6 +1774,8 @@ def compile_president_daily_brief(
     widen_scenario_dispersion: bool = False,
     pattern_sample_count: int | None = None,
     pattern_sample_lookup: dict[str, int] | None = None,
+    is_low_liquidity: bool = False,
+    counter_asset_note: str = "",
 ) -> PresidentDailyBrief:
     """Execute the full 6-Desk White House Situation Room pipeline and produce the VIP PDB."""
     eff_weights = weights or BriefingWeights()
@@ -1785,6 +1817,9 @@ def compile_president_daily_brief(
         candles=candles,
         as_of=as_of,
         pattern_sample_count=eff_sample_count,
+        event_is_standby=widen_scenario_dispersion,
+        is_low_liquidity=is_low_liquidity,
+        counter_asset_note=counter_asset_note,
     )
 
     # Readiness Posture 1..5 (suppress extreme levels 1 & 5 on SEED/stale data)
@@ -1838,6 +1873,15 @@ def compile_president_daily_brief(
             else:
                 down_p -= diff
             flat_p = 18
+
+    if desk6.confidence_cap_pct is not None:
+        cap = desk6.confidence_cap_pct
+        if up_p > cap:
+            flat_p += up_p - cap
+            up_p = cap
+        if down_p > cap:
+            flat_p += down_p - cap
+            down_p = cap
 
     vip_essence = (
         f"{symbol}({timeframe}) 현재가 ${desk1.latest_close:,.2f} 기준, "

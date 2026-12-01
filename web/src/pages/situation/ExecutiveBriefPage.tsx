@@ -579,6 +579,79 @@ export function ExecutiveBriefPage() {
         </div>
       </section>
 
+      {/* Phase 15: US Overnight -> KR Pre-Open, KR Supply, Cross-Checks 7-12, Disclosures */}
+      {(data.kr_preopen_brief || data.kr_supply || (data.disclosures && data.disclosures.length > 0)) ? (
+        <section className="verdict-grid" aria-label="공시 및 한국 전구 개장 전 브리핑" data-testid="phase15-kr-disclosure-panel">
+          {data.kr_preopen_brief ? (
+            <article className="desk-card">
+              <div className="desk-card-head">
+                <span className="desk-dept-title">미국 밤장 → 한국 개장 전 브리핑</span>
+                <span className={directionPillClass(data.kr_preopen_brief.kr_outlook_tone === "bull" ? "bullish" : data.kr_preopen_brief.kr_outlook_tone === "bear" ? "bearish" : "neutral")}>
+                  {data.kr_supply ? data.kr_supply.regime_label : "수급 대기"}
+                </span>
+              </div>
+              <div style={{ fontWeight: 700, fontSize: "0.96rem", color: "var(--text-primary)" }}>
+                {data.kr_preopen_brief.headline}
+              </div>
+              <p className="desk-prose" style={{ fontSize: "0.83rem" }}>
+                {data.kr_preopen_brief.us_session_summary}
+              </p>
+              {data.kr_supply ? (
+                <div className="num muted" style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: "0.79rem" }}>
+                  <span>외국인 {data.kr_supply.foreign_net_krw_100m > 0 ? "+" : ""}{data.kr_supply.foreign_net_krw_100m}억</span>
+                  <span>기관 {data.kr_supply.institution_net_krw_100m > 0 ? "+" : ""}{data.kr_supply.institution_net_krw_100m}억</span>
+                  <span>공매도 {data.kr_supply.short_ratio_pct.toFixed(1)}%</span>
+                </div>
+              ) : null}
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.81rem", color: "var(--text-secondary)" }}>
+                {data.kr_preopen_brief.key_watchpoints.map((pt, idx) => (
+                  <li key={idx}>{pt}</li>
+                ))}
+              </ul>
+            </article>
+          ) : null}
+
+          <article className="desk-card">
+            <div className="desk-card-head">
+              <span className="desk-dept-title">공시 1급 원문 · 교차검증 ⑦~⑫</span>
+              <span className="pill pill-brass num">
+                공시 {data.disclosures?.length ?? 0}건
+              </span>
+            </div>
+            {data.cross_checks_7_12 && data.cross_checks_7_12.length > 0 ? (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {data.cross_checks_7_12.map((cc) => (
+                  <span
+                    key={cc.key}
+                    className={`pill ${cc.triggered ? (cc.tone === "bear" ? "pill-bear" : "pill-warn") : "pill-muted"}`}
+                    title={cc.detail}
+                  >
+                    {cc.code} {cc.title}{cc.triggered ? " · 경보" : ""}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {data.disclosures && data.disclosures.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                {data.disclosures.slice(0, 3).map((disc) => (
+                  <div key={disc.disclosure_id} className="evidence-trace-item">
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                        [{disc.source_label}] {disc.company_name} ({disc.form_type})
+                      </span>
+                      <span className={disc.is_dilution ? "pill pill-bear" : "pill pill-brass"}>
+                        {disc.trust_tier_label} · {disc.category_label}
+                      </span>
+                    </div>
+                    <div className="secondary">{disc.title}</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </article>
+        </section>
+      ) : null}
+
       {/* External Sources & AI Quota Status Strip */}
       {(sourceStatuses.length > 0 || data.ai_stats) ? (
         <section

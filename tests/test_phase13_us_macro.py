@@ -251,7 +251,12 @@ def test_vm_supports_us_and_macro_symbols_with_cross_market_payload(tmp_path: Pa
     payload = vm.set_context("QQQ", "1d")
     assert payload["symbol"] == "QQQ"
     assert payload["theater"] == "us_equity"
-    assert len(payload["theater_sessions"]) == 3
+    assert {t["theater"] for t in payload["theater_sessions"]} == {
+        "crypto",
+        "us_equity",
+        "kr_equity",
+        "macro",
+    }
     assert "event_standby" in payload
     assert len(payload["cross_market"]["vip_agendas"]) == 3
     assert payload["live_trading_enabled"] is False

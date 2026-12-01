@@ -10,8 +10,16 @@ from decimal import Decimal
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
+from cryptoquanttrading.adapters.disclosures import (
+    build_seed_disclosures,
+    fetch_dart_disclosures,
+)
 from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_public_spot_candles_with_status,
+)
+from cryptoquanttrading.adapters.kr_market_sources import (
+    KrEquityUnifiedSource,
+    build_seed_kr_investor_flow,
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
@@ -23,6 +31,14 @@ from cryptoquanttrading.adapters.us_macro_sources import (
 from cryptoquanttrading.core.markets.events import evaluate_event_standby
 from cryptoquanttrading.core.markets.sessions import evaluate_market_session
 from cryptoquanttrading.core.research.cross_market import build_cross_market_report
+from cryptoquanttrading.core.research.disclosures import (
+    DisclosureRecord,
+    KrInvestorFlowSnapshot,
+    analyze_kr_supply_demand,
+    build_us_to_kr_preopen_brief,
+    disclosure_to_intel_item,
+    evaluate_cross_checks_7_to_12,
+)
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
 from cryptoquanttrading.core.research.inspectorate import (
     VipApprovalEntry,
@@ -69,6 +85,9 @@ SUPPORTED_SYMBOLS: tuple[dict[str, str], ...] = (
     {"value": "US2Y", "label": "[거시] US2Y · 미 2년물 금리"},
     {"value": "VIX", "label": "[거시] VIX · 변동성 지수"},
     {"value": "USDKRW", "label": "[거시] USDKRW · 원/달러 환율"},
+    {"value": "005930", "label": "[한국] 005930 · 삼성전자"},
+    {"value": "000660", "label": "[한국] 000660 · SK하이닉스"},
+    {"value": "069500", "label": "[한국] 069500 · KODEX 200"},
 )
 
 SUPPORTED_TIMEFRAMES: tuple[dict[str, str], ...] = (
@@ -91,6 +110,9 @@ _SYMBOL_ANCHORS: dict[str, Decimal] = {
     "US2Y": Decimal("4.18"),
     "VIX": Decimal("15.80"),
     "USDKRW": Decimal("1398.00"),
+    "005930": Decimal("58400"),
+    "000660": Decimal("189500"),
+    "069500": Decimal("34200"),
 }
 
 _ORIGIN_LABELS: dict[str, str] = {
@@ -266,6 +288,8 @@ class SituationRoomViewModel:
         self._feed_warnings: list[str] = []
         self._candle_cache: dict[tuple[str, str], tuple[list[Candle], str, str]] = {}
         self._btc_krw_price: Decimal | None = None
+        self._disclosures: list[DisclosureRecord] = build_seed_disclosures()
+        self._kr_flow_by_symbol: dict[str, KrInvestorFlowSnapshot] = {}
         self._market_venue: str = str(saved.get("market_venue") or "seed")
         self._market_fetched_at: str = self._last_refreshed_at
         raw_statuses = saved.get("source_statuses")
@@ -392,6 +416,12 @@ class SituationRoomViewModel:
                 raise RuntimeError(result.warning or "거시 지표 수신 실패")
             venue = result.records[0].source_name
             return tf.value, candles, venue, result.fetched_at_utc, "DELAYED"
+        if inst.theater is MarketTheater.KR_EQUITY:
+            kr_res = KrEquityUnifiedSource().collect(symbol=symbol)
+            candles = [rec.payload for rec in kr_res.records if isinstance(rec.payload, Candle)]
+            if not candles:
+                raise RuntimeError(kr_res.warning or "한국 시세 수신 실패")
+            return tf.value, candles, kr_res.source_name, kr_res.fetched_at_utc, "DELAYED"
 
         source_c = PublicKlinesUnifiedSource(timeframe=tf, bars=96)
         result = source_c.collect(symbol=symbol)
@@ -469,6 +499,14 @@ class SituationRoomViewModel:
                 warnings.append("일부 해외 정책·뉴스 피드 응답이 지연되어 저장된 첩보망을 유지했어요.")
         except Exception:
             warnings.append("해외 뉴스 피드 연결이 지연되어 저장된 보고 항목으로 정제했어요.")
+
+        try:
+            dart_rows, _dart_status = fetch_dart_disclosures(limit=6)
+            if dart_rows:
+                self._disclosures = dart_rows
+                self._store.upsert_many_intel([disclosure_to_intel_item(r) for r in dart_rows])
+        except Exception:
+            pass
 
         now_utc = datetime.now(tz=UTC)
         now_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
@@ -568,6 +606,14 @@ class SituationRoomViewModel:
         self._store.save_executive_memo(memo)
         return self.payload()
 
+    def _is_low_liquidity_tape(self) -> bool:
+        ordered = sorted(self._candles, key=lambda c: c.open_time)
+        if len(ordered) < 10:
+            return False
+        baseline = ordered[-10:-1]
+        avg_vol = sum((c.volume for c in baseline), Decimal("0")) / Decimal(len(baseline))
+        return avg_vol > 0 and ordered[-1].volume < avg_vol * Decimal("0.40")
+
     def current_brief(self) -> tuple[PresidentDailyBrief, list[SituationIntelItem]]:
         now_utc = datetime.now(tz=UTC)
         items = self._store.list_intel()
@@ -587,6 +633,7 @@ class SituationRoomViewModel:
             session_snapshot=session_snapshot,
             widen_scenario_dispersion=event_standby.widen_scenario_dispersion,
             pattern_sample_lookup=self._store.pattern_graded_counts(),
+            is_low_liquidity=self._is_low_liquidity_tape(),
         )
         return brief, items
 
@@ -872,7 +919,7 @@ class SituationRoomViewModel:
             {
                 "theater": th.value,
                 "theater_label": THEATER_LABELS_KO[th],
-                "is_delayed": th in {MarketTheater.US_EQUITY, MarketTheater.MACRO}
+                "is_delayed": th in {MarketTheater.US_EQUITY, MarketTheater.KR_EQUITY, MarketTheater.MACRO}
                 and (
                     self._data_origin == "DELAYED"
                     or (self._candle_cache.get((ref_sym, Timeframe.DAY_1.value), (None, "SEED", ""))[1] == "DELAYED")
@@ -882,9 +929,46 @@ class SituationRoomViewModel:
             for th, cal, ref_sym in (
                 (MarketTheater.CRYPTO, CalendarCode.CRYPTO_24_7, "BTCUSDT"),
                 (MarketTheater.US_EQUITY, CalendarCode.US_EQUITY, "QQQ"),
+                (MarketTheater.KR_EQUITY, CalendarCode.KR_EQUITY, "005930"),
                 (MarketTheater.MACRO, CalendarCode.MACRO_DAILY, "US10Y"),
             )
         ]
+
+        usdkrw_sorted = sorted(usdkrw_ref, key=lambda c: c.open_time)
+        usdkrw_chg = Decimal("0")
+        if len(usdkrw_sorted) >= 2 and usdkrw_sorted[-2].close > 0:
+            usdkrw_chg = ((usdkrw_sorted[-1].close - usdkrw_sorted[-2].close) / usdkrw_sorted[-2].close) * Decimal("100")
+
+        kr_sym = self._symbol if instrument.theater is MarketTheater.KR_EQUITY else "005930"
+        kr_flow = self._kr_flow_by_symbol.get(kr_sym) or build_seed_kr_investor_flow(
+            kr_sym, usdkrw_change_pct=usdkrw_chg, as_of_utc=now_utc
+        )
+        kr_supply = analyze_kr_supply_demand(kr_flow)
+
+        idx_ref = _ref_series("069500" if instrument.theater is MarketTheater.KR_EQUITY else "QQQ", Timeframe.DAY_1)
+        idx_sorted = sorted(idx_ref, key=lambda c: c.open_time)
+        idx_ret = None
+        if len(idx_sorted) >= 2 and idx_sorted[-2].close > 0:
+            idx_ret = ((idx_sorted[-1].close - idx_sorted[-2].close) / idx_sorted[-2].close) * Decimal("100")
+
+        cross_checks_7_12 = evaluate_cross_checks_7_to_12(
+            desk1=brief.desk1,
+            desk2=brief.desk2,
+            intel_items=items,
+            disclosures=self._disclosures,
+            candles=ordered_candles,
+            rate_dollar_headwind=cross_market.headwind.headwind_active,
+            index_return_pct=idx_ret,
+            kr_supply=kr_supply,
+        )
+        kr_preopen_brief = build_us_to_kr_preopen_brief(
+            qqq_candles=qqq_ref,
+            usdkrw_candles=usdkrw_ref,
+            rate_dollar_headwind=cross_market.headwind.headwind_active,
+            kr_supply=kr_supply,
+            disclosures=self._disclosures,
+            as_of_utc=now_utc,
+        )
         return {
             "live_trading_enabled": False,
             "simulation_only": True,
@@ -902,6 +986,10 @@ class SituationRoomViewModel:
             "is_delayed": self._data_origin == "DELAYED",
             "event_standby": event_standby.as_dict(as_of_utc=now_utc),
             "cross_market": cross_market.as_dict(),
+            "disclosures": [d.as_dict() for d in self._disclosures],
+            "kr_supply": kr_supply.as_dict(),
+            "cross_checks_7_12": [c.as_dict() for c in cross_checks_7_12],
+            "kr_preopen_brief": kr_preopen_brief.as_dict(),
             "inspectorate": self.inspectorate_report(as_of_utc=now_utc),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),

@@ -343,4 +343,9 @@ def test_unified_source_contract_and_vm_theater_payload(tmp_path: Path) -> None:
     assert payload["live_trading_enabled"] is False
     assert payload["theater"] == "crypto"
     assert payload["session_status"]["state"] == "continuous_24_7"
-    assert len(payload["theater_sessions"]) == 3
+    assert {t["theater"] for t in payload["theater_sessions"]} == {
+        "crypto",
+        "us_equity",
+        "kr_equity",
+        "macro",
+    }

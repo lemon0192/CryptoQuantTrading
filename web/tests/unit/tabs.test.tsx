@@ -534,4 +534,78 @@ describe("White House Situation Room 4-Screen Suite", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("renders Phase 15 KR pre-open brief, cross-checks 7-12, and disclosures on ExecutiveBriefPage", async () => {
+    const fixture = makeSituationFixture(false);
+    fixture.kr_preopen_brief = {
+      headline: "미국 밤장 강세(+1.10%) · 한국 반도체·대형주 우호적 개장 기대",
+      us_session_summary: "미 기술주(QQQ) +1.10% 마감 · 원/달러 1,398.0원(-0.10%) · 금리/달러 중립",
+      kr_outlook_tone: "bull",
+      key_watchpoints: ["장 시작 30분 외국인 순매수 방향 확인"],
+      generated_at_utc: "2026-12-01T00:00:00+00:00",
+    };
+    fixture.kr_supply = {
+      symbol: "005930",
+      regime: "twin_buy",
+      regime_label: "외국인 · 기관 쌍끌이 매수",
+      severity: "주의",
+      score: 32,
+      fx_foreign_outflow_alert: false,
+      summary_line: "동반 순매수",
+      foreign_net_krw_100m: 420,
+      institution_net_krw_100m: 260,
+      retail_net_krw_100m: -610,
+      short_ratio_pct: 3.1,
+      credit_balance_change_pct: 0.2,
+      usdkrw_change_pct: -0.1,
+      is_example: true,
+    };
+    fixture.cross_checks_7_12 = [
+      {
+        code: "⑫",
+        key: "dilution_shock",
+        title: "희석 공시 충격",
+        triggered: true,
+        tone: "bear",
+        detail: "전환사채 발행 확인",
+      },
+    ];
+    fixture.disclosures = [
+      {
+        disclosure_id: "d1",
+        symbol: "005930",
+        company_name: "삼성전자",
+        source: "dart",
+        source_label: "금융감독원 DART",
+        form_type: "주요사항",
+        title: "전환사채 발행 결정",
+        summary: "희석",
+        published_at_utc: "2026-12-01T00:00:00+00:00",
+        available_at_utc: "2026-12-01T00:00:00+00:00",
+        trust_tier: "tier1_official",
+        trust_tier_label: "1급 공식 확인",
+        category: "dilution",
+        category_label: "희석 공시 (유상증자·CB/BW)",
+        direction: "bearish",
+        impact_score: 84,
+        is_dilution: true,
+        is_insider_sell: false,
+        url: "",
+        is_example: true,
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify(fixture),
+      }),
+    );
+
+    wrap(<ExecutiveBriefPage />);
+    const panel = await screen.findByTestId("phase15-kr-disclosure-panel");
+    expect(panel).toHaveTextContent(/미국 밤장 → 한국 개장 전 브리핑/);
+    expect(panel).toHaveTextContent(/⑫ 희석 공시 충격 · 경보/);
+    expect(panel).toHaveTextContent(/금융감독원 DART/);
+  });
 });

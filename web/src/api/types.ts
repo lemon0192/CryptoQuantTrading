@@ -448,6 +448,8 @@ export interface Desk6RedTeamPayload {
   invalidation_watch?: InvalidationWatchPayload;
   pattern_sample_count?: number | null;
   sample_sufficiency_warning?: string;
+  confidence_cap_pct?: number | null;
+  red_team_rules_triggered?: string[];
 }
 
 export interface DataFreshnessPayload {
@@ -734,6 +736,63 @@ export interface InspectorateReportPayload {
   approvals: InspectorateApprovalPayload[];
 }
 
+export interface DisclosureRecordPayload {
+  disclosure_id: string;
+  symbol: string;
+  company_name: string;
+  source: string;
+  source_label: string;
+  form_type: string;
+  title: string;
+  summary: string;
+  published_at_utc: string;
+  available_at_utc: string;
+  trust_tier: string;
+  trust_tier_label: string;
+  category: string;
+  category_label: string;
+  direction: string;
+  impact_score: number;
+  is_dilution: boolean;
+  is_insider_sell: boolean;
+  url: string;
+  is_example: boolean;
+}
+
+export interface KrSupplyPayload {
+  symbol: string;
+  regime: string;
+  regime_label: string;
+  severity: string;
+  score: number;
+  fx_foreign_outflow_alert: boolean;
+  summary_line: string;
+  foreign_net_krw_100m: number;
+  institution_net_krw_100m: number;
+  retail_net_krw_100m: number;
+  short_ratio_pct: number;
+  credit_balance_change_pct: number;
+  usdkrw_change_pct: number;
+  is_example: boolean;
+}
+
+export interface CrossCheckFindingPayload {
+  code: string;
+  key: string;
+  title: string;
+  triggered: boolean;
+  tone: string;
+  detail: string;
+}
+
+export interface UsToKrPreOpenBriefPayload {
+  headline: string;
+  us_session_summary: string;
+  kr_outlook_tone: string;
+  key_watchpoints: string[];
+  generated_at_utc: string;
+}
+
 export interface SituationRoomPayload {
   live_trading_enabled: false;
   simulation_only: true;
@@ -751,6 +810,10 @@ export interface SituationRoomPayload {
   is_delayed?: boolean;
   event_standby?: EventStandbyPayload;
   cross_market?: CrossMarketPayload;
+  disclosures?: DisclosureRecordPayload[];
+  kr_supply?: KrSupplyPayload;
+  cross_checks_7_12?: CrossCheckFindingPayload[];
+  kr_preopen_brief?: UsToKrPreOpenBriefPayload;
   inspectorate?: InspectorateReportPayload;
   data_origin: string;
   data_origin_label: string;

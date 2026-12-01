@@ -27,6 +27,20 @@ from cryptoquanttrading.core.research.comparison import (
     compare_experiment_records,
     run_fair_strategy_comparison,
 )
+from cryptoquanttrading.core.research.disclosures import (
+    CrossCheckFinding,
+    DisclosureCategory,
+    DisclosureRecord,
+    DisclosureSource,
+    KrInvestorFlowSnapshot,
+    KrSupplyReport,
+    UsToKrPreOpenBrief,
+    analyze_kr_supply_demand,
+    build_us_to_kr_preopen_brief,
+    classify_disclosure,
+    disclosure_to_intel_item,
+    evaluate_cross_checks_7_to_12,
+)
 from cryptoquanttrading.core.research.evidence import (
     EvidenceLedger,
     EvidenceRecord,
@@ -172,4 +186,16 @@ __all__ = [
     "decode_intel_heuristically",
     "run_desk5_cross_refinement",
     "run_desk6_red_team",
+    "CrossCheckFinding",
+    "DisclosureCategory",
+    "DisclosureRecord",
+    "DisclosureSource",
+    "KrInvestorFlowSnapshot",
+    "KrSupplyReport",
+    "UsToKrPreOpenBrief",
+    "analyze_kr_supply_demand",
+    "build_us_to_kr_preopen_brief",
+    "classify_disclosure",
+    "disclosure_to_intel_item",
+    "evaluate_cross_checks_7_to_12",
 ]
