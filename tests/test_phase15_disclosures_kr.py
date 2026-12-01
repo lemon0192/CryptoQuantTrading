@@ -365,6 +365,10 @@ def test_red_team_five_rules_and_kr_temp_holiday_and_api(tmp_path: Path) -> None
         assert "cross_checks_7_12" in body
         assert "kr_preopen_brief" in body
         assert any(t["theater"] == "kr_equity" for t in body["theater_sessions"])
+        overviews = {m["theater"]: m for m in body["market_overviews"]}
+        assert set(overviews) == {"kr_equity", "us_equity", "crypto", "macro"}
+        kr_syms = [s["symbol"] for s in overviews["kr_equity"]["symbols"]]
+        assert kr_syms == ["069500", "005930", "000660"]
 
 
 def test_audit_currency_formatting_and_rss_noise_filter() -> None:

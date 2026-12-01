@@ -648,4 +648,45 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(await screen.findByTestId("wargame-result")).toHaveTextContent(/가정 시뮬레이션 결과/);
     expect(screen.getByTestId("debate-transcript")).toHaveTextContent(/비서실장 판결: 조건부 관망/);
   });
+
+  it("renders Top-Down 4-market overview cards and drills down into child KR stocks", async () => {
+    const fixture = makeSituationFixture(false);
+    fixture.market_overviews = [
+      {
+        theater: "kr_equity",
+        title: "한국 증시 (코스피)",
+        benchmark_symbol: "069500",
+        benchmark_label: "KODEX 200",
+        benchmark_price: 34200,
+        benchmark_currency: "KRW",
+        benchmark_change_pct: 1.2,
+        tone: "bull",
+        session_label: "정규장 개장",
+        is_trading_active: true,
+        active: true,
+        summary_line: "외국인 · 기관 쌍끌이 매수",
+        symbols: [
+          { symbol: "069500", label: "KODEX 200", price: 34200, currency: "KRW", change_pct: 1.2, active: true },
+          { symbol: "005930", label: "삼성전자", price: 58400, currency: "KRW", change_pct: 1.8, active: false },
+          { symbol: "000660", label: "SK하이닉스", price: 189500, currency: "KRW", change_pct: 2.5, active: false },
+        ],
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify(fixture) })
+      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify(fixture) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByTestId("market-overview-grid")).toHaveTextContent(/한국 증시 \(코스피\)/);
+    const drill = screen.getByTestId("market-drilldown-bar");
+    expect(drill).toHaveTextContent(/삼성전자/);
+    expect(drill).toHaveTextContent(/SK하이닉스/);
+
+    fireEvent.click(screen.getByRole("button", { name: /삼성전자/ }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+  });
 });

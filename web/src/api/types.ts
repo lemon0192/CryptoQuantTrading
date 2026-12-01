@@ -851,6 +851,31 @@ export interface UsToKrPreOpenBriefPayload {
   generated_at_utc: string;
 }
 
+export interface MarketOverviewSymbolPayload {
+  symbol: string;
+  label: string;
+  price: number;
+  currency: string;
+  change_pct: number;
+  active: boolean;
+}
+
+export interface MarketOverviewPayload {
+  theater: string;
+  title: string;
+  benchmark_symbol: string;
+  benchmark_label: string;
+  benchmark_price: number;
+  benchmark_currency: string;
+  benchmark_change_pct: number;
+  tone: "bull" | "bear" | "neutral" | string;
+  session_label: string;
+  is_trading_active: boolean;
+  active: boolean;
+  summary_line: string;
+  symbols: MarketOverviewSymbolPayload[];
+}
+
 export interface SituationRoomPayload {
   live_trading_enabled: false;
   simulation_only: true;
@@ -865,6 +890,7 @@ export interface SituationRoomPayload {
   instrument?: InstrumentSpecPayload;
   session_status?: SessionStatusPayload;
   theater_sessions?: TheaterSessionPayload[];
+  market_overviews?: MarketOverviewPayload[];
   is_delayed?: boolean;
   event_standby?: EventStandbyPayload;
   cross_market?: CrossMarketPayload;

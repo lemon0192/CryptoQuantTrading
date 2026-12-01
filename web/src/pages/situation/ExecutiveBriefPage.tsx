@@ -58,6 +58,14 @@ export function ExecutiveBriefPage() {
     },
   });
 
+  const contextMutation = useMutation({
+    mutationFn: ({ symbol, timeframe }: { symbol: string; timeframe: string }) =>
+      api.setSituationContext(symbol, timeframe),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["situation"], updated);
+    },
+  });
+
   if (isLoading && !data) {
     return (
       <div className="panel">
@@ -93,6 +101,13 @@ export function ExecutiveBriefPage() {
   const freshness = brief.freshness;
   const consensus = data.timeframe_consensus;
   const sourceStatuses = data.source_statuses ?? [];
+  const marketOverviews = data.market_overviews ?? [];
+  const activeMarket = marketOverviews.find((m) => m.active) ?? marketOverviews[0];
+
+  const selectSymbol = (sym: string, theaterKey: string) => {
+    const nextTf = theaterKey === "crypto" ? data.timeframe : "1d";
+    contextMutation.mutate({ symbol: sym, timeframe: nextTf });
+  };
 
   const watchToneClass =
     watch?.status === "breached" ? "breached" : watch?.status === "approaching" ? "approaching" : "";
@@ -124,6 +139,78 @@ export function ExecutiveBriefPage() {
           <strong>일부 외부 연결 지연:</strong>
           <span style={{ marginLeft: 8 }}>{data.feed_warnings[0]}</span>
         </div>
+      ) : null}
+
+      {/* 0. Top-Down Market Overview (4 Markets -> Child Instruments Drill-Down) */}
+      {marketOverviews.length > 0 ? (
+        <section style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="4대 시장 시황 한눈에">
+          <div className="market-overview-grid" data-testid="market-overview-grid">
+            {marketOverviews.map((mkt) => (
+              <button
+                key={mkt.theater}
+                type="button"
+                className={`market-overview-card ${mkt.active ? "active" : ""}`}
+                onClick={() => selectSymbol(mkt.benchmark_symbol, mkt.theater)}
+                disabled={contextMutation.isPending}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, width: "100%" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.9rem" }}>{mkt.title}</span>
+                  <span className={`pill ${mkt.is_trading_active ? "pill-bull" : "pill-muted"}`}>
+                    {mkt.session_label || "대기"}
+                  </span>
+                </div>
+                <div className="num" style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                  <span style={{ fontSize: "1.02rem", fontWeight: 700 }}>
+                    {formatInstrumentPrice(mkt.benchmark_price, mkt.benchmark_currency)}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      color:
+                        mkt.benchmark_change_pct > 0
+                          ? "var(--bull)"
+                          : mkt.benchmark_change_pct < 0
+                            ? "var(--bear)"
+                            : "var(--text-secondary)",
+                    }}
+                  >
+                    {mkt.benchmark_change_pct >= 0 ? "+" : ""}
+                    {mkt.benchmark_change_pct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: "0.77rem", lineHeight: 1.4 }}>
+                  {mkt.benchmark_label} 기준 · {mkt.summary_line}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {activeMarket ? (
+            <div className="market-drilldown-bar" data-testid="market-drilldown-bar">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "var(--accent)" }}>
+                  {activeMarket.title} 소속 종목
+                </span>
+                {activeMarket.symbols.map((item) => (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    className={`btn btn-sm ${item.active ? "btn-primary" : ""}`}
+                    onClick={() => selectSymbol(item.symbol, activeMarket.theater)}
+                    disabled={contextMutation.isPending}
+                  >
+                    <span>{item.label}</span>
+                    <span className="num" style={{ opacity: 0.9 }}>
+                      {formatInstrumentPrice(item.price, item.currency)} ({item.change_pct >= 0 ? "+" : ""}
+                      {item.change_pct.toFixed(1)}%)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       {/* 1. Hero Summary: 5-Second Scan */}

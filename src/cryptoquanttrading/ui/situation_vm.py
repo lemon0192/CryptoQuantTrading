@@ -472,7 +472,9 @@ class SituationRoomViewModel:
         if self._candle_fetcher is None:
             for ref_sym, ref_tf in (
                 ("BTCUSDT", Timeframe.DAY_1),
+                ("SPY", Timeframe.DAY_1),
                 ("QQQ", Timeframe.DAY_1),
+                ("069500", Timeframe.DAY_1),
                 ("US10Y", Timeframe.DAY_1),
                 ("DXY", Timeframe.DAY_1),
                 ("USDKRW", Timeframe.DAY_1),
@@ -1066,6 +1068,78 @@ class SituationRoomViewModel:
             rate_dollar_headwind=cross_market.headwind.headwind_active,
         )
         news_clusters = self._ai.cluster_news_for_ai(items)
+
+        def _sym_quote(sym: str) -> dict[str, object]:
+            spec = get_instrument_spec(sym)
+            bars = _ref_series(sym, Timeframe.DAY_1)
+            ordered = sorted(bars, key=lambda c: c.open_time)
+            px = float(ordered[-1].close) if ordered else float(_SYMBOL_ANCHORS.get(sym, Decimal("0")))
+            chg = 0.0
+            if len(ordered) >= 2 and ordered[-2].close > 0:
+                chg = float(round(((ordered[-1].close - ordered[-2].close) / ordered[-2].close) * Decimal("100"), 2))
+            return {
+                "symbol": sym,
+                "label": spec.display_name_ko,
+                "price": px,
+                "currency": spec.currency.value,
+                "change_pct": chg,
+                "active": sym == self._symbol,
+            }
+
+        session_by_th = {str(ts["theater"]): ts for ts in theater_sessions}
+        market_defs: tuple[tuple[str, str, str, tuple[str, ...], str], ...] = (
+            (
+                MarketTheater.KR_EQUITY.value,
+                "한국 증시 (코스피)",
+                "069500",
+                ("069500", "005930", "000660"),
+                f"{kr_supply.regime_label} · {kr_preopen_brief.headline}",
+            ),
+            (
+                MarketTheater.US_EQUITY.value,
+                "미국 증시",
+                "SPY",
+                ("SPY", "QQQ", "SOXX", "IBIT"),
+                f"{cross_market.headwind.status_label} · {cross_market.coupling.regime_label}",
+            ),
+            (
+                MarketTheater.CRYPTO.value,
+                "코인 시장",
+                "BTCUSDT",
+                ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
+                f"{cross_market.kimchi_premium.status_label} · 24시간 실시간 감시",
+            ),
+            (
+                MarketTheater.MACRO.value,
+                "거시 · 환율",
+                "USDKRW",
+                ("USDKRW", "US10Y", "US2Y", "DXY", "VIX"),
+                cross_market.headwind.summary_line,
+            ),
+        )
+        market_overviews: list[dict[str, object]] = []
+        for th_key, title, bench_sym, members, summary in market_defs:
+            member_rows = [_sym_quote(m) for m in members]
+            bench = next((r for r in member_rows if r["symbol"] == bench_sym), member_rows[0])
+            chg_val = float(bench["change_pct"])
+            sess_info = session_by_th.get(th_key, {})
+            market_overviews.append(
+                {
+                    "theater": th_key,
+                    "title": title,
+                    "benchmark_symbol": bench_sym,
+                    "benchmark_label": bench["label"],
+                    "benchmark_price": bench["price"],
+                    "benchmark_currency": bench["currency"],
+                    "benchmark_change_pct": chg_val,
+                    "tone": "bull" if chg_val >= 0.3 else ("bear" if chg_val <= -0.3 else "neutral"),
+                    "session_label": str(sess_info.get("state_label", "")),
+                    "is_trading_active": bool(sess_info.get("is_trading_active", False)),
+                    "active": th_key == instrument.theater.value,
+                    "summary_line": summary,
+                    "symbols": member_rows,
+                }
+            )
         return {
             "live_trading_enabled": False,
             "simulation_only": True,
@@ -1080,6 +1154,7 @@ class SituationRoomViewModel:
             "instrument": instrument.as_dict(),
             "session_status": session_snapshot.as_dict(),
             "theater_sessions": theater_sessions,
+            "market_overviews": market_overviews,
             "is_delayed": self._data_origin == "DELAYED",
             "event_standby": event_standby.as_dict(as_of_utc=now_utc),
             "cross_market": cross_market.as_dict(),
