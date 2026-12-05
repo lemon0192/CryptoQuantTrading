@@ -4,6 +4,7 @@ same-session volume, cross-market checks (#11, #13, Kimchi Premium), and VM/API 
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,6 +13,7 @@ from cryptoquanttrading.adapters.us_macro_sources import (
     MacroSeriesUnifiedSource,
     UsEquityUnifiedSource,
     fetch_upbit_btc_krw_price,
+    fetch_yahoo_daily_equity,
     parse_fred_csv,
     parse_stooq_daily_csv,
     parse_yahoo_chart_json,
@@ -251,12 +253,27 @@ def test_vm_supports_us_and_macro_symbols_with_cross_market_payload(tmp_path: Pa
     payload = vm.set_context("QQQ", "1d")
     assert payload["symbol"] == "QQQ"
     assert payload["theater"] == "us_equity"
-    assert {t["theater"] for t in payload["theater_sessions"]} == {
-        "crypto",
-        "us_equity",
-        "kr_equity",
-        "macro",
-    }
+    assert {row["theater"] for row in payload["theater_sessions"]} == {"crypto", "us_equity", "kr_equity", "macro"}
     assert "event_standby" in payload
     assert len(payload["cross_market"]["vip_agendas"]) == 3
     assert payload["live_trading_enabled"] is False
+
+
+def test_yahoo_daily_index_requires_exact_ticker_and_excludes_open_bar() -> None:
+    base = datetime(2026, 6, 1, tzinfo=UTC)
+    ts = [int((base + timedelta(days=i, hours=13)).timestamp()) for i in range(11)]
+    quote = {name: [500 + i for i in range(11)] for name in ("open", "high", "low", "close")}
+    urls = []
+
+    def get(url: str, _timeout: float) -> str:
+        urls.append(url)
+        ticker = "QQQ" if len(urls) == 1 else "^NDX"
+        return json.dumps({"chart": {"result": [{"meta": {"symbol": ticker}, "timestamp": ts, "indicators": {"quote": [quote]}}]}})
+
+    bars = fetch_yahoo_daily_equity("NDX", as_of=base + timedelta(days=10, hours=18), http_get=get)
+    assert len(urls) == 2 and all(url.endswith("/%5ENDX?range=6mo&interval=1d") for url in urls)
+    assert len(bars) == 10
+    assert all(bar.market.symbol == "NDX" for bar in bars)
+    assert bars[-1].open_time == base + timedelta(days=9)
+    assert bars[-1].close == Decimal("509")
+    assert bars[-1].volume == 0

@@ -158,6 +158,10 @@ class InstrumentSpec:
         }
 
 
+def _index(symbol: str, label: str, theater: MarketTheater, venue: Venue, calendar: CalendarCode) -> InstrumentSpec:
+    return InstrumentSpec(symbol, label, AssetClass.INDEX, theater, venue, Currency.PTS, calendar, Decimal("0.01"), Decimal("1"))
+
+
 BUILTIN_INSTRUMENTS: dict[str, InstrumentSpec] = {
     # Crypto Theater
     "BTCUSDT": InstrumentSpec(
@@ -200,6 +204,9 @@ BUILTIN_INSTRUMENTS: dict[str, InstrumentSpec] = {
         legacy_kind=MarketKind.SPOT,
     ),
     # US Equity / ETF Theater (Foundation for Phase 13)
+    "IXIC": _index("IXIC", "나스닥 종합지수", MarketTheater.US_EQUITY, Venue.NASDAQ, CalendarCode.US_EQUITY),
+    "NDX": _index("NDX", "나스닥 100 지수", MarketTheater.US_EQUITY, Venue.NASDAQ, CalendarCode.US_EQUITY),
+    "SPX": _index("SPX", "S&P 500 지수", MarketTheater.US_EQUITY, Venue.NYSE, CalendarCode.US_EQUITY),
     "SPY": InstrumentSpec(
         symbol="SPY",
         display_name_ko="S&P 500 ETF (SPY)",
@@ -300,7 +307,9 @@ BUILTIN_INSTRUMENTS: dict[str, InstrumentSpec] = {
         tick_size=Decimal("0.1"),
         lot_size=Decimal("1"),
     ),
-    # Korea Equity Theater (Foundation for Phase 15)
+    # Korea Equity Theater
+    "KOSPI": _index("KOSPI", "코스피", MarketTheater.KR_EQUITY, Venue.KRX, CalendarCode.KR_EQUITY),
+    "KOSDAQ": _index("KOSDAQ", "코스닥", MarketTheater.KR_EQUITY, Venue.KRX, CalendarCode.KR_EQUITY),
     "005930": InstrumentSpec(
         symbol="005930",
         display_name_ko="삼성전자",

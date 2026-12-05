@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from cryptoquanttrading.core.analytics.forecasts import _multiclass_brier
+from cryptoquanttrading.core.markets.sessions import TZ_NY, TZ_SEOUL, session_open_close_utc
 from cryptoquanttrading.core.research.experiments import canonical_sha256
+from cryptoquanttrading.domain.instruments import CalendarCode, MarketTheater
 from cryptoquanttrading.domain.models import Candle, Timeframe
 from cryptoquanttrading.errors import SimulationError, ValidationError
 
@@ -22,6 +24,10 @@ _ZERO = Decimal("0")
 _HUNDRED = Decimal("100")
 _UNIFORM_BRIER = Decimal("2") / Decimal("3")  # 3-class uniform [1/3, 1/3, 1/3] Brier score = 0.6667
 MIN_PATTERN_SAMPLE_THRESHOLD = 20
+_EQUITY_CALENDARS = {
+    MarketTheater.KR_EQUITY.value: (CalendarCode.KR_EQUITY, TZ_SEOUL),
+    MarketTheater.US_EQUITY.value: (CalendarCode.US_EQUITY, TZ_NY),
+}
 
 DESK_LABELS_KO: dict[str, str] = {
     "chart": "제1본부 · 기술·차트",
@@ -55,6 +61,7 @@ def compute_forecast_digest(
     weights_intel: int,
     posture_level: int,
     invalidation_price: Decimal,
+    maturity_session: date | None = None,
 ) -> str:
     """Compute canonical SHA-256 digest over immutable pre-outcome forecast fields."""
     payload = {
@@ -83,6 +90,8 @@ def compute_forecast_digest(
         "posture_level": posture_level,
         "invalidation_price": str(invalidation_price),
     }
+    if maturity_session is not None:
+        payload["maturity_session"] = maturity_session.isoformat()
     return canonical_sha256(payload)
 
 
@@ -114,6 +123,7 @@ class ImmutableForecastRecord:
     invalidation_price: Decimal
     content_digest: str
     vip_stance: str = "none"  # none | up | flat | down
+    maturity_session: date | None = None
 
     def verify_integrity(self) -> bool:
         expected = compute_forecast_digest(
@@ -139,6 +149,7 @@ class ImmutableForecastRecord:
             weights_intel=self.weights_intel,
             posture_level=self.posture_level,
             invalidation_price=self.invalidation_price,
+            maturity_session=self.maturity_session,
         )
         return expected == self.content_digest
 
@@ -160,6 +171,7 @@ class ImmutableForecastRecord:
             "issued_at_utc": self.issued_at_utc.astimezone(UTC).isoformat(),
             "expires_at_utc": self.expires_at_utc.astimezone(UTC).isoformat(),
             "horizon_bars": self.horizon_bars,
+            "maturity_session": self.maturity_session.isoformat() if self.maturity_session else None,
             "anchor_close": float(self.anchor_close),
             "up_prob_pct": self.up_prob_pct,
             "flat_prob_pct": self.flat_prob_pct,
@@ -281,6 +293,33 @@ class VipApprovalEntry:
         }
 
 
+def _new_equity_maturity(theater: str, issued: datetime, sessions: int) -> tuple[date, datetime]:
+    calendar, timezone = _EQUITY_CALENDARS[theater]
+    day = issued.astimezone(timezone).date()
+    while True:
+        times = session_open_close_utc(calendar, day)
+        if times and times[0] > issued:
+            sessions -= 1
+            if sessions == 0:
+                return day, times[1]
+        day += timedelta(days=1)
+
+
+def equity_outcome_session(record: ImmutableForecastRecord) -> date | None:
+    """New rows seal a session. Legacy rows keep their deadline and require its last eligible session."""
+    if record.theater not in _EQUITY_CALENDARS or record.timeframe != Timeframe.DAY_1.value:
+        return None
+    if record.maturity_session is not None:
+        return record.maturity_session
+    calendar, _ = _EQUITY_CALENDARS[record.theater]
+    day = record.expires_at_utc.date() - timedelta(days=1)  # Legacy daily bars mature at next UTC midnight.
+    while day > record.issued_at_utc.date():
+        if session_open_close_utc(calendar, day):
+            return day
+        day -= timedelta(days=1)
+    return None
+
+
 def build_immutable_forecast_record(
     *,
     forecast_id: str,
@@ -309,11 +348,17 @@ def build_immutable_forecast_record(
     """Construct a digest-sealed immutable forecast record."""
     if horizon_bars < 1:
         raise ValidationError("horizon_bars는 1 이상이어야 합니다.")
-    if up_prob_pct + flat_prob_pct + down_prob_pct != 100:
+    if not all(0 <= p <= 100 for p in (up_prob_pct, flat_prob_pct, down_prob_pct)) or (
+        up_prob_pct + flat_prob_pct + down_prob_pct != 100
+    ):
         raise ValidationError("3대 시나리오 확률 합계는 100%여야 합니다.")
     issued = issued_at_utc.astimezone(UTC) if issued_at_utc.tzinfo else issued_at_utc.replace(tzinfo=UTC)
-    tf_dur = Timeframe(timeframe).duration
-    expires = issued + timedelta(seconds=int(tf_dur.total_seconds()) * horizon_bars)
+    tf = Timeframe(timeframe)
+    maturity_session = None
+    if theater in _EQUITY_CALENDARS and tf is Timeframe.DAY_1:
+        maturity_session, expires = _new_equity_maturity(theater, issued, horizon_bars)
+    else:
+        expires = issued + tf.duration * horizon_bars
     digest = compute_forecast_digest(
         forecast_id=forecast_id,
         symbol=symbol.upper(),
@@ -337,6 +382,7 @@ def build_immutable_forecast_record(
         weights_intel=weights_intel,
         posture_level=posture_level,
         invalidation_price=invalidation_price,
+        maturity_session=maturity_session,
     )
     return ImmutableForecastRecord(
         forecast_id=forecast_id,
@@ -363,6 +409,7 @@ def build_immutable_forecast_record(
         invalidation_price=invalidation_price,
         content_digest=digest,
         vip_stance=vip_stance,
+        maturity_session=maturity_session,
     )
 
 
@@ -411,13 +458,7 @@ def grade_due_forecast(
     as_of_utc: datetime,
     flat_band_pct: Decimal = Decimal("1.0"),
 ) -> ForecastOutcomeGrading | None:
-    """Strictly grade an expired forecast using ONLY post-issue, pre-expiry known candles.
-
-    Anti-lookahead guarantee (Exit Gate):
-      - Refuses to grade before `record.expires_at_utc`.
-      - Only inspects candles with `c.open_time > record.issued_at_utc`
-        and `c.known_at <= record.expires_at_utc` and `c.known_at <= as_of_utc`.
-    """
+    """Use a completed, known maturity observation; never replace it with a later or older close."""
     if not record.verify_integrity():
         raise SimulationError(f"예측 원장 무결성 검증 실패: {record.forecast_id}")
 
@@ -427,12 +468,20 @@ def grade_due_forecast(
     if record.anchor_close <= _ZERO:
         raise ValidationError(f"anchor_close must be positive for {record.forecast_id}")
 
+    equity = record.theater in _EQUITY_CALENDARS
+    target = equity_outcome_session(record) if equity else None
+    if equity and target is None:
+        return None
+    # A new equity forecast expires at the exchange close. The normalized daily bar
+    # becomes usable separately (at earliest the next UTC midnight).
+    available_by = ref_utc if record.maturity_session is not None else record.expires_at_utc
     eligible = [
         c
         for c in candles
         if c.market.symbol.upper() == record.symbol.upper()
-        and c.open_time.astimezone(UTC) > record.issued_at_utc
-        and c.known_at.astimezone(UTC) <= record.expires_at_utc
+        and c.timeframe.value == record.timeframe
+        and (c.open_time.date() == target if equity else c.open_time.astimezone(UTC) > record.issued_at_utc)
+        and c.known_at.astimezone(UTC) <= available_by
         and c.known_at.astimezone(UTC) <= ref_utc
     ]
     if not eligible:
@@ -440,6 +489,8 @@ def grade_due_forecast(
 
     eligible.sort(key=lambda c: c.open_time)
     outcome_bar = eligible[-1]
+    if record.theater == "crypto" and outcome_bar.close_time + Timeframe(record.timeframe).duration <= record.expires_at_utc:
+        return None  # An earlier close must never stand in for a missing maturity close.
     realized_close = outcome_bar.close
     ret_pct = (realized_close - record.anchor_close) / record.anchor_close * _HUNDRED
 
@@ -522,11 +573,12 @@ def build_monthly_inspectorate_report(
     window_start = ref_utc - timedelta(days=30)
 
     rec_by_id = {r.forecast_id: r for r in records}
-    recent_records = [r for r in records if r.issued_at_utc >= window_start]
+    recent_records = [r for r in records if window_start <= r.issued_at_utc <= ref_utc]
+    recent_ids = {r.forecast_id for r in recent_records if r.verify_integrity()}
     recent_gradings = [
         g
         for g in gradings
-        if g.forecast_id in rec_by_id and rec_by_id[g.forecast_id].issued_at_utc >= window_start
+        if g.forecast_id in recent_ids and g.graded_at_utc <= ref_utc
     ]
 
     graded_count = len(recent_gradings)
@@ -605,14 +657,22 @@ def build_monthly_inspectorate_report(
         rationale_parts.append("최근 채점 표본 기준으로 현행 본부 가중치(합계 100%) 유지를 건의합니다.")
 
     has_changes = suggested != current_weights
-    proposal_id = f"prop_{canonical_sha256({'cur': current_weights, 'sug': suggested, 'n': graded_count})[:12]}"
+    evidence_key = canonical_sha256(sorted(g.forecast_id for g in recent_gradings))[:12]
+    weights_key = canonical_sha256({"current": current_weights, "suggested": suggested})[:12]
+    prefix = f"prop_{evidence_key}_"
+    applied = next((a for a in reversed(approvals) if a.target_type == "weight_proposal"
+                    and a.decision == "approved" and a.target_id.startswith(prefix) and a.created_at_utc <= ref_utc), None)
+    if applied:
+        suggested = dict(current_weights)
+        has_changes = False
+        rationale_parts = ["이 채점 표본으로 이미 조정안을 승인했어요. 새 채점 표본이 생기면 다시 검토해요."]
     proposal = WeightAdjustmentProposal(
-        proposal_id=proposal_id,
+        proposal_id=applied.target_id if applied else f"{prefix}{weights_key}",
         has_changes=has_changes,
         current_weights=dict(current_weights),
         suggested_weights=suggested,
         rationale=" ".join(rationale_parts),
-        status=latest_proposal_status if has_changes else "approved",
+        status="approved" if applied else latest_proposal_status,
     )
 
     scorecards: list[DeskScorecard] = []
@@ -630,6 +690,7 @@ def build_monthly_inspectorate_report(
             )
         )
 
+    grading_by_id = {g.forecast_id: g.as_dict() for g in gradings if g.graded_at_utc <= ref_utc}
     return {
         "period_label": f"{ref_utc.strftime('%Y-%m')} 월간 감찰 (최근 30일)",
         "total_issued": total_issued,
@@ -646,9 +707,9 @@ def build_monthly_inspectorate_report(
         "recent_forecasts": [
             {
                 **r.as_dict(),
-                "grading": next((g.as_dict() for g in gradings if g.forecast_id == r.forecast_id), None),
+                "grading": grading_by_id.get(r.forecast_id),
             }
-            for r in list(reversed(records))[:15]
+            for r in [r for r in reversed(records) if r.issued_at_utc <= ref_utc][:15]
         ],
-        "approvals": [a.as_dict() for a in list(reversed(approvals))[:15]],
+        "approvals": [a.as_dict() for a in reversed(approvals) if a.created_at_utc <= ref_utc][:15],
     }

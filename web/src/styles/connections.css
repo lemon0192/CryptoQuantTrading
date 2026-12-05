@@ -1,0 +1,83 @@
+.connection-desk {
+  width: min(100%, 74rem);
+  min-width: 0;
+  margin-inline: auto;
+  display: grid;
+  gap: 1.65rem;
+  --connection-line: var(--border-subtle);
+  --connection-space: clamp(0.9rem, 2.45vw, 1.7rem);
+}
+
+.connection-heading {
+  padding: var(--connection-space);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+}
+
+.connection-heading h1 { margin: 0; font-size: clamp(1.65rem, 3.3vw, 2.3rem); line-height: 1.3; }
+.connection-heading p, .connection-toolbar p, .connection-description p, .connection-result p, .connection-engine-notes p { margin: 0; color: var(--text-secondary); line-height: 1.7; }
+.connection-heading p { margin-top: 0.35rem; }
+.connection-heading a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 650; text-underline-offset: 0.22em; }
+.connection-heading > span { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.65rem; border: 1px solid var(--connection-line); color: var(--text-primary); font-size: 0.88rem; }
+
+.connection-collection { padding: var(--connection-space); border: 1px solid var(--connection-line); border-radius: var(--radius-md); background: var(--bg-panel); word-break: keep-all; }
+.connection-collection h2 { margin: 0; font-size: 1.25rem; line-height: 1.35; }
+.connection-collection p { margin: 0.35rem 0 0; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.7; }
+.connection-collection ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem 0.8rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.connection-collection li { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.42rem 0.55rem; border-top: 1px solid var(--connection-line); font-size: 0.88rem; overflow-wrap: anywhere; }
+.connection-collection li .pill { flex-shrink: 0; }
+
+.connection-toolbar { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+.connection-toolbar h2, .connection-engines h2 { display: flex; align-items: center; gap: 0.48rem; margin: 0 0 0.3rem; font-size: 1.25rem; line-height: 1.35; scroll-margin-top: 1.25rem; }
+.connection-toolbar h2 svg, .connection-engines h2 svg { flex-shrink: 0; color: var(--accent); }
+.connection-desk :is(button, a) { touch-action: manipulation; }
+.connection-desk .btn { min-height: 44px; justify-content: center; }
+.connection-desk :is(h1, h2) { text-wrap: balance; }
+
+.connection-group + .connection-group { margin-top: 0.9rem; }
+.connection-group-label { padding: 0.5rem var(--connection-space); background: var(--bg-elevated); margin: 0; color: var(--text-primary); font-weight: 700; }
+.connection-group ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--connection-line); }
+.connection-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.55rem 1.25rem; padding: 0.85rem var(--connection-space); background: var(--bg-surface); }
+.connection-row + .connection-row { border-top: 1px solid var(--connection-line); }
+.connection-description h3 { margin: 0; font-size: 1.06rem; }
+.connection-paths { display: grid; gap: 0.27rem; font-size: 0.88rem; margin: 0.55rem 0 0; }
+.connection-paths > div { display: grid; grid-template-columns: 4.45rem minmax(0, 1fr); gap: 0.35rem; }
+.connection-paths dt { color: var(--text-secondary); }
+.connection-paths dd, .connection-engine-list dd { margin: 0; min-width: 0; }
+.connection-desk code { font-family: var(--font-mono); font-size: 0.88em; color: var(--text-primary); overflow-wrap: anywhere; }
+.connection-action { display: grid; justify-items: end; gap: 0.37rem; }
+.connection-state { display: flex; align-items: center; gap: 0.36rem; margin: 0; color: var(--text-secondary); font-size: 0.88rem; text-align: end; }
+.connection-state span { width: 0.55rem; height: 0.55rem; border: 1px solid currentColor; border-radius: 50%; flex-shrink: 0; }
+.connection-state[data-state="ok"] span { background: var(--bull); border-color: var(--bull); }
+.connection-state:is([data-state="error"], [data-state="denied"], [data-state="no_data"]) span { background: var(--warn); border-color: var(--warn); }
+.connection-result { grid-column: 1 / -1; padding: 0.62rem 0.75rem; background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.connection-result small { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.connection-empty { display: flex; align-items: center; flex-wrap: wrap; gap: 0.8rem; padding: var(--connection-space); background: var(--bg-panel); margin: 0; }
+.connection-empty p { margin: 0; }
+
+.connection-engines { border: 1px solid var(--connection-line); background: var(--bg-panel); padding: var(--connection-space); }
+.connection-engine-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin: 0.85rem 0; }
+.connection-engine-notes > div { padding: 0.75rem; background: var(--bg-surface); }
+.connection-engine-list { margin: 0; }
+.connection-engine-list > div { display: grid; grid-template-columns: minmax(8.5rem, 0.3fr) minmax(0, 1fr); gap: 0.6rem 0.85rem; padding: 0.74rem 0; border-top: 1px solid var(--connection-line); }
+.connection-engine-list dt { font-weight: 700; }
+.connection-engine-list dd { color: var(--text-secondary); }
+.connection-engine-list dd > div { display: flex; gap: 0.3rem 0.75rem; flex-wrap: wrap; margin-top: 0.33rem; }
+
+.connection-internal { border-top: 1px solid var(--connection-line); }
+.connection-internal summary { min-height: 44px; padding-block: 0.7rem; cursor: pointer; font-weight: 650; touch-action: manipulation; }
+.connection-internal dl { margin: 0 0 0.5rem; }
+.connection-internal dt { color: var(--text-secondary); }
+.connection-internal dd { margin: 0 0 0.55rem; }
+
+@media (max-width: 550px) {
+  .connection-row, .connection-engine-list > div, .connection-engine-notes, .connection-collection ul { grid-template-columns: minmax(0, 1fr); }
+  .connection-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .connection-state { text-align: start; }
+}

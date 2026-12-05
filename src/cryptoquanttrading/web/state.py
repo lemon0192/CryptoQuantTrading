@@ -7,9 +7,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
 from cryptoquanttrading.config import AppConfig
 from cryptoquanttrading.core.research import LedgerClaimCategory
 from cryptoquanttrading.errors import SimulationError, StorageError, ValidationError
+from cryptoquanttrading.storage.phase16_store import Phase16Store
+from cryptoquanttrading.storage.theme_store import ThemeStore
 from cryptoquanttrading.ui.backtest_vm import BacktestRunOutput, BacktestViewModel
 from cryptoquanttrading.ui.blind_replay_vm import BlindReplayFrameState, BlindReplayViewModel
 from cryptoquanttrading.ui.catalog_vm import (
@@ -30,9 +33,11 @@ from cryptoquanttrading.ui.design_system import (
 )
 from cryptoquanttrading.ui.macro_vm import MacroCockpitViewModel
 from cryptoquanttrading.ui.paper_vm import PaperRiskViewModel
+from cryptoquanttrading.ui.phase16 import Phase16
 from cryptoquanttrading.ui.research_vm import AnalysisRunResult, ResearchViewModel
 from cryptoquanttrading.ui.settings import UISettings, UISettingsStore
 from cryptoquanttrading.ui.situation_vm import SituationRoomViewModel
+from cryptoquanttrading.ui.theme_desk import ThemeDesk
 from cryptoquanttrading.web.errors import ApiError
 from cryptoquanttrading.web.tasks import TaskManager
 
@@ -134,10 +139,15 @@ class WebSession:
         self.blind_vm = BlindReplayViewModel(self.config.data_dir)
         self.paper_vm = PaperRiskViewModel(self.config.data_dir)
         self.cockpit_vm = MacroCockpitViewModel(self.config.data_dir, self.paper_vm)
+        phase16_store = Phase16Store(self.config.data_dir)
+        ai = SituationGatewayAI(usage=phase16_store.ai_usage)
         self.situation_vm = SituationRoomViewModel(
             self.config.data_dir,
+            ai=ai,
             allow_live_market=allow_live_market,
         )
+        self.phase16 = Phase16(phase16_store, ai, collect_news=allow_live_market)
+        self.theme_desk = ThemeDesk(ThemeStore(self.config.data_dir), allow_live_market)
 
         # Shared workspace selection
         initial_snapshots = self.catalog_vm.list_snapshots()
@@ -708,6 +718,7 @@ class WebSession:
             }
 
     def close(self) -> None:
+        self.theme_desk.close()
         self.tasks.shutdown()
 
 

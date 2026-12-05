@@ -103,14 +103,22 @@ export function useTaskRunner() {
       }
       await new Promise((r) => setTimeout(r, 80));
     }
+    if (task.kind === "situation_refresh") throw new Error("자료 받기 결과를 확인하지 못했어요.");
     return task;
   };
 
-  const runTask = async (submit: () => Promise<{ task: TaskRecord }>): Promise<TaskRecord | null> => {
+  const runTask = async (
+    submit: () => Promise<{ task: TaskRecord }>,
+    onRequestError?: () => void,
+  ): Promise<TaskRecord | null> => {
     try {
       const { task } = await submit();
       return await awaitTask(task);
     } catch (err) {
+      if (onRequestError) {
+        onRequestError();
+        return null;
+      }
       const e = err as { message?: string; detail?: string };
       setBanner({
         kind: "error",

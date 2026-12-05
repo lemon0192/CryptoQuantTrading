@@ -54,6 +54,19 @@ button {
   flex-direction: column;
 }
 
+.skip-link {
+  position: absolute;
+  z-index: 20;
+  top: 0.75rem;
+  left: 0.75rem;
+  transform: translateY(calc(-100% - 1rem));
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  padding: 0.65rem 0.9rem;
+}
+
+.skip-link:focus { transform: none; }
+
 /* ---- Top Header ---- */
 .sim-topbar {
   background: var(--bg-surface);
@@ -852,8 +865,7 @@ table.data-table tr.selected-row td {
 
 .pdb-dossier {
   background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  border-top: 3px solid var(--brass);
+  border: 2px solid var(--brass);
   border-radius: var(--radius-lg);
   padding: 20px 22px;
   box-shadow: var(--shadow-card);
@@ -979,22 +991,6 @@ table.data-table tr.selected-row td {
   color: var(--text-primary);
 }
 
-.prob-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.prob-labels {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
 .prob-bar-track {
   height: 14px;
   width: 100%;
@@ -1040,11 +1036,11 @@ table.data-table tr.selected-row td {
 }
 
 .verdict-panel.redteam {
-  border-left: 3px solid var(--bear);
+  border: 2px solid var(--bear);
 }
 
 .verdict-panel.crosscheck {
-  border-left: 3px solid var(--accent);
+  border: 2px solid var(--accent);
 }
 
 .invalidation-callout {
@@ -1079,8 +1075,7 @@ table.data-table tr.selected-row td {
   padding: 9px 13px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--brass);
+  border: 1px solid var(--brass);
   font-size: 0.85rem;
   color: var(--text-primary);
   line-height: 1.55;
@@ -1112,17 +1107,6 @@ table.data-table tr.selected-row td {
   padding: 8px 10px;
   font-size: 0.82rem;
   line-height: 1.55;
-}
-
-.source-health-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
 }
 
 .desk-summary-grid {
@@ -1192,15 +1176,15 @@ table.data-table tr.selected-row td {
 }
 
 .intel-dossier-card.tier1 {
-  border-left: 3px solid var(--brass);
+  border: 2px solid var(--brass);
 }
 
 .intel-dossier-card.tier2 {
-  border-left: 3px solid var(--accent);
+  border: 2px solid var(--accent);
 }
 
 .intel-dossier-card.tier3 {
-  border-left: 3px dashed var(--warn);
+  border: 2px dashed var(--warn);
   background: var(--bg-panel);
 }
 
@@ -1249,15 +1233,15 @@ table.data-table tr.selected-row td {
 }
 
 .scenario-card.bullish {
-  border-top: 3px solid var(--bull);
+  border: 2px solid var(--bull);
 }
 
 .scenario-card.neutral {
-  border-top: 3px solid var(--accent);
+  border: 2px solid var(--accent);
 }
 
 .scenario-card.bearish {
-  border-top: 3px solid var(--bear);
+  border: 2px solid var(--bear);
 }
 
 .intercom-log {
@@ -1349,170 +1333,5 @@ table.data-table tr.selected-row td {
   }
   .pdb-headline {
     font-size: 1.15rem;
-  }
-}
-
-/* Audit UX Fixes: missing layout/form classes, theme-safe surfaces, compact hierarchy */
-.page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.page-desc {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: 0.87rem;
-  line-height: 1.5;
-}
-
-.verdict-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.theater-status-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.vip-agenda-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.vip-agenda-card {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.control-input,
-.control-select {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 6px 10px;
-  font-size: 0.85rem;
-  min-height: 34px;
-}
-
-.control-input:focus-visible,
-.control-select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.scenario-card .desk-card-head {
-  flex-wrap: nowrap;
-  align-items: flex-start;
-}
-
-.scenario-card .desk-dept-title {
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.scenario-card .pill {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.intel-compact-summary {
-  margin: 0;
-  font-size: 0.88rem;
-  color: var(--text-primary);
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.ops-tab-bar {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.market-overview-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.market-overview-card {
-  text-align: left;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  cursor: pointer;
-  color: var(--text-primary);
-  transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.market-overview-card:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
-}
-
-.market-overview-card.active {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  background: var(--bg-surface);
-}
-
-.market-drilldown-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-
-@media (max-width: 1120px) {
-  .market-overview-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 960px) {
-  .verdict-grid,
-  .vip-agenda-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 640px) {
-  .sidebar-nav {
-    scrollbar-width: none;
-  }
-  .sidebar-nav::-webkit-scrollbar {
-    display: none;
   }
 }

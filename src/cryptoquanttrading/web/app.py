@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event, Thread
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -22,9 +25,11 @@ from cryptoquanttrading.web.routers import (
     charts,
     cockpit,
     paper,
+    phase16,
     research,
     situation,
     system,
+    themes,
     ws,
 )
 from cryptoquanttrading.web.state import WebSession
@@ -61,9 +66,25 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        stop = Event()
+
+        def schedule() -> None:
+            while not stop.is_set():
+                try:
+                    session.phase16.reports.catch_up(stop)
+                except Exception:
+                    logging.getLogger(__name__).exception("Scheduled market report collection failed")
+                stop.wait(20)
+
+        thread = Thread(target=schedule, name="cqt-market-reports", daemon=True) if not allow_test_host else None
+        if thread:
+            thread.start()
         try:
             yield
         finally:
+            stop.set()
+            if thread:
+                await asyncio.to_thread(thread.join, 8)
             session.close()
 
     app = FastAPI(
@@ -102,6 +123,8 @@ def create_app(
         system.router,
         ws.router,
         situation.router,
+        phase16.router,
+        themes.router,
         catalog.router,
         backtest.router,
         charts.router,

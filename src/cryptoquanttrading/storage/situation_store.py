@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from cryptoquanttrading.core.research.command_ops import (
-    HoldingPosition,
-    PeriodicReportRecord,
-)
 from cryptoquanttrading.core.research.inspectorate import (
     ForecastOutcomeGrading,
     ImmutableForecastRecord,
@@ -26,6 +23,7 @@ from cryptoquanttrading.core.research.situation_room import (
     SituationIntelItem,
     TrustTier,
 )
+from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 
 
 def default_seed_situation_items() -> list[SituationIntelItem]:
@@ -130,6 +128,7 @@ class SituationRoomStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db_path))
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
     def _init_schema(self) -> None:
@@ -146,6 +145,13 @@ class SituationRoomStore:
                     intel_weight INTEGER NOT NULL DEFAULT 20,
                     executive_memo TEXT NOT NULL DEFAULT '',
                     last_refreshed_at TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS situation_daily_quotes (
+                    symbol TEXT PRIMARY KEY,
+                    venue TEXT NOT NULL,
+                    received_at_utc TEXT NOT NULL,
+                    bars_json TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS situation_intel (
@@ -213,7 +219,8 @@ class SituationRoomStore:
                     weights_intel INTEGER NOT NULL,
                     posture_level INTEGER NOT NULL,
                     invalidation_price TEXT NOT NULL,
-                    content_digest TEXT NOT NULL
+                    content_digest TEXT NOT NULL,
+                    maturity_session TEXT
                 );
 
                 CREATE TRIGGER IF NOT EXISTS trg_inspectorate_forecasts_no_update
@@ -282,30 +289,39 @@ class SituationRoomStore:
                     SELECT RAISE(ABORT, 'immutable append-only inspectorate_approvals ledger');
                 END;
 
-                CREATE TABLE IF NOT EXISTS periodic_reports (
-                    report_id TEXT PRIMARY KEY,
-                    slot_key TEXT NOT NULL,
-                    slot_label TEXT NOT NULL,
-                    scheduled_for_utc TEXT NOT NULL,
-                    generated_at_utc TEXT NOT NULL,
-                    is_missed_catchup INTEGER NOT NULL,
-                    symbol TEXT NOT NULL,
-                    posture_level INTEGER NOT NULL,
-                    headline TEXT NOT NULL,
-                    summary TEXT NOT NULL
-                );
+                -- REPLACE can bypass DELETE triggers on SQLite connections with recursive triggers off.
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_forecasts_no_replace
+                BEFORE INSERT ON inspectorate_forecasts
+                WHEN EXISTS (SELECT 1 FROM inspectorate_forecasts WHERE seq = NEW.seq OR forecast_id = NEW.forecast_id)
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_forecasts ledger');
+                END;
 
-                CREATE TABLE IF NOT EXISTS holdings_exposure (
-                    holding_id TEXT PRIMARY KEY,
-                    symbol TEXT NOT NULL,
-                    display_name TEXT NOT NULL,
-                    weight_pct TEXT NOT NULL,
-                    avg_price TEXT,
-                    memo TEXT NOT NULL DEFAULT '',
-                    updated_at_utc TEXT NOT NULL
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_gradings_no_replace
+                BEFORE INSERT ON inspectorate_gradings
+                WHEN EXISTS (SELECT 1 FROM inspectorate_gradings WHERE forecast_id = NEW.forecast_id)
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_gradings ledger');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_inspectorate_approvals_no_replace
+                BEFORE INSERT ON inspectorate_approvals
+                WHEN EXISTS (SELECT 1 FROM inspectorate_approvals WHERE seq = NEW.seq OR approval_id = NEW.approval_id)
+                BEGIN
+                    SELECT RAISE(ABORT, 'immutable append-only inspectorate_approvals ledger');
+                END;
+
+                CREATE TABLE IF NOT EXISTS korea_desk_cache (
+                    source_key TEXT PRIMARY KEY,
+                    payload_json TEXT,
+                    succeeded_at_utc TEXT,
+                    attempted_at_utc TEXT NOT NULL,
+                    failed INTEGER NOT NULL CHECK (failed IN (0, 1))
                 );
                 """
             )
+            if not any(r["name"] == "maturity_session" for r in conn.execute("PRAGMA table_info(inspectorate_forecasts)")):
+                conn.execute("ALTER TABLE inspectorate_forecasts ADD COLUMN maturity_session TEXT")
             state_cols = {
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(situation_state)").fetchall()
@@ -425,6 +441,62 @@ class SituationRoomStore:
                 (symbol, timeframe),
             )
             conn.commit()
+
+    def save_daily_quotes(self, symbol: str, venue: str, received_at: datetime, bars: Sequence[Candle]) -> None:
+        rows = [
+            [bar.open_time.isoformat(), bar.known_at.isoformat(), *map(str, (bar.open, bar.high, bar.low, bar.close, bar.volume))]
+            for bar in bars[-96:]
+        ]
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO situation_daily_quotes VALUES (?, ?, ?, ?)
+                ON CONFLICT(symbol) DO UPDATE SET venue = excluded.venue,
+                    received_at_utc = excluded.received_at_utc, bars_json = excluded.bars_json
+                WHERE excluded.received_at_utc >= situation_daily_quotes.received_at_utc
+                """,
+                (symbol, venue, received_at.astimezone(UTC).isoformat(timespec="microseconds"), json.dumps(rows)),
+            )
+
+    def load_daily_quotes(self, symbol: str) -> tuple[list[Candle], str, datetime] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM situation_daily_quotes WHERE symbol = ?", (symbol,)).fetchone()
+        if row is None:
+            return None
+        market = Market(Exchange.BYBIT, MarketKind.SPOT, symbol)
+        bars = [
+            Candle(market, Timeframe.DAY_1, datetime.fromisoformat(opened), *map(Decimal, prices),
+                   available_at=datetime.fromisoformat(known))
+            for opened, known, *prices in json.loads(row["bars_json"])
+        ]
+        return bars, row["venue"], datetime.fromisoformat(row["received_at_utc"])
+
+    def load_korea_desk(self, key: str) -> dict[str, object] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM korea_desk_cache WHERE source_key = ?", (key,)).fetchone()
+        if row is None:
+            return None
+        return {
+            "payload": json.loads(row["payload_json"]) if row["payload_json"] is not None else None,
+            "succeeded_at": row["succeeded_at_utc"], "attempted_at": row["attempted_at_utc"], "failed": bool(row["failed"]),
+        }
+
+    def save_korea_desk(self, key: str, at: datetime, payload: object = None) -> None:
+        """A failed fetch updates its status but never replaces the last successful data."""
+        stamp = at.astimezone(UTC).isoformat(timespec="microseconds")
+        failed = payload is None
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO korea_desk_cache VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                    payload_json = COALESCE(excluded.payload_json, korea_desk_cache.payload_json),
+                    succeeded_at_utc = COALESCE(excluded.succeeded_at_utc, korea_desk_cache.succeeded_at_utc),
+                    attempted_at_utc = excluded.attempted_at_utc, failed = excluded.failed
+                WHERE excluded.attempted_at_utc >= korea_desk_cache.attempted_at_utc
+                """,
+                (key, None if failed else json.dumps(payload, ensure_ascii=False), None if failed else stamp, stamp, failed),
+            )
 
     def save_weights(self, weights: BriefingWeights) -> None:
         with self._connect() as conn:
@@ -657,8 +729,8 @@ class SituationRoomStore:
                     up_prob_pct, flat_prob_pct, down_prob_pct,
                     desk1_score, desk2_score, desk3_score, desk4_score,
                     weights_chart, weights_anomaly, weights_official, weights_intel,
-                    posture_level, invalidation_price, content_digest
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    posture_level, invalidation_price, content_digest, maturity_session
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.forecast_id,
@@ -684,6 +756,7 @@ class SituationRoomStore:
                     int(record.posture_level),
                     str(record.invalidation_price),
                     record.content_digest,
+                    record.maturity_session.isoformat() if record.maturity_session else None,
                 ),
             )
             conn.commit()
@@ -695,17 +768,30 @@ class SituationRoomStore:
                 "SELECT * FROM inspectorate_forecasts ORDER BY seq ASC LIMIT ?",
                 (limit,),
             ).fetchall()
-            stance_rows = conn.execute(
-                """
-                SELECT target_id, vip_stance FROM inspectorate_approvals
-                WHERE target_type = 'forecast_call' AND vip_stance IN ('up', 'flat', 'down')
-                ORDER BY seq ASC
-                """
-            ).fetchall()
-        stance_map: dict[str, str] = {str(r["target_id"]): str(r["vip_stance"]) for r in stance_rows}
+            return self._forecast_records(conn, rows)
+
+    @staticmethod
+    def _forecast_records(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[ImmutableForecastRecord]:
+        if not rows:
+            return []
+        stance_rows = conn.execute(
+            """
+            SELECT target_id, vip_stance, created_at_utc FROM inspectorate_approvals
+            WHERE target_type = 'forecast_call' AND decision = 'approved' AND vip_stance IN ('up', 'flat', 'down')
+            ORDER BY seq ASC
+            """
+        ).fetchall()
+        stances: dict[str, list[tuple[datetime, str]]] = {}
+        for r in stance_rows:
+            stances.setdefault(str(r["target_id"]), []).append(
+                (datetime.fromisoformat(str(r["created_at_utc"])).astimezone(UTC), str(r["vip_stance"]))
+            )
         out: list[ImmutableForecastRecord] = []
         for r in rows:
             fid = str(r["forecast_id"])
+            issued = datetime.fromisoformat(str(r["issued_at_utc"])).astimezone(UTC)
+            deadline = issued + Timeframe(str(r["timeframe"])).duration
+            stance = next((s for t, s in stances.get(fid, ()) if issued <= t < deadline), "none")
             out.append(
                 ImmutableForecastRecord(
                     forecast_id=fid,
@@ -713,7 +799,7 @@ class SituationRoomStore:
                     timeframe=str(r["timeframe"]),
                     theater=str(r["theater"]),
                     pattern_code=str(r["pattern_code"]),
-                    issued_at_utc=datetime.fromisoformat(str(r["issued_at_utc"])).astimezone(UTC),
+                    issued_at_utc=issued,
                     expires_at_utc=datetime.fromisoformat(str(r["expires_at_utc"])).astimezone(UTC),
                     horizon_bars=int(r["horizon_bars"]),
                     anchor_close=Decimal(str(r["anchor_close"])),
@@ -731,29 +817,32 @@ class SituationRoomStore:
                     posture_level=int(r["posture_level"]),
                     invalidation_price=Decimal(str(r["invalidation_price"])),
                     content_digest=str(r["content_digest"]),
-                    vip_stance=stance_map.get(fid, "none"),
+                    vip_stance=stance,
+                    maturity_session=date.fromisoformat(r["maturity_session"]) if r["maturity_session"] else None,
                 )
             )
         return out
 
+    def get_inspectorate_forecast(self, forecast_id: str) -> ImmutableForecastRecord | None:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM inspectorate_forecasts WHERE forecast_id = ?", (forecast_id,)).fetchall()
+            records = self._forecast_records(conn, rows)
+            return records[0] if records else None
+
     def list_ungraded_due_forecasts(self, as_of_utc: datetime) -> list[ImmutableForecastRecord]:
         ref_iso = as_of_utc.astimezone(UTC).isoformat()
         with self._connect() as conn:
-            due_ids = {
-                str(r["forecast_id"])
-                for r in conn.execute(
+            rows = conn.execute(
                     """
-                    SELECT f.forecast_id
+                    SELECT f.*
                     FROM inspectorate_forecasts f
                     LEFT JOIN inspectorate_gradings g ON f.forecast_id = g.forecast_id
                     WHERE g.forecast_id IS NULL AND f.expires_at_utc <= ?
+                    ORDER BY f.seq ASC
                     """,
                     (ref_iso,),
-                ).fetchall()
-            }
-        if not due_ids:
-            return []
-        return [r for r in self.list_inspectorate_forecasts(limit=500) if r.forecast_id in due_ids]
+            ).fetchall()
+            return self._forecast_records(conn, rows)
 
     def save_inspectorate_grading(self, grading: ForecastOutcomeGrading) -> bool:
         with self._connect() as conn:
@@ -828,7 +917,7 @@ class SituationRoomStore:
             for r in rows
         ]
 
-    def append_inspectorate_approval(self, entry: VipApprovalEntry) -> None:
+    def append_inspectorate_approval(self, entry: VipApprovalEntry, *, weights: BriefingWeights | None = None) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -846,13 +935,28 @@ class SituationRoomStore:
                     entry.created_at_utc.astimezone(UTC).isoformat(),
                 ),
             )
+            if weights is not None:
+                conn.execute(
+                    """
+                    UPDATE situation_state SET chart_weight = ?, anomaly_weight = ?, official_weight = ?, intel_weight = ?
+                    WHERE singleton_id = 1
+                    """,
+                    (weights.chart, weights.anomaly, weights.official, weights.intel),
+                )
             conn.commit()
 
-    def list_inspectorate_approvals(self, limit: int = 100) -> list[VipApprovalEntry]:
+    def list_inspectorate_approvals(
+        self, limit: int = 100, *, include_weight_since: datetime | None = None,
+    ) -> list[VipApprovalEntry]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM inspectorate_approvals ORDER BY seq ASC LIMIT ?",
-                (limit,),
+                """
+                SELECT * FROM inspectorate_approvals
+                WHERE seq IN (SELECT seq FROM inspectorate_approvals ORDER BY seq DESC LIMIT ?)
+                   OR (target_type = 'weight_proposal' AND created_at_utc >= ?)
+                ORDER BY seq ASC
+                """,
+                (limit, include_weight_since.astimezone(UTC).isoformat() if include_weight_since else None),
             ).fetchall()
         return [
             VipApprovalEntry(
@@ -878,114 +982,3 @@ class SituationRoomStore:
                 """
             ).fetchall()
         return {str(r["pattern_code"]): int(r["cnt"]) for r in rows}
-
-    # --- Phase 16: Periodic Reports & Manual Holdings Exposure ---
-
-    def save_periodic_report(self, report: PeriodicReportRecord) -> bool:
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT OR IGNORE INTO periodic_reports (
-                    report_id, slot_key, slot_label, scheduled_for_utc, generated_at_utc,
-                    is_missed_catchup, symbol, posture_level, headline, summary
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    report.report_id,
-                    report.slot_key,
-                    report.slot_label,
-                    report.scheduled_for_utc.astimezone(UTC).isoformat(),
-                    report.generated_at_utc.astimezone(UTC).isoformat(),
-                    1 if report.is_missed_catchup else 0,
-                    report.symbol,
-                    report.posture_level,
-                    report.headline,
-                    report.summary,
-                ),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-
-    def existing_periodic_keys(self) -> set[tuple[str, str]]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT slot_key, scheduled_for_utc FROM periodic_reports"
-            ).fetchall()
-        out: set[tuple[str, str]] = set()
-        for r in rows:
-            dt = datetime.fromisoformat(str(r["scheduled_for_utc"])).astimezone(UTC)
-            out.add((str(r["slot_key"]), dt.strftime("%Y-%m-%dT%H:%M")))
-        return out
-
-    def list_periodic_reports(self, limit: int = 20) -> list[PeriodicReportRecord]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM periodic_reports ORDER BY scheduled_for_utc DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [
-            PeriodicReportRecord(
-                report_id=str(r["report_id"]),
-                slot_key=str(r["slot_key"]),
-                slot_label=str(r["slot_label"]),
-                scheduled_for_utc=datetime.fromisoformat(str(r["scheduled_for_utc"])).astimezone(UTC),
-                generated_at_utc=datetime.fromisoformat(str(r["generated_at_utc"])).astimezone(UTC),
-                is_missed_catchup=bool(r["is_missed_catchup"]),
-                symbol=str(r["symbol"]),
-                posture_level=int(r["posture_level"]),
-                headline=str(r["headline"]),
-                summary=str(r["summary"]),
-            )
-            for r in rows
-        ]
-
-    def upsert_holding(self, pos: HoldingPosition) -> None:
-        now_iso = (pos.updated_at_utc or datetime.now(tz=UTC)).astimezone(UTC).isoformat()
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO holdings_exposure (
-                    holding_id, symbol, display_name, weight_pct, avg_price, memo, updated_at_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(holding_id) DO UPDATE SET
-                    symbol = excluded.symbol,
-                    display_name = excluded.display_name,
-                    weight_pct = excluded.weight_pct,
-                    avg_price = excluded.avg_price,
-                    memo = excluded.memo,
-                    updated_at_utc = excluded.updated_at_utc
-                """,
-                (
-                    pos.holding_id,
-                    pos.symbol.upper(),
-                    pos.display_name,
-                    str(pos.weight_pct),
-                    str(pos.avg_price) if pos.avg_price is not None else None,
-                    pos.memo,
-                    now_iso,
-                ),
-            )
-            conn.commit()
-
-    def delete_holding(self, holding_id: str) -> None:
-        with self._connect() as conn:
-            conn.execute("DELETE FROM holdings_exposure WHERE holding_id = ?", (holding_id,))
-            conn.commit()
-
-    def list_holdings(self) -> list[HoldingPosition]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM holdings_exposure ORDER BY updated_at_utc DESC"
-            ).fetchall()
-        return [
-            HoldingPosition(
-                holding_id=str(r["holding_id"]),
-                symbol=str(r["symbol"]),
-                display_name=str(r["display_name"]),
-                weight_pct=Decimal(str(r["weight_pct"])),
-                avg_price=Decimal(str(r["avg_price"])) if r["avg_price"] is not None else None,
-                memo=str(r["memo"]),
-                updated_at_utc=datetime.fromisoformat(str(r["updated_at_utc"])).astimezone(UTC),
-            )
-            for r in rows
-        ]

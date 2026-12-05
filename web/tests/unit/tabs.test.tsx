@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import type { SituationRoomPayload } from "../../src/api/types";
+import type { SituationRoomPayload, TaskRecord } from "../../src/api/types";
+import { Layout } from "../../src/components/Layout";
 import { SettingsModal } from "../../src/components/SettingsModal";
-import { ChartSurveillancePage } from "../../src/pages/situation/ChartSurveillancePage";
-import { ExecutiveBriefPage } from "../../src/pages/situation/ExecutiveBriefPage";
-import { InspectoratePage } from "../../src/pages/situation/InspectoratePage";
-import { IntelVerificationPage } from "../../src/pages/situation/IntelVerificationPage";
-import { ScenarioCommandPage } from "../../src/pages/situation/ScenarioCommandPage";
+import { ChartSurveillancePage } from "../../src/pages/ChartSurveillancePage";
+import { ConnectionSettingsPage } from "../../src/pages/ConnectionSettingsPage";
+import { ExecutiveBriefPage } from "../../src/pages/ExecutiveBriefPage";
+import { IntelVerificationPage } from "../../src/pages/IntelVerificationPage";
+import { ScenarioCommandPage } from "../../src/pages/ScenarioCommandPage";
 import { useWorkspaceStore } from "../../src/store/useWorkspaceStore";
 
 function wrap(ui: React.ReactElement) {
@@ -20,6 +21,9 @@ function wrap(ui: React.ReactElement) {
   );
 }
 
+const themeSummary = { gain: [{ id: "semi", name: "반도체", relative: 2.5 }], loss: [], funds: [], month: "", jobs: [], benchmarks: {}, observed: 2 };
+const responseFor = (data: unknown) => ({ ok: true, text: async () => JSON.stringify(data) });
+
 function makeSituationFixture(calm = false): SituationRoomPayload {
   return {
     live_trading_enabled: false,
@@ -27,8 +31,12 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
     symbol: "BTCUSDT",
     symbol_label: "BTCUSDT · 비트코인",
     supported_symbols: [
-      { value: "BTCUSDT", label: "BTCUSDT · 비트코인" },
-      { value: "ETHUSDT", label: "ETHUSDT · 이더리움" },
+      { value: "BTCUSDT", label: "비트코인", market: "crypto", asset_class: "crypto", daily_only: false },
+      { value: "ETHUSDT", label: "이더리움", market: "crypto", asset_class: "crypto", daily_only: false },
+      { value: "KOSPI", label: "코스피", market: "kr_equity", asset_class: "index", daily_only: true },
+      { value: "005930", label: "삼성전자", market: "kr_equity", asset_class: "equity", daily_only: true },
+      { value: "NDX", label: "나스닥 100 지수", market: "us_equity", asset_class: "index", daily_only: true },
+      { value: "QQQ", label: "나스닥 100 ETF (QQQ)", market: "us_equity", asset_class: "etf", daily_only: true },
     ],
     timeframe: "1h",
     timeframe_label: "1시간 흐름",
@@ -393,40 +401,295 @@ function makeSituationFixture(calm = false): SituationRoomPayload {
 
 describe("White House Situation Room 4-Screen Suite", () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ settingsOpen: false });
+    useWorkspaceStore.setState({ settingsOpen: false, activeTask: null, refreshTask: null });
+    useWorkspaceStore.getState().clearBanner();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders ExecutiveBriefPage with VIP 3-line summary, Desk 5/6, and zero live order buttons", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () => JSON.stringify(makeSituationFixture(false)),
-      }),
+      vi.fn(async (url: string) => responseFor(url.endsWith("/themes/summary") ? themeSummary : makeSituationFixture(false))),
     );
 
     wrap(<ExecutiveBriefPage />);
-    expect(await screen.findByText(/4단계 · 우호적 흐름/)).toBeInTheDocument();
-    expect(screen.getByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
+    expect(await screen.findByRole("heading", { name: "시장 경계 태세" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: /반도체.*2\.50%p/ })).toHaveAttribute("href", "/themes?theme=semi");
+    const overview = screen.getByRole("region", { name: "지금 상황" });
+    expect(overview).toHaveTextContent("4단계 · 우호적 흐름");
+    expect(overview).toHaveTextContent(makeSituationFixture(false).brief.vip_summary.directive);
+    expect(screen.queryByText("지금 할 일 없어요.")).not.toBeInTheDocument();
+    expect(screen.getByText("자동매매 미연결")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: /4단계 · 우호적 흐름/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("왜 이렇게 판단했나요?"));
+    expect(await screen.findByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
     expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
     expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
-    expect(screen.getByTestId("data-freshness-badge")).toHaveTextContent("실시간 양호");
-    expect(screen.getByTestId("theater-session-badge")).toHaveTextContent("코인 전구 · 24시간 가동");
-    expect(screen.getByTestId("theater-status-strip")).toHaveTextContent("코인 전구");
-    expect(screen.getByTestId("event-standby-strip")).toHaveTextContent("이벤트 대기");
+    const dossier = screen.getByRole("region", { name: "VIP 일일 종합 결재판" });
+    expect(dossier.querySelector(".pdb-submeta .pill")).toBeNull();
+    expect(dossier).not.toHaveTextContent("코인 전구 · 24시간 가동");
     expect(screen.getByTestId("vip-agenda-cards")).toHaveTextContent("크로스마켓 · ⑬");
     expect(screen.getByTestId("invalidation-watch-badge")).toHaveTextContent("폐기선 접근 주의");
     expect(screen.getByTestId("timeframe-consensus")).toHaveTextContent("3개 상승 합의");
-    expect(screen.getByTestId("source-status-strip")).toHaveTextContent("Bybit 현물 시세");
+    expect(screen.queryByTestId("source-status-strip")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("toggle-evidence-btn"));
     expect(screen.getByTestId("evidence-trace-list")).toHaveTextContent("상승 정배열 순항");
 
     expect(screen.queryByRole("button", { name: /실거래|실주문|매수 주문|매도 주문/ })).toBeNull();
+  });
+
+  it("distinguishes a delayed daily quote from its reception time and example automation", async () => {
+    const fixture = makeSituationFixture();
+    fixture.symbol = "KOSPI";
+    fixture.symbol_label = "코스피";
+    fixture.theater = "kr_equity";
+    fixture.timeframe = "1d";
+    fixture.timeframe_label = "일간 흐름";
+    fixture.instrument = {
+      symbol: "KOSPI", display_name_ko: "코스피", asset_class: "index", asset_class_label: "지수",
+      theater: "kr_equity", theater_label: "한국 주식 전구", venue: "krx", currency: "PTS",
+      calendar_code: "KR_EQUITY", tick_size: "0.01", lot_size: "1",
+    };
+    const bar = fixture.chart_series.candles[0];
+    fixture.chart_series.candles = [
+      { ...bar, timestamp_ms: Date.parse("2026-11-25"), open: 5120, high: 5250, low: 5090, close: 5221.17 },
+      { ...bar, timestamp_ms: Date.parse("2026-11-26"), open: 5240, high: 5300, low: 5210, close: 5284.58 },
+    ];
+    fixture.brief.desk1_technical.support_price = 5100;
+    fixture.brief.desk1_technical.resistance_price = 5300;
+    fixture.brief.desk6_red_team.invalidation_price = 5300;
+    fixture.data_origin = "DELAYED";
+    fixture.is_delayed = true;
+    fixture.brief.posture_level = 2;
+    fixture.brief.posture_label = "2단계 · 경계 강화 (하방·변동성 주의)";
+    fixture.brief.vip_summary.directive = "지수 회복과 거래량 안정 여부를 확인해 주세요.";
+    fixture.source_statuses = [{
+      name: "Yahoo Finance 일간 시세", kind: "market", status: "delayed", item_count: 2,
+      last_ok_at: "04:00 UTC", received_at_utc: "2026-11-27T04:00:00+00:00", message: "무료 일봉으로 수신했어요.",
+    }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(fixture) }));
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByRole("heading", { name: "코스피" })).toBeVisible();
+    expect(screen.getByText("5,284.58p")).toBeVisible();
+    expect(screen.getByText("(지연)")).toBeVisible();
+    expect(screen.getByText("+1.21%")).toBeVisible();
+    expect(screen.getByText(fixture.brief.posture_label)).toBeVisible();
+    expect(screen.getByText(fixture.brief.vip_summary.directive)).toBeVisible();
+    expect(screen.queryByText("지연 시세를 보고 있어요.")).not.toBeInTheDocument();
+    expect(screen.getByText("자동매매 미연결")).toBeVisible();
+    expect(screen.getByText("마지막 시세 수신")).toBeVisible();
+    expect(screen.getByText("마지막 일간 시세")).toBeVisible();
+    expect(screen.getByText("2026년 11월 26일")).toHaveAttribute("datetime", "2026-11-26T00:00:00.000Z");
+    expect(screen.getByText(/11월 27일.*13:00 한국 시간/)).toHaveAttribute("datetime", "2026-11-27T04:00:00.000Z");
+    fireEvent.click(screen.getByText("시세 상태 보기"));
+    expect(screen.getByText(/Yahoo Finance 일간 시세/)).toBeVisible();
+    expect(screen.getByText("장중 움직임은 일간 시세에 바로 반영되지 않아요.")).toBeVisible();
+    fireEvent.click(screen.getByText("왜 이렇게 판단했나요?"));
+    const map = await screen.findByRole("region", { name: "가격 흐름과 대응 시나리오" });
+    expect(screen.getByRole("img", { name: /가격 캔들: 마지막 가격 5,284.58p.*강조 구간: 지지선과 저항선 사이/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /횡보 30%/, pressed: true })).toBeVisible();
+    expect(map).toHaveTextContent(fixture.brief.scenarios[1].trigger_condition);
+    fireEvent.click(screen.getByRole("button", { name: /상승 54%/, pressed: false }));
+    expect(screen.getByRole("img", { name: /강조 구간: 저항선 위 돌파/ })).toBeVisible();
+    expect(map).toHaveTextContent(fixture.brief.scenarios[0].trigger_condition);
+    fireEvent.click(screen.getByRole("button", { name: /하락 16%/, pressed: false }));
+    expect(screen.getByRole("img", { name: /강조 구간: 지지선 아래 이탈/ })).toBeVisible();
+    expect(map).toHaveTextContent(fixture.brief.scenarios[2].trigger_condition);
+    fireEvent.click(screen.getByText("모의 자동매매 화면 예시"));
+    expect(screen.getByText(/현재 상태가 아니며/)).toBeVisible();
+    expect(screen.getByText("주문 중단 예시")).toBeVisible();
+  });
+
+  it("uses stale-quote guidance even when the market rose, without claiming an order pause", async () => {
+    const fixture = makeSituationFixture();
+    fixture.brief.freshness!.level = "stale";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(fixture) }));
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByText("마지막으로 확인한 시세가 오래됐어요.")).toBeVisible();
+    expect(screen.getByText("이전 시세 기준이에요. 판단하기 전에 새 자료를 받아 주세요.")).toBeVisible();
+    expect(screen.getByText("$88,420.50")).toBeVisible();
+    expect(screen.queryByText("(지연)")).not.toBeInTheDocument();
+  });
+
+  it("does not treat retained quotes as normal after a failed market refresh", async () => {
+    const fixture = makeSituationFixture();
+    fixture.source_statuses![0].status = "refresh_failed";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(fixture) }));
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByText("새 시세를 받지 못했어요. 이전 시세를 표시해요.")).toBeVisible();
+    expect(screen.getByText("$88,420.50")).toBeVisible();
+    expect(screen.getByText("확인할 수 없어요.")).toBeVisible();
+  });
+
+  it("never presents an example candle as the current market price", async () => {
+    const fixture = makeSituationFixture();
+    fixture.data_origin = "SEED";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(fixture) }));
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByText("아직 실제 시세가 없어요.")).toBeVisible();
+    const overview = screen.getByRole("region", { name: "지금 상황" });
+    expect(overview).toHaveTextContent("판단 보류");
+    expect(overview).not.toHaveTextContent(fixture.brief.vip_summary.directive);
+    expect(screen.queryByText("$88,420.50")).not.toBeInTheDocument();
+    expect(screen.queryByText("(지연)")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("왜 이렇게 판단했나요?"));
+    const map = await screen.findByRole("region", { name: "가격 흐름과 대응 시나리오" });
+    expect(map).toHaveTextContent("실제 시세를 받으면 차트와 대응 시나리오를 보여드려요.");
+    expect(screen.queryByRole("img", { name: /가격 캔들/ })).not.toBeInTheDocument();
+  });
+
+  it("shows an unknown state on load failure and retries the existing request", async () => {
+    let attempts = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/themes/summary")) return responseFor(themeSummary);
+      if (++attempts === 1) throw new Error("offline");
+      return responseFor(makeSituationFixture());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<ExecutiveBriefPage />);
+    expect(await screen.findByRole("heading", { name: "관제 자료를 불러오지 못했어요." })).toBeVisible();
+    expect(screen.queryByText("시세 정상")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByText("$88,420.50")).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/api/situation"))).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/themes/summary"))).toHaveLength(1);
+  });
+
+  it("switches again while the previous market fetch is pending and ignores its late result", async () => {
+    vi.stubGlobal("WebSocket", class { close() {} });
+    const initial = makeSituationFixture();
+    const response = (data: unknown) => ({ ok: true, text: async () => JSON.stringify(data) });
+    let finishMarket!: () => void;
+    const market = new Promise<void>((resolve) => { finishMarket = resolve; });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/settings")) return response(useWorkspaceStore.getState().settings);
+      if (url.endsWith("/context/market")) {
+        await market;
+        return response({});
+      }
+      if (url.endsWith("/context")) {
+        const context = JSON.parse(String(init?.body));
+        return response({ ...initial, ...context, market_update_needed: context.symbol === "ETHUSDT" });
+      }
+      return response(initial);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = wrap(<Layout />);
+    const dialog = container.querySelector("dialog")!;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const trigger = await screen.findByRole("button", { name: "관제 종목 비트코인" });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "미국 시장" }));
+    expect(screen.getByRole("region", { name: "주요 지수" })).toHaveTextContent("나스닥 100 지수");
+    expect(screen.getByRole("region", { name: "ETF" })).toHaveTextContent("나스닥 100 ETF");
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/context"))).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "코인" }));
+    fireEvent.click(screen.getByRole("button", { name: "이더리움 ETHUSDT" }));
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent("이더리움");
+      expect(trigger).toHaveAttribute("aria-disabled", "false");
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/context/market"))).toHaveLength(1);
+    });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "비트코인 BTCUSDT" }));
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent("비트코인");
+      expect(trigger).toHaveAttribute("aria-disabled", "false");
+    });
+    await act(async () => { finishMarket(); });
+    expect(trigger).toHaveTextContent("비트코인");
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/context/market"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/api/situation"))).toHaveLength(1);
+  });
+
+  it("continues refreshing under the closed status panel and reopens the result without another request", async () => {
+    const task: TaskRecord = {
+      task_id: "refresh-1", label: "새 자료 받기", kind: "situation_refresh", status: "running",
+      percent: 33, message: "", error: null, result: null, created_at: "2026-12-02T00:00:00Z",
+    };
+    let finished = false;
+    const fetchMock = vi.fn(async (url: string) => {
+      const data = url.endsWith("/settings") ? useWorkspaceStore.getState().settings
+        : url.endsWith("/refresh") ? { task }
+        : url.endsWith("/tasks/refresh-1") ? (finished ? { ...task, status: "succeeded", percent: 100, result: { feed_warnings: [] } } : task)
+        : makeSituationFixture();
+      return { ok: true, text: async () => JSON.stringify(data) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("WebSocket", class { close() {} });
+
+    const { container } = wrap(<Layout />);
+    fireEvent.click(screen.getByRole("button", { name: "새 자료 받기" }));
+    expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "33");
+    expect(container.querySelector(".main-pane .status-banner")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "자료 받기 상태" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "진행 상태 보기" })).toHaveFocus();
+
+    finished = true;
+    await waitFor(() => expect(useWorkspaceStore.getState().refreshTask?.status).toBe("succeeded"));
+    expect(screen.queryByRole("region", { name: "자료 받기 상태" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "진행 상태 보기" }));
+    expect(screen.getByText("새 자료를 반영했어요.")).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/refresh"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/cancel"))).toBe(false);
+  });
+
+  it("puts a refresh request failure in the popup rather than the workspace banner", async () => {
+    vi.stubGlobal("WebSocket", class { close() {} });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/refresh")) throw new Error("offline");
+      const data = url.endsWith("/settings") ? useWorkspaceStore.getState().settings : makeSituationFixture();
+      return { ok: true, text: async () => JSON.stringify(data) };
+    }));
+
+    const { container } = wrap(<Layout />);
+    fireEvent.click(screen.getByRole("button", { name: "새 자료 받기" }));
+    expect(await screen.findByText("자료 받기를 시작하지 못했어요.")).toBeVisible();
+    expect(container.querySelector(".main-pane .status-banner")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "새 자료 받기" })).toBeEnabled();
+  });
+
+  it("lists connection targets and checks only the configured source on demand", async () => {
+    const situation = makeSituationFixture();
+    const common = { group: "market", role: "공개 시세", module: "adapters/exchanges/bybit.py" };
+    const sources = [
+      { ...common, id: "bybit", name: "Bybit", target: "https://api.bybit.com/v5/market/kline", setting: "", configured: true },
+      { ...common, id: "ecos", group: "intel", name: "한국은행 ECOS", target: "https://ecos.bok.or.kr/api/StatisticSearch/{키 비공개}/…", setting: "ECOS_API_KEY", configured: false },
+    ];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const data = url.endsWith("/check")
+        ? { status: "denied", message: "조회 요청이 거절됐어요.", checked_at: "2026-12-02T01:00:00Z", elapsed_ms: 140 }
+        : url.endsWith("/connections") ? { sources, ai: situation.ai_stats } : situation;
+      if (url.endsWith("/check")) expect(JSON.parse(String(init?.body))).toEqual({ source: "bybit" });
+      return { ok: true, text: async () => JSON.stringify(data) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(<ConnectionSettingsPage />);
+    expect(await screen.findByText("https://api.bybit.com/v5/market/kline")).toBeVisible();
+    const status = await screen.findByRole("region", { name: "외부 연결 상태" });
+    expect(status).toHaveTextContent("Bybit 현물 시세");
+    expect(status).toHaveTextContent("2/50회");
+    expect(screen.getByRole("button", { name: "한국은행 ECOS 연결 확인" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "사용 중인 엔진과 모듈" })).toBeVisible();
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/check"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "설정된 연결 모두 확인" }));
+    expect(await screen.findByText("접근 거절")).toBeVisible();
+    expect(screen.getByText("조회 요청이 거절됐어요.")).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/check"))).toHaveLength(1);
   });
 
   it("renders ChartSurveillancePage calm state when no anomalies exist", async () => {
@@ -481,10 +744,12 @@ describe("White House Situation Room 4-Screen Suite", () => {
   it("renders ScenarioCommandPage 3 scenarios, validates 100% weight sum, and opens SettingsModal", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
+      vi.fn(async (url: string) => ({
         ok: true,
-        text: async () => JSON.stringify(makeSituationFixture(false)),
-      }),
+        text: async () => JSON.stringify(url === "/api/situation/desk/exercises"
+          ? { presets: [{ id: "rates_up", title: "미국 기준금리 0.5%p 인상" }], items: [] }
+          : makeSituationFixture(false)),
+      })),
     );
 
     wrap(<ScenarioCommandPage />);
@@ -499,194 +764,10 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/합이 정확히 100%/);
 
     useWorkspaceStore.setState({ settingsOpen: true });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <SettingsModal />
-      </QueryClientProvider>,
-    );
+    wrap(<SettingsModal />);
     await waitFor(() => {
       expect(screen.getByRole("dialog", { name: "화면 · 접근성 설정" })).toBeInTheDocument();
     });
-  });
-
-  it("renders InspectoratePage summary and triggers forecast lock mutation", async () => {
-    const fixture = makeSituationFixture(false);
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        text: async () => JSON.stringify(fixture),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        text: async () => JSON.stringify(fixture),
-      });
-    vi.stubGlobal("fetch", fetchMock);
-
-    wrap(<InspectoratePage />);
-    expect(await screen.findByTestId("inspectorate-summary-grid")).toBeInTheDocument();
-    const lockBtn = screen.getByTestId("lock-forecast-btn");
-    expect(lockBtn).toHaveTextContent(/현재 3대 시나리오 원장 기록/);
-
-    fireEvent.click(lockBtn);
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  it("renders Phase 15 KR pre-open brief, cross-checks 7-12, and disclosures on ExecutiveBriefPage", async () => {
-    const fixture = makeSituationFixture(false);
-    fixture.kr_preopen_brief = {
-      headline: "미국 밤장 강세(+1.10%) · 한국 반도체·대형주 우호적 개장 기대",
-      us_session_summary: "미 기술주(QQQ) +1.10% 마감 · 원/달러 1,398.0원(-0.10%) · 금리/달러 중립",
-      kr_outlook_tone: "bull",
-      key_watchpoints: ["장 시작 30분 외국인 순매수 방향 확인"],
-      generated_at_utc: "2026-12-01T00:00:00+00:00",
-    };
-    fixture.kr_supply = {
-      symbol: "005930",
-      regime: "twin_buy",
-      regime_label: "외국인 · 기관 쌍끌이 매수",
-      severity: "주의",
-      score: 32,
-      fx_foreign_outflow_alert: false,
-      summary_line: "동반 순매수",
-      foreign_net_krw_100m: 420,
-      institution_net_krw_100m: 260,
-      retail_net_krw_100m: -610,
-      short_ratio_pct: 3.1,
-      credit_balance_change_pct: 0.2,
-      usdkrw_change_pct: -0.1,
-      is_example: true,
-    };
-    fixture.cross_checks_7_12 = [
-      {
-        code: "⑫",
-        key: "dilution_shock",
-        title: "희석 공시 충격",
-        triggered: true,
-        tone: "bear",
-        detail: "전환사채 발행 확인",
-      },
-    ];
-    fixture.disclosures = [
-      {
-        disclosure_id: "d1",
-        symbol: "005930",
-        company_name: "삼성전자",
-        source: "dart",
-        source_label: "금융감독원 DART",
-        form_type: "주요사항",
-        title: "전환사채 발행 결정",
-        summary: "희석",
-        published_at_utc: "2026-12-01T00:00:00+00:00",
-        available_at_utc: "2026-12-01T00:00:00+00:00",
-        trust_tier: "tier1_official",
-        trust_tier_label: "1급 공식 확인",
-        category: "dilution",
-        category_label: "희석 공시 (유상증자·CB/BW)",
-        direction: "bearish",
-        impact_score: 84,
-        is_dilution: true,
-        is_insider_sell: false,
-        url: "",
-        is_example: true,
-      },
-    ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () => JSON.stringify(fixture),
-      }),
-    );
-
-    wrap(<ExecutiveBriefPage />);
-    const panel = await screen.findByTestId("phase15-kr-disclosure-panel");
-    expect(panel).toHaveTextContent(/미국 밤장 → 한국 개장 전 브리핑/);
-    expect(panel).toHaveTextContent(/⑫ 희석 공시 충격 · 경보/);
-    expect(panel).toHaveTextContent(/금융감독원 DART/);
-  });
-
-  it("renders Phase 16 War Game & Staff Debate on ScenarioCommandPage", async () => {
-    const fixture = makeSituationFixture(false);
-    fixture.last_war_game = {
-      scenario_prompt: "FOMC가 기준금리를 0.5%p 올리면?",
-      is_simulation: true,
-      isolation_notice: "가정 시뮬레이션 결과 — 실제 일일 브리핑 및 감찰관실 원장과 완전히 분리되어 있습니다.",
-      baseline_posture_level: 3,
-      simulated_posture_level: 2,
-      simulated_posture_label: "2단계 · 경계 강화 (가정 스트레스)",
-      simulated_up_pct: 22,
-      simulated_flat_pct: 28,
-      simulated_down_pct: 50,
-      desk_impacts: ["제3본부(정책): 매파적 긴축 충격"],
-      recommended_contingency: "경계 강화",
-    };
-    fixture.last_debate = {
-      symbol: "BTCUSDT",
-      generated_at_utc: "2026-12-01T00:00:00+00:00",
-      mode: "rule",
-      turns: [
-        { round_no: 1, speaker: "강세 참모", stance: "bull", argument: "추세 지지" },
-        { round_no: 1, speaker: "레드팀", stance: "redteam", argument: "선반영 경계" },
-      ],
-      winner_stance: "balanced",
-      verdict_headline: "비서실장 판결: 조건부 관망",
-      action_guideline: "지지선 확인",
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        text: async () => JSON.stringify(fixture),
-      }),
-    );
-
-    wrap(<ScenarioCommandPage />);
-    expect(await screen.findByTestId("wargame-result")).toHaveTextContent(/가정 시뮬레이션 결과/);
-    expect(screen.getByTestId("debate-transcript")).toHaveTextContent(/비서실장 판결: 조건부 관망/);
-  });
-
-  it("renders Top-Down 4-market overview cards and drills down into child KR stocks", async () => {
-    const fixture = makeSituationFixture(false);
-    fixture.market_overviews = [
-      {
-        theater: "kr_equity",
-        title: "한국 증시 (코스피)",
-        benchmark_symbol: "069500",
-        benchmark_label: "KODEX 200",
-        benchmark_price: 34200,
-        benchmark_currency: "KRW",
-        benchmark_change_pct: 1.2,
-        tone: "bull",
-        session_label: "정규장 개장",
-        is_trading_active: true,
-        active: true,
-        summary_line: "외국인 · 기관 쌍끌이 매수",
-        symbols: [
-          { symbol: "069500", label: "KODEX 200", price: 34200, currency: "KRW", change_pct: 1.2, active: true },
-          { symbol: "005930", label: "삼성전자", price: 58400, currency: "KRW", change_pct: 1.8, active: false },
-          { symbol: "000660", label: "SK하이닉스", price: 189500, currency: "KRW", change_pct: 2.5, active: false },
-        ],
-      },
-    ];
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify(fixture) })
-      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify(fixture) });
-    vi.stubGlobal("fetch", fetchMock);
-
-    wrap(<ExecutiveBriefPage />);
-    expect(await screen.findByTestId("market-overview-grid")).toHaveTextContent(/한국 증시 \(코스피\)/);
-    const drill = screen.getByTestId("market-drilldown-bar");
-    expect(drill).toHaveTextContent(/삼성전자/);
-    expect(drill).toHaveTextContent(/SK하이닉스/);
-
-    fireEvent.click(screen.getByRole("button", { name: /삼성전자/ }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
+    expect(screen.getByRole("link", { name: "API 연결 설정 열기" })).toHaveAttribute("href", "/settings/connections");
   });
 });

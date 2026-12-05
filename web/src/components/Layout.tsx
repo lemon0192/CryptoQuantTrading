@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Award,
   Compass,
   FileCheck2,
   Landmark,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
@@ -15,15 +16,18 @@ import {
 } from "lucide-react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import type { SituationRoomPayload } from "../api/types";
 import { useTaskRunner } from "../api/ws";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
+import { MarketPicker } from "./MarketPicker";
+import { REFRESH_PANEL_ID, RefreshStatusPanel, type RefreshRequest } from "./RefreshStatusPanel";
 import { SettingsModal } from "./SettingsModal";
 
 export const SITUATION_ROOMS = [
   {
     path: "/",
-    title: "집무실 브리핑 보드",
-    desc: "VIP 일일 종합 결재판",
+    title: "지금 상황",
+    desc: "운영 상태와 내가 할 일",
     shortcut: "Ctrl+1",
     Icon: FileCheck2,
     end: true,
@@ -60,6 +64,14 @@ export const SITUATION_ROOMS = [
     Icon: Award,
     end: false,
   },
+  {
+    path: "/settings/connections",
+    title: "API 연결 설정",
+    desc: "외부 연결과 사용 엔진",
+    shortcut: "Ctrl+6",
+    Icon: Network,
+    end: false,
+  },
 ] as const;
 
 export function Layout() {
@@ -72,18 +84,57 @@ export function Layout() {
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const activeTask = useWorkspaceStore((s) => s.activeTask);
+  const refreshTask = useWorkspaceStore((s) => s.refreshTask);
   const banner = useWorkspaceStore((s) => s.banner);
   const clearBanner = useWorkspaceStore((s) => s.clearBanner);
+  const setBanner = useWorkspaceStore((s) => s.setBanner);
+  const [refreshOpen, setRefreshOpen] = useState(false);
+  const [refreshRequest, setRefreshRequest] = useState<RefreshRequest>(null);
+  const refreshStatusButton = useRef<HTMLButtonElement>(null);
+  const closeRefresh = useCallback(() => {
+    setRefreshOpen(false);
+    refreshStatusButton.current?.focus({ preventScroll: true });
+  }, []);
+  const refreshRunning = refreshRequest === "starting" || refreshTask?.status === "running";
+
+  function startRefresh() {
+    setRefreshOpen(true);
+    setRefreshRequest("starting");
+    let accepted = false;
+    void runTask(async () => {
+      const result = await api.refreshSituation();
+      accepted = true;
+      setRefreshRequest(null);
+      return result;
+    }, () => setRefreshRequest(accepted ? "tracking-failed" : "start-failed"));
+  }
+
+  function retryRefreshStatus() {
+    if (!refreshTask || refreshTask.status !== "running") return;
+    setRefreshRequest(null);
+    void runTask(async () => ({ task: refreshTask }), () => setRefreshRequest("tracking-failed"));
+  }
 
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const situationQuery = useQuery({ queryKey: ["situation"], queryFn: api.getSituation });
 
   const contextMutation = useMutation({
+    onMutate: () => queryClient.cancelQueries({ queryKey: ["situation"], exact: true }),
     mutationFn: ({ symbol, timeframe }: { symbol: string; timeframe: string }) =>
       api.setSituationContext(symbol, timeframe),
-    onSuccess: (updated) => {
+    onSuccess: async ({ market_update_needed, ...updated }) => {
+      await queryClient.cancelQueries({ queryKey: ["situation"], exact: true });
       queryClient.setQueryData(["situation"], updated);
+      if (!market_update_needed) return;
+      const { symbol, timeframe } = updated;
+      void api.refreshContextMarket(symbol, timeframe).then(() => {
+        const current = queryClient.getQueryData<SituationRoomPayload>(["situation"]);
+        if (current?.symbol === symbol && current.timeframe === timeframe) {
+          return queryClient.invalidateQueries({ queryKey: ["situation"], exact: true });
+        }
+      }).catch(() => { /* Keep the displayed data and its source if the request cannot be sent. */ });
     },
+    onError: () => setBanner({ kind: "error", message: "관제 종목이나 시간 단위를 바꾸지 못했어요.", detail: "다시 선택해 주세요." }),
   });
 
   useEffect(() => {
@@ -101,7 +152,7 @@ export function Layout() {
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key >= "1" && ev.key <= "5") {
+      if ((ev.ctrlKey || ev.metaKey) && /^[1-6]$/.test(ev.key)) {
         const idx = Number(ev.key) - 1;
         const room = SITUATION_ROOMS[idx];
         if (room) {
@@ -142,6 +193,8 @@ export function Layout() {
       if (ev.key === "Escape") {
         if (settingsOpen) {
           setSettingsOpen(false);
+        } else if (refreshOpen) {
+          closeRefresh();
         } else if (activeTask) {
           void cancelActive(activeTask.task_id);
         } else if (banner.kind !== "ready") {
@@ -156,7 +209,9 @@ export function Layout() {
     banner.kind,
     cancelActive,
     clearBanner,
+    closeRefresh,
     navigate,
+    refreshOpen,
     setSettings,
     setSettingsOpen,
     settings.font_scale,
@@ -177,11 +232,7 @@ export function Layout() {
   const sit = situationQuery.data;
   const currentSymbol = sit?.symbol ?? "BTCUSDT";
   const currentTimeframe = sit?.timeframe ?? "1h";
-  const symbols = sit?.supported_symbols ?? [
-    { value: "BTCUSDT", label: "BTCUSDT · 비트코인" },
-    { value: "ETHUSDT", label: "ETHUSDT · 이더리움" },
-    { value: "SOLUSDT", label: "SOLUSDT · 솔라나" },
-  ];
+  const symbols = sit?.supported_symbols ?? [];
   const timeframes = sit?.supported_timeframes ?? [
     { value: "15m", label: "15분 흐름" },
     { value: "1h", label: "1시간 흐름" },
@@ -200,6 +251,7 @@ export function Layout() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">본문 바로가기</a>
       <header className="sim-topbar">
         <div className="topbar-brand-group">
           <NavLink to="/" className="brand-mark">
@@ -217,24 +269,11 @@ export function Layout() {
         </div>
 
         <div className="command-context-bar">
-          <div className="command-select-group">
-            <label htmlFor="global-symbol-select">관제 종목</label>
-            <select
-              id="global-symbol-select"
-              className="select"
-              value={currentSymbol}
-              disabled={contextMutation.isPending}
-              onChange={(e) =>
-                contextMutation.mutate({ symbol: e.target.value, timeframe: currentTimeframe })
-              }
-            >
-              {symbols.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MarketPicker symbols={symbols} selected={contextMutation.isPending ? contextMutation.variables.symbol : currentSymbol}
+            busy={contextMutation.isPending} onSelect={(symbol) => contextMutation.mutate({
+              symbol: symbol.value,
+              timeframe: symbol.daily_only ? "1d" : currentTimeframe,
+            })} />
 
           <div className="command-select-group">
             <label htmlFor="global-timeframe-select">시간 단위</label>
@@ -242,28 +281,29 @@ export function Layout() {
               id="global-timeframe-select"
               className="select"
               value={currentTimeframe}
-              disabled={contextMutation.isPending}
+              disabled={contextMutation.isPending || timeframes.length === 1}
               onChange={(e) =>
                 contextMutation.mutate({ symbol: currentSymbol, timeframe: e.target.value })
               }
             >
               {timeframes.map((tf) => (
                 <option key={tf.value} value={tf.value}>
-                  {tf.label}
+                  {timeframes.length === 1 ? "일간만 제공" : tf.label}
                 </option>
               ))}
             </select>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={activeTask !== null}
-            onClick={() => void runTask(() => api.refreshSituation())}
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-            <span>{activeTask ? "상황 갱신 중..." : "일제 상황 갱신"}</span>
-          </button>
+          <div className="refresh-controls">
+            <button type="button" className="btn btn-primary" disabled={contextMutation.isPending || refreshRunning || activeTask !== null} onClick={startRefresh}>
+              <RefreshCw size={15} aria-hidden="true" />
+              <span>새 자료 받기</span>
+            </button>
+            <button ref={refreshStatusButton} type="button" className="btn refresh-reopen" disabled={!refreshTask && !refreshRequest} aria-expanded={refreshOpen} aria-controls={refreshOpen ? REFRESH_PANEL_ID : undefined} onClick={() => refreshOpen ? closeRefresh() : setRefreshOpen(true)}>
+              진행 상태 보기
+            </button>
+            {refreshOpen && <RefreshStatusPanel task={refreshTask} request={refreshRequest} onClose={closeRefresh} onCancel={cancelActive} onRetryStatus={retryRefreshStatus} />}
+          </div>
 
           <button
             type="button"
@@ -306,8 +346,9 @@ export function Layout() {
               <NavLink
                 key={room.path}
                 to={room.path}
-                end={room.end}
-                className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+                 end={room.end}
+                 className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+                 aria-label={settings.sidebar_collapsed ? room.title : undefined}
                 title={`${room.title} — ${room.desc} (${room.shortcut})`}
               >
                 <Icon
@@ -331,7 +372,7 @@ export function Layout() {
           })}
         </nav>
 
-        <main className="main-pane">
+        <main className="main-pane" id="main-content" tabIndex={-1}>
           {(activeTask !== null || banner.kind !== "ready") && (
             <div
               className={`status-banner ${activeTask ? "loading" : banner.kind}`}

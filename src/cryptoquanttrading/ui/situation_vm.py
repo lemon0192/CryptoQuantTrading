@@ -2,57 +2,44 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 import uuid
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
-from cryptoquanttrading.adapters.disclosures import (
-    build_seed_disclosures,
-    fetch_dart_disclosures,
-)
-from cryptoquanttrading.adapters.kr_market_sources import (
-    KrEquityUnifiedSource,
-    build_seed_kr_investor_flow,
+from cryptoquanttrading.adapters.exchanges.public_klines import (
+    fetch_public_spot_candles_with_status,
+    fetch_spot_maturity_candles,
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
 from cryptoquanttrading.adapters.us_macro_sources import (
+    YAHOO_DAILY_EQUITY_SYMBOLS,
     MacroSeriesUnifiedSource,
     UsEquityUnifiedSource,
+    fetch_equity_session_bars,
     fetch_upbit_btc_krw_price,
+    fetch_yahoo_daily_equity,
 )
 from cryptoquanttrading.core.markets.events import evaluate_event_standby
 from cryptoquanttrading.core.markets.sessions import evaluate_market_session
-from cryptoquanttrading.core.research.command_ops import (
-    HoldingPosition,
-    StaffDebateTranscript,
-    WarGameResult,
-    build_periodic_report,
-    due_periodic_slots,
-    evaluate_holdings_exposure,
-    simulate_war_game,
-)
 from cryptoquanttrading.core.research.cross_market import build_cross_market_report
-from cryptoquanttrading.core.research.disclosures import (
-    DisclosureRecord,
-    KrInvestorFlowSnapshot,
-    analyze_kr_supply_demand,
-    build_us_to_kr_preopen_brief,
-    disclosure_to_intel_item,
-    evaluate_cross_checks_7_to_12,
-)
 from cryptoquanttrading.core.research.evidence import LedgerClaimCategory
 from cryptoquanttrading.core.research.inspectorate import (
     VipApprovalEntry,
     build_immutable_forecast_record,
     build_monthly_inspectorate_report,
+    equity_outcome_session,
     grade_due_forecast,
 )
 from cryptoquanttrading.core.research.macro import MacroDirection, MacroDomain, MacroIntelItem
+from cryptoquanttrading.core.research.market_exercises import run_exercise
 from cryptoquanttrading.core.research.situation_room import (
     BriefingWeights,
     ImpactDirection,
@@ -73,28 +60,27 @@ from cryptoquanttrading.domain.instruments import (
     get_instrument_spec,
 )
 from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
-from cryptoquanttrading.errors import ValidationError
+from cryptoquanttrading.errors import DataSourceError, ValidationError
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from cryptoquanttrading.storage.situation_store import SituationRoomStore
 from cryptoquanttrading.storage.snapshots import load_snapshot_candles
+from cryptoquanttrading.ui.korea_desk import KoreaOpeningDesk
 
-SUPPORTED_SYMBOLS: tuple[dict[str, str], ...] = (
-    {"value": "BTCUSDT", "label": "BTCUSDT · 비트코인"},
-    {"value": "ETHUSDT", "label": "ETHUSDT · 이더리움"},
-    {"value": "SOLUSDT", "label": "SOLUSDT · 솔라나"},
-    {"value": "SPY", "label": "[미국] SPY · S&P 500 ETF"},
-    {"value": "QQQ", "label": "[미국] QQQ · 나스닥 100 ETF"},
-    {"value": "SOXX", "label": "[미국] SOXX · 반도체 ETF"},
-    {"value": "IBIT", "label": "[미국] IBIT · BTC 현물 ETF"},
-    {"value": "DXY", "label": "[거시] DXY · 달러 인덱스"},
-    {"value": "US10Y", "label": "[거시] US10Y · 미 10년물 금리"},
-    {"value": "US2Y", "label": "[거시] US2Y · 미 2년물 금리"},
-    {"value": "VIX", "label": "[거시] VIX · 변동성 지수"},
-    {"value": "USDKRW", "label": "[거시] USDKRW · 원/달러 환율"},
-    {"value": "005930", "label": "[한국] 005930 · 삼성전자"},
-    {"value": "000660", "label": "[한국] 000660 · SK하이닉스"},
-    {"value": "069500", "label": "[한국] 069500 · KODEX 200"},
+_LOG = logging.getLogger(__name__)
+_EQUITY_THEATERS = {MarketTheater.KR_EQUITY, MarketTheater.US_EQUITY}
+
+_WATCHLIST = (
+    "KOSPI", "KOSDAQ", "005930", "000660", "IXIC", "NDX", "SPX", "QQQ", "SPY", "SOXX", "IBIT",
+    "BTCUSDT", "ETHUSDT", "SOLUSDT", "DXY", "US10Y", "US2Y", "VIX", "USDKRW",
 )
+_WATCHLIST_SPECS = {symbol: get_instrument_spec(symbol) for symbol in _WATCHLIST}
+SUPPORTED_SYMBOLS = tuple({
+    "value": spec.symbol,
+    "label": spec.display_name_ko,
+    "market": spec.theater.value,
+    "asset_class": spec.asset_class.value,
+    "daily_only": spec.theater is not MarketTheater.CRYPTO,
+} for spec in _WATCHLIST_SPECS.values())
 
 SUPPORTED_TIMEFRAMES: tuple[dict[str, str], ...] = (
     {"value": "15m", "label": "15분 흐름"},
@@ -116,16 +102,14 @@ _SYMBOL_ANCHORS: dict[str, Decimal] = {
     "US2Y": Decimal("4.18"),
     "VIX": Decimal("15.80"),
     "USDKRW": Decimal("1398.00"),
-    "005930": Decimal("58400"),
-    "000660": Decimal("189500"),
-    "069500": Decimal("34200"),
 }
 
 _ORIGIN_LABELS: dict[str, str] = {
     "LIVE": "실시간 공개 거래소 시세",
     "DELAYED": "무료 일봉 · 지연 시세",
     "SNAPSHOT": "저장된 시세 스냅샷",
-    "SEED": "내장 기준 시세 (예시 · 일제 갱신 전)",
+    "SEED": "내장 예시 시세",
+    "UNAVAILABLE": "확인 가능한 일간 시세 없음",
 }
 
 
@@ -272,6 +256,7 @@ class SituationRoomViewModel:
     ) -> None:
         self._data_dir = Path(data_dir)
         self._store = SituationRoomStore(self._data_dir)
+        self.korea_desk = KoreaOpeningDesk(self._store)
         self._ai = ai if ai is not None else SituationGatewayAI()
         self._collector = MacroFeedCollector(http_get=http_get, timeout_seconds=5.0)
         self._candle_fetcher = candle_fetcher
@@ -280,26 +265,23 @@ class SituationRoomViewModel:
         saved = self._store.load_state()
         raw_sym = str(saved["symbol"]).upper()
         self._symbol = (
-            raw_sym if raw_sym in {s["value"] for s in SUPPORTED_SYMBOLS} else "BTCUSDT"
+            raw_sym if raw_sym in _WATCHLIST_SPECS else "BTCUSDT"
         )
         raw_tf = str(saved["timeframe"])
-        self._timeframe = (
-            Timeframe(raw_tf)
-            if raw_tf in {t["value"] for t in SUPPORTED_TIMEFRAMES}
-            else Timeframe.HOUR_1
-        )
+        self._timeframe = Timeframe(raw_tf) if raw_tf in {t["value"] for t in SUPPORTED_TIMEFRAMES} else Timeframe.HOUR_1
+        if _WATCHLIST_SPECS[self._symbol].theater is not MarketTheater.CRYPTO:
+            self._timeframe = Timeframe.DAY_1
         self._weights: BriefingWeights = saved["weights"]  # type: ignore[assignment]
         self._executive_memo: str = str(saved["executive_memo"])
         self._last_refreshed_at: str = str(saved["last_refreshed_at"])
         self._feed_warnings: list[str] = []
         self._candle_cache: dict[tuple[str, str], tuple[list[Candle], str, str]] = {}
         self._btc_krw_price: Decimal | None = None
-        self._disclosures: list[DisclosureRecord] = build_seed_disclosures()
-        self._kr_flow_by_symbol: dict[str, KrInvestorFlowSnapshot] = {}
-        self._last_war_game: WarGameResult | None = None
-        self._last_debate: StaffDebateTranscript | None = None
         self._market_venue: str = str(saved.get("market_venue") or "seed")
-        self._market_fetched_at: str = self._last_refreshed_at
+        self._market_receipts: dict[tuple[str, str], datetime] = {}
+        self._market_refresh_failures: set[tuple[str, str]] = set()
+        self._market_retry_after: dict[tuple[str, str], datetime] = {}
+        self._market_updates: dict[tuple[str, str], Future[None]] = {}
         raw_statuses = saved.get("source_statuses")
         self._feed_source_statuses: list[dict[str, object]] = (
             list(raw_statuses) if isinstance(raw_statuses, list) else []
@@ -310,7 +292,6 @@ class SituationRoomViewModel:
         )
         # Auto-grade any forecasts that matured while the app was closed
         self.grade_due_forecasts()
-        self.catch_up_periodic_reports(is_catchup=True)
 
     @property
     def symbol(self) -> str:
@@ -319,6 +300,9 @@ class SituationRoomViewModel:
     @property
     def timeframe(self) -> Timeframe:
         return self._timeframe
+
+    def ai_connection_stats(self) -> dict[str, object]:
+        return self._ai.stats()
 
     def _resolve_candles(
         self,
@@ -335,19 +319,46 @@ class SituationRoomViewModel:
             try:
                 fetched = self._candle_fetcher(symbol, timeframe)
                 if fetched:
+                    self._market_receipts[cache_key] = datetime.now(tz=UTC)
+                    self._market_refresh_failures.discard(cache_key)
                     self._candle_cache[cache_key] = (fetched, "LIVE", "custom")
                     return fetched, "LIVE", "custom"
             except Exception:
                 pass
         elif try_live:
             try:
-                _tf_key, live, venue, fetched_at, origin = self._fetch_tf_candles(symbol, timeframe)
+                if get_instrument_spec(symbol).theater is MarketTheater.CRYPTO:
+                    live, venue, fetched_at = fetch_public_spot_candles_with_status(
+                        symbol, timeframe, bars=96, timeout=3.5
+                    )
+                    origin = "LIVE"
+                elif timeframe is Timeframe.DAY_1:
+                    _, live, venue, fetched_at, origin = self._fetch_tf_candles(symbol, timeframe)
+                else:
+                    return self._resolve_local_candles(symbol, timeframe)
                 if len(live) >= 10:
-                    self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
-                    self._candle_cache[cache_key] = (live, origin, venue)
-                    return live, origin, venue
+                    self._cache_market_bars(cache_key, live, venue, fetched_at, origin)
+                    return self._candle_cache[cache_key]
             except Exception:
-                pass
+                self._market_refresh_failures.add(cache_key)
+
+        return self._resolve_local_candles(symbol, timeframe)
+
+    def _resolve_local_candles(self, symbol: str, timeframe: Timeframe) -> tuple[list[Candle], str, str]:
+        cache_key = (symbol, timeframe.value)
+        if cache_key in self._candle_cache:
+            return self._candle_cache[cache_key]
+
+        if timeframe is Timeframe.DAY_1 and get_instrument_spec(symbol).theater in _EQUITY_THEATERS:
+            try:
+                saved = self._store.load_daily_quotes(symbol)
+                if saved is not None:
+                    bars, venue, received_at = saved
+                    self._market_receipts[cache_key] = received_at
+                    self._candle_cache[cache_key] = (bars, "SNAPSHOT", venue)
+                    return self._candle_cache[cache_key]
+            except (sqlite3.Error, ValueError, TypeError, ArithmeticError, ValidationError):
+                _LOG.warning("Could not load cached daily quotes for %s", symbol)
 
         # Check local snapshot catalog if available
         try:
@@ -364,25 +375,141 @@ class SituationRoomViewModel:
         except Exception:
             pass
 
+        if symbol in YAHOO_DAILY_EQUITY_SYMBOLS:
+            self._candle_cache[cache_key] = ([], "UNAVAILABLE", "unavailable")
+            return self._candle_cache[cache_key]
         seeded = build_fallback_situation_candles(symbol, timeframe)
         self._candle_cache[cache_key] = (seeded, "SEED", "seed")
         return seeded, "SEED", "seed"
 
     def set_context(self, symbol: str, timeframe_str: str) -> dict[str, object]:
         sym = symbol.strip().upper()
-        if sym not in {s["value"] for s in SUPPORTED_SYMBOLS}:
+        if sym not in _WATCHLIST_SPECS:
             raise ValidationError(f"지원하지 않는 관제 종목이에요: {symbol}")
         tf_clean = timeframe_str.strip()
         if tf_clean not in {t["value"] for t in SUPPORTED_TIMEFRAMES}:
             raise ValidationError(f"지원하지 않는 시간 단위예요: {timeframe_str}")
+        if _WATCHLIST_SPECS[sym].theater is not MarketTheater.CRYPTO:
+            tf_clean = Timeframe.DAY_1.value
 
-        self._symbol = sym
-        self._timeframe = Timeframe(tf_clean)
-        self._store.save_context(self._symbol, self._timeframe.value)
-        self._candles, self._data_origin, self._market_venue = self._resolve_candles(
-            self._symbol, self._timeframe, try_live=self._allow_live_market
-        )
-        return self.payload()
+        if (sym, tf_clean) != (self._symbol, self._timeframe.value):
+            timeframe = Timeframe(tf_clean)
+            candles = self._resolve_local_candles(sym, timeframe)
+            self._store.save_context(sym, timeframe.value)
+            self._symbol, self._timeframe = sym, timeframe
+            self._candles, self._data_origin, self._market_venue = candles
+        # Don't turn a temporary example into the baseline for incoming market data.
+        awaiting_market = self._data_origin == "SEED" and self.context_market_update_needed()
+        return self.payload(record_baseline=not awaiting_market)
+
+    def context_market_update_needed(self) -> bool:
+        return self._market_update_needed(self._symbol, self._timeframe)
+
+    def _market_update_needed(self, symbol: str, timeframe: Timeframe) -> bool:
+        theater = get_instrument_spec(symbol).theater
+        if not self._allow_live_market or (
+            theater is not MarketTheater.CRYPTO and timeframe is not Timeframe.DAY_1
+        ):
+            return False  # The public equity/macro feeds only provide daily bars.
+        key = (symbol, timeframe.value)
+        now = datetime.now(tz=UTC)
+        retry_after = self._market_retry_after.get(key)
+        if retry_after is not None and now < retry_after:
+            return False
+        received_at = self._market_receipts.get(key)
+        reuse_for = timedelta(seconds=60 if theater is MarketTheater.CRYPTO else 300)
+        return received_at is None or now - received_at >= reuse_for
+
+    def refresh_context_market(
+        self, symbol: str, timeframe: str, *, lock: AbstractContextManager[object], for_daily_chart: bool = False
+    ) -> None:
+        """Fetch just the chosen market, without holding the lock during provider I/O."""
+        key = (symbol.strip().upper(), timeframe.strip())
+        with lock:
+            if key != (self._symbol, self._timeframe.value) and not (
+                for_daily_chart and key == (self._symbol, Timeframe.DAY_1.value)
+                and get_instrument_spec(self._symbol).theater is MarketTheater.CRYPTO
+            ):
+                return
+            if not self._market_update_needed(key[0], Timeframe(key[1])):
+                return
+            pending = self._market_updates.get(key)
+            if pending is None:
+                pending = self._market_updates[key] = Future()
+                owns_fetch = True
+            else:
+                owns_fetch = False
+
+        if not owns_fetch:
+            pending.result()
+            return
+
+        started_at = datetime.now(tz=UTC)
+        try:
+            try:
+                result = self._fetch_tf_candles(key[0], Timeframe(key[1]))
+            except Exception:
+                result = None
+            with lock:
+                previous_receipt = self._market_receipts.get(key)
+                if previous_receipt is None or previous_receipt < started_at:
+                    if result is not None and len(result[1]) >= 10:
+                        _, candles, venue, received_at, origin = result
+                        self._cache_market_bars(key, candles[-96:], venue, received_at, origin)
+                    else:
+                        self._market_refresh_failures.add(key)
+                        self._market_retry_after[key] = datetime.now(tz=UTC) + timedelta(seconds=30)
+        finally:
+            with lock:
+                self._market_updates.pop(key, None)
+                pending.set_result(None)
+
+    def daily_chart_payload(self, symbol: str, *, lock: AbstractContextManager[object]) -> dict[str, object]:
+        """Read daily chart data without changing the report's selected timeframe."""
+        symbol = symbol.strip().upper()
+        with lock:
+            if symbol != self._symbol or get_instrument_spec(symbol).theater is not MarketTheater.CRYPTO:
+                return {"candles": [], "origin": "UNAVAILABLE"}
+        self.refresh_context_market(symbol, Timeframe.DAY_1.value, lock=lock, for_daily_chart=True)
+        with lock:
+            if symbol != self._symbol:
+                return {"candles": [], "origin": "UNAVAILABLE"}
+            candles, origin, _ = self._resolve_local_candles(symbol, Timeframe.DAY_1)
+            if origin in {"SEED", "UNAVAILABLE"}:
+                return {"candles": [], "origin": "UNAVAILABLE"}
+            return {"candles": self._chart_rows(candles), "origin": origin}
+
+    @staticmethod
+    def _chart_rows(candles: list[Candle], spikes: set[int] | None = None) -> list[dict[str, object]]:
+        return [
+            {
+                "timestamp_ms": int(c.open_time.timestamp() * 1000),
+                "open": float(c.open),
+                "high": float(c.high),
+                "low": float(c.low),
+                "close": float(c.close),
+                "volume": float(c.volume),
+                "bullish": c.close >= c.open,
+                "is_volume_spike": spikes is not None and int(c.open_time.timestamp() * 1000) in spikes,
+            }
+            for c in sorted(candles, key=lambda candle: candle.open_time)
+        ]
+
+    def _cache_market_bars(
+        self, key: tuple[str, str], candles: list[Candle], venue: str, received_at: datetime, origin: str
+    ) -> None:
+        entry = (candles, origin, venue)
+        self._candle_cache[key] = entry
+        self._market_receipts[key] = received_at.astimezone(UTC)
+        self._market_refresh_failures.discard(key)
+        self._market_retry_after.pop(key, None)
+        if key == (self._symbol, self._timeframe.value):
+            self._candles, self._data_origin, self._market_venue = entry
+        if origin == "DELAYED" and key[1] == Timeframe.DAY_1.value and get_instrument_spec(key[0]).theater in _EQUITY_THEATERS:
+            try:
+                self._store.save_daily_quotes(key[0], venue, received_at, candles)
+            except sqlite3.Error:
+                _LOG.warning("Could not store daily quotes for %s", key[0])
 
     def set_weights(
         self,
@@ -405,30 +532,33 @@ class SituationRoomViewModel:
     def _fetch_tf_candles(self, symbol: str, tf: Timeframe) -> tuple[str, list[Candle], str, datetime, str]:
         if self._candle_fetcher is not None:
             return tf.value, self._candle_fetcher(symbol, tf), "custom", datetime.now(tz=UTC), "LIVE"
+        if symbol in YAHOO_DAILY_EQUITY_SYMBOLS:
+            if tf is not Timeframe.DAY_1:
+                raise ValidationError("이 지수·주식은 일간 시세만 지원해요.")
+            candles = fetch_yahoo_daily_equity(symbol, as_of=datetime.now(tz=UTC))
+            if not candles:
+                raise RuntimeError("공개 일간 시세를 받지 못했어요.")
+            return tf.value, candles, "yahoo", datetime.now(tz=UTC), "DELAYED"
         inst = get_instrument_spec(symbol)
         if inst.theater is MarketTheater.US_EQUITY:
             source = UsEquityUnifiedSource()
             result = source.collect(symbol=symbol)
-            candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
+            received_at = datetime.now(tz=UTC)
+            candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle) and rec.available_at <= received_at]
             if not candles:
                 raise RuntimeError(result.warning or "미국 시세 수신 실패")
             venue = result.records[0].source_name
             origin = "DELAYED" if result.status == "delayed" else "LIVE"
-            return tf.value, candles, venue, result.fetched_at_utc, origin
+            return tf.value, candles, venue, received_at, origin
         if inst.theater is MarketTheater.MACRO:
             source_m = MacroSeriesUnifiedSource()
             result = source_m.collect(symbol=symbol)
+            received_at = datetime.now(tz=UTC)
             candles = [rec.payload for rec in result.records if isinstance(rec.payload, Candle)]
             if not candles:
                 raise RuntimeError(result.warning or "거시 지표 수신 실패")
             venue = result.records[0].source_name
-            return tf.value, candles, venue, result.fetched_at_utc, "DELAYED"
-        if inst.theater is MarketTheater.KR_EQUITY:
-            kr_res = KrEquityUnifiedSource().collect(symbol=symbol)
-            candles = [rec.payload for rec in kr_res.records if isinstance(rec.payload, Candle)]
-            if not candles:
-                raise RuntimeError(kr_res.warning or "한국 시세 수신 실패")
-            return tf.value, candles, kr_res.source_name, kr_res.fetched_at_utc, "DELAYED"
+            return tf.value, candles, venue, received_at, "DELAYED"
 
         source_c = PublicKlinesUnifiedSource(timeframe=tf, bars=96)
         result = source_c.collect(symbol=symbol)
@@ -441,50 +571,46 @@ class SituationRoomViewModel:
     def refresh_all(self) -> dict[str, object]:
         """Fetch latest live public candles (multi-TF) + parallel RSS/FRED feeds & re-compile PDB."""
         warnings: list[str] = []
-        inst = get_instrument_spec(self._symbol)
+        symbol, timeframe = self._symbol, self._timeframe
+        inst = get_instrument_spec(symbol)
         if inst.theater is MarketTheater.CRYPTO:
             all_tfs = [Timeframe(t["value"]) for t in SUPPORTED_TIMEFRAMES]
         else:
-            all_tfs = [self._timeframe]
+            all_tfs = [timeframe]
         live_ok = False
 
         with ThreadPoolExecutor(max_workers=len(all_tfs)) as pool:
-            futures = {pool.submit(self._fetch_tf_candles, self._symbol, tf): tf for tf in all_tfs}
+            futures = {pool.submit(self._fetch_tf_candles, symbol, tf): tf for tf in all_tfs}
             for fut, tf in futures.items():
                 try:
                     tf_key, live_candles, venue, fetched_at, origin = fut.result()
                     if len(live_candles) >= 10:
-                        self._candle_cache[(self._symbol, tf_key)] = (live_candles, origin, venue)
-                        if tf == self._timeframe:
-                            self._candles = live_candles
-                            self._data_origin = origin
-                            self._market_venue = venue
-                            self._market_fetched_at = fetched_at.strftime("%H:%M UTC")
+                        self._cache_market_bars((symbol, tf_key), live_candles, venue, fetched_at, origin)
+                        if tf == timeframe:
                             live_ok = True
                 except Exception:
-                    if tf == self._timeframe:
-                        warnings.append("실시간 시세 연결이 지연되어 직전 정상 기준 시세를 유지했어요.")
+                    pass
 
-        if not live_ok and self._data_origin == "SEED" and not warnings:
-            warnings.append("실시간 시세 연결이 지연되어 직전 기준 시세를 유지했어요.")
+        if not live_ok:
+            self._market_refresh_failures.add((symbol, timeframe.value))
+            if (symbol, timeframe) == (self._symbol, self._timeframe):
+                warnings.append("새 시세를 받지 못해 직전 관제 자료를 유지했어요.")
 
         # Independent cross-market reference refresh (never blocks primary symbol)
         if self._candle_fetcher is None:
             for ref_sym, ref_tf in (
                 ("BTCUSDT", Timeframe.DAY_1),
-                ("SPY", Timeframe.DAY_1),
                 ("QQQ", Timeframe.DAY_1),
-                ("069500", Timeframe.DAY_1),
                 ("US10Y", Timeframe.DAY_1),
                 ("DXY", Timeframe.DAY_1),
                 ("USDKRW", Timeframe.DAY_1),
             ):
-                if ref_sym == self._symbol and live_ok:
+                if ref_sym == symbol and ref_tf in all_tfs:
                     continue
                 try:
-                    _, ref_bars, ref_venue, _, ref_origin = self._fetch_tf_candles(ref_sym, ref_tf)
-                    if len(ref_bars) >= 5:
-                        self._candle_cache[(ref_sym, ref_tf.value)] = (ref_bars, ref_origin, ref_venue)
+                    _, ref_bars, ref_venue, fetched_at, ref_origin = self._fetch_tf_candles(ref_sym, ref_tf)
+                    if len(ref_bars) >= 5 and (ref_sym, ref_tf) != (self._symbol, self._timeframe):
+                        self._cache_market_bars((ref_sym, ref_tf.value), ref_bars, ref_venue, fetched_at, ref_origin)
                 except Exception:
                     pass
             try:
@@ -509,14 +635,6 @@ class SituationRoomViewModel:
         except Exception:
             warnings.append("해외 뉴스 피드 연결이 지연되어 저장된 보고 항목으로 정제했어요.")
 
-        try:
-            dart_rows, _dart_status = fetch_dart_disclosures(limit=6)
-            if dart_rows:
-                self._disclosures = dart_rows
-                self._store.upsert_many_intel([disclosure_to_intel_item(r) for r in dart_rows])
-        except Exception:
-            pass
-
         now_utc = datetime.now(tz=UTC)
         now_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
         self._last_refreshed_at = now_label
@@ -524,11 +642,12 @@ class SituationRoomViewModel:
         self._store.touch_refreshed_at(now_label)
         self._store.save_source_telemetry(self._market_venue, self._feed_source_statuses)
 
-        brief, _items = self.current_brief()
-        self._store.record_brief_snapshot(brief)
         self.grade_due_forecasts(as_of_utc=now_utc)
-        self.lock_current_forecast(brief=brief, issued_at_utc=now_utc)
-        self.catch_up_periodic_reports(as_of_utc=now_utc, is_catchup=False)
+        if self._candles:
+            brief, _items = self.current_brief()
+            self._store.record_brief_snapshot(brief)
+            if self._data_origin not in {"SEED", "UNAVAILABLE"} and any(c.known_at <= now_utc for c in self._candles):
+                self.lock_current_forecast(issued_at_utc=now_utc, return_payload=False)
         return self.payload()
 
     def submit_intel(
@@ -575,6 +694,8 @@ class SituationRoomViewModel:
         clean = question.strip()
         if not clean:
             raise ValidationError("참모단에게 물어볼 질문을 입력해 주세요.")
+        if not self._candles:
+            raise ValidationError("현재 종목의 시세를 받은 뒤 참모단에 질문해 주세요.")
 
         brief, items = self.current_brief()
         recent_qa = self._store.list_qa(limit=6)
@@ -601,31 +722,18 @@ class SituationRoomViewModel:
         return self.payload()
 
     def generate_memo(self) -> dict[str, object]:
-        items = self._store.list_intel()
-        brief = compile_president_daily_brief(
-            symbol=self._symbol,
-            timeframe=self._timeframe.value,
-            candles=self._candles,
-            items=items,
-            weights=self._weights,
-            data_origin=self._data_origin,
-            as_of=datetime.now(tz=UTC),
-        )
+        if not self._candles:
+            raise ValidationError("현재 종목의 시세를 받은 뒤 작전평을 요청해 주세요.")
+        brief, items = self.current_brief()
         memo, _mode = self._ai.generate_executive_memo(brief=brief, items=items)
         self._executive_memo = memo
         self._store.save_executive_memo(memo)
         return self.payload()
 
-    def _is_low_liquidity_tape(self) -> bool:
-        ordered = sorted(self._candles, key=lambda c: c.open_time)
-        if len(ordered) < 10:
-            return False
-        baseline = ordered[-10:-1]
-        avg_vol = sum((c.volume for c in baseline), Decimal("0")) / Decimal(len(baseline))
-        return avg_vol > 0 and ordered[-1].volume < avg_vol * Decimal("0.40")
-
-    def current_brief(self) -> tuple[PresidentDailyBrief, list[SituationIntelItem]]:
-        now_utc = datetime.now(tz=UTC)
+    def current_brief(
+        self, *, as_of_utc: datetime | None = None, completed_only: bool = False
+    ) -> tuple[PresidentDailyBrief, list[SituationIntelItem]]:
+        now_utc = as_of_utc or datetime.now(tz=UTC)
         items = self._store.list_intel()
         instrument = get_instrument_spec(self._symbol)
         session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
@@ -633,38 +741,50 @@ class SituationRoomViewModel:
         brief = compile_president_daily_brief(
             symbol=self._symbol,
             timeframe=self._timeframe.value,
-            candles=self._candles,
+            candles=[c for c in self._candles if c.known_at <= now_utc] if completed_only else self._candles,
             items=items,
             weights=self._weights,
             data_origin=self._data_origin,
             as_of=now_utc,
             theater=instrument.theater,
             calendar_code=instrument.calendar_code,
+            currency=instrument.currency,
             session_snapshot=session_snapshot,
             widen_scenario_dispersion=event_standby.widen_scenario_dispersion,
             pattern_sample_lookup=self._store.pattern_graded_counts(),
-            is_low_liquidity=self._is_low_liquidity_tape(),
         )
         return brief, items
+
+    def run_market_exercise(self, preset: str, *, as_of: datetime) -> dict:
+        """No writes to the live briefing, market context, or forecast ledger."""
+        return run_exercise(
+            preset, instrument=get_instrument_spec(self._symbol), timeframe=self._timeframe.value, origin=self._data_origin,
+            at=as_of, candles=self._candles, intel=self._store.list_intel(), weights=self._weights,
+        )
 
     def lock_current_forecast(
         self,
         *,
-        brief: PresidentDailyBrief | None = None,
         vip_stance: str = "none",
         issued_at_utc: datetime | None = None,
         horizon_bars: int = 24,
+        return_payload: bool = True,
     ) -> dict[str, object]:
         """Persist the 3-scenario brief into the immutable append-only Inspectorate ledger."""
         stance = vip_stance.strip().lower()
         if stance not in {"none", "up", "flat", "down"}:
             raise ValidationError("VIP 판단 방향은 none, up, flat, down 중 하나여야 합니다.")
-        eff_brief = brief if brief is not None else self.current_brief()[0]
         now_utc = (
             issued_at_utc.astimezone(UTC)
             if issued_at_utc is not None and issued_at_utc.tzinfo
             else (issued_at_utc.replace(tzinfo=UTC) if issued_at_utc is not None else datetime.now(tz=UTC))
         )
+        if self._data_origin in {"SEED", "UNAVAILABLE"} or not any(c.known_at <= now_utc for c in self._candles):
+            raise ValidationError("실제 마감 시세를 받아야 판단을 기록할 수 있어요.")
+        if not 2 <= horizon_bars <= 200:
+            raise ValidationError("채점 관측 기간은 2~200봉 단위로 선택해 주세요.")
+        # Recompute from completed prices only; live bars must not affect the sealed prediction or anchor.
+        eff_brief = self.current_brief(as_of_utc=now_utc, completed_only=True)[0]
         instrument = get_instrument_spec(eff_brief.symbol)
         bucket = int(now_utc.timestamp() // max(60, int(Timeframe(eff_brief.timeframe).duration.total_seconds())))
         fid = f"fc_{eff_brief.symbol}_{eff_brief.timeframe}_{bucket}"
@@ -693,19 +813,23 @@ class SituationRoomViewModel:
             vip_stance=stance,
         )
         self._store.append_inspectorate_forecast(rec)
-        if stance in {"up", "flat", "down"}:
-            self._store.append_inspectorate_approval(
-                VipApprovalEntry(
-                    approval_id=f"vip_{uuid.uuid4().hex[:10]}",
-                    target_type="forecast_call",
-                    target_id=fid,
-                    decision="approved",
-                    vip_stance=stance,
-                    memo="시나리오 발행 시점 VIP 판단 등록",
-                    created_at_utc=now_utc,
-                )
-            )
-        return self.payload()
+        if stance != "none":
+            self._record_forecast_call(fid, stance, "VIP 판단 등록", now_utc)
+        return self.payload() if return_payload else {}
+
+    def _record_forecast_call(self, forecast_id: str, stance: str, memo: str, now_utc: datetime) -> None:
+        record = self._store.get_inspectorate_forecast(forecast_id)
+        if record is None or not record.verify_integrity():
+            raise ValidationError("봉인된 예측을 찾지 못했어요.")
+        if stance == "none" or not record.issued_at_utc <= now_utc < record.issued_at_utc + Timeframe(record.timeframe).duration:
+            raise ValidationError("발행 직후 한 봉 단위 안에만 개인 판단을 남길 수 있어요.")
+        if record.vip_stance == stance:
+            return
+        if record.vip_stance != "none":
+            raise ValidationError("이미 기록한 개인 판단은 바꿀 수 없어요.")
+        self._store.append_inspectorate_approval(
+            VipApprovalEntry(f"vip_{uuid.uuid4().hex[:10]}", "forecast_call", forecast_id, "approved", stance, memo, now_utc)
+        )
 
     def grade_due_forecasts(
         self,
@@ -721,16 +845,44 @@ class SituationRoomViewModel:
         )
         due = self._store.list_ungraded_due_forecasts(now_utc)
         graded_count = 0
+        sources: dict[tuple[str, str], tuple[list[Candle], str]] = {}
+        equity_history: dict[tuple[str, date], list[Candle]] = {}
         for rec in due:
+            if not rec.verify_integrity():
+                _LOG.warning("Skipping forecast with invalid digest: %s", rec.forecast_id)
+                continue
+            equity = rec.theater in {theater.value for theater in _EQUITY_THEATERS}
+            session_day = equity_outcome_session(rec) if equity else None
+            if equity and (session_day is None or now_utc < datetime.combine(session_day + timedelta(days=1), time.min, UTC)):
+                continue  # No normalized, completed daily bar is available yet.
             if candles_override is not None:
                 bars = list(candles_override)
             elif rec.symbol == self._symbol and rec.timeframe == self._timeframe.value:
-                bars = list(self._candles)
+                bars = self._candles if self._data_origin not in {"SEED", "UNAVAILABLE"} else []
             else:
-                bars, _orig, _ven = self._resolve_candles(
-                    rec.symbol, Timeframe(rec.timeframe), try_live=self._allow_live_market
-                )
-            grading = grade_due_forecast(rec, bars, as_of_utc=now_utc)
+                key = (rec.symbol, rec.timeframe)
+                if key not in sources:
+                    tf = Timeframe(rec.timeframe)
+                    if equity:
+                        resolved, origin, _ = self._resolve_local_candles(rec.symbol, tf)
+                    else:
+                        resolved, origin, _ = self._resolve_candles(rec.symbol, tf, try_live=self._allow_live_market)
+                    sources[key] = (resolved, origin)
+                resolved, origin = sources[key]
+                bars = resolved if origin not in {"SEED", "UNAVAILABLE"} else []
+            grading = grade_due_forecast(rec, bars, as_of_utc=now_utc) if bars else None
+            if grading is None and candles_override is None and self._allow_live_market:
+                if rec.theater == "crypto":
+                    try:
+                        history = fetch_spot_maturity_candles(rec.symbol, Timeframe(rec.timeframe), rec.expires_at_utc)
+                        grading = grade_due_forecast(rec, history, as_of_utc=now_utc)
+                    except DataSourceError:
+                        pass  # Keep it pending rather than substituting example data.
+                elif session_day is not None:
+                    target = (rec.symbol, session_day)
+                    if target not in equity_history:
+                        equity_history[target] = fetch_equity_session_bars(rec.symbol, session_day, session_day)
+                    grading = grade_due_forecast(rec, equity_history[target], as_of_utc=now_utc)
             if grading is not None and self._store.save_inspectorate_grading(grading):
                 graded_count += 1
         return graded_count
@@ -759,17 +911,24 @@ class SituationRoomViewModel:
             raise ValidationError("결재 대상 ID가 비어 있습니다.")
 
         now_utc = datetime.now(tz=UTC)
-        if t_type == "weight_proposal" and dec == "approved":
-            report = self.inspectorate_report(as_of_utc=now_utc)
-            prop = report["weight_proposal"]
+        if t_type == "forecast_call":
+            if dec != "approved":
+                raise ValidationError("개인 판단은 방향을 선택해 기록해 주세요.")
+            self._record_forecast_call(clean_id, stance, memo.strip(), now_utc)
+            return self.payload()
+        report = self.inspectorate_report(as_of_utc=now_utc)
+        prop = report["weight_proposal"]
+        if prop["proposal_id"] != clean_id or not prop["has_changes"] or prop["status"] in {"approved", "rejected"}:  # type: ignore[index]
+            raise ValidationError("이미 처리됐거나 바뀐 조정안이에요. 현재 건의를 다시 확인해 주세요.")
+        weights = None
+        if dec == "approved":
             sug = prop["suggested_weights"]  # type: ignore[index]
-            self._weights = BriefingWeights(
+            weights = BriefingWeights(
                 chart=int(sug["chart"]),
                 anomaly=int(sug["anomaly"]),
                 official=int(sug["official"]),
                 intel=int(sug["intel"]),
             )
-            self._store.save_weights(self._weights)
 
         self._store.append_inspectorate_approval(
             VipApprovalEntry(
@@ -777,96 +936,22 @@ class SituationRoomViewModel:
                 target_type=t_type,
                 target_id=clean_id,
                 decision=dec,
-                vip_stance=stance,
+                vip_stance="none",
                 memo=memo.strip(),
                 created_at_utc=now_utc,
-            )
+            ),
+            weights=weights,
         )
-        return self.payload()
-
-    def catch_up_periodic_reports(
-        self,
-        *,
-        as_of_utc: datetime | None = None,
-        since_utc: datetime | None = None,
-        is_catchup: bool = True,
-    ) -> int:
-        """Generate any due 24-hour periodic reports (tagging offline gaps as 부재중 보고)."""
-        now_utc = (
-            as_of_utc.astimezone(UTC)
-            if as_of_utc is not None and as_of_utc.tzinfo
-            else (as_of_utc.replace(tzinfo=UTC) if as_of_utc is not None else datetime.now(tz=UTC))
-        )
-        start_utc = since_utc or (now_utc - timedelta(hours=24))
-        existing = self._store.existing_periodic_keys()
-        slots = due_periodic_slots(since_utc=start_utc, now_utc=now_utc, existing_keys=existing)
-        if not slots:
-            return 0
-        brief, _items = self.current_brief()
-        saved = 0
-        for slot in slots:
-            rec = build_periodic_report(
-                slot,
-                brief,
-                generated_at_utc=now_utc,
-                is_missed_catchup=is_catchup,
-            )
-            if self._store.save_periodic_report(rec):
-                saved += 1
-        return saved
-
-    def run_war_game(self, scenario_prompt: str) -> dict[str, object]:
-        """Run isolated What-If simulation without mutating live brief or inspectorate."""
-        brief, _items = self.current_brief()
-        self._last_war_game = simulate_war_game(scenario_prompt, brief)
-        return self.payload()
-
-    def run_staff_debate(self) -> dict[str, object]:
-        """On-demand 2-round Bull vs. Red Team debate + Chief of Staff verdict."""
-        brief, items = self.current_brief()
-        self._last_debate = self._ai.generate_staff_debate(brief=brief, items=items)
-        return self.payload()
-
-    def upsert_holding(
-        self,
-        *,
-        symbol: str,
-        weight_pct: float,
-        display_name: str = "",
-        avg_price: str = "",
-        memo: str = "",
-    ) -> dict[str, object]:
-        sym = symbol.strip().upper()
-        if not sym:
-            raise ValidationError("보유 종목 코드를 입력해 주세요.")
-        if weight_pct <= 0 or weight_pct > 100:
-            raise ValidationError("보유 비중(%)은 0 초과 100 이하로 입력해 주세요.")
-        parsed_avg: Decimal | None = None
-        if avg_price.strip():
-            try:
-                parsed_avg = Decimal(avg_price.strip().replace(",", ""))
-            except InvalidOperation as exc:
-                raise ValidationError("평균 매입가는 숫자로 입력해 주세요.") from exc
-        pos = HoldingPosition(
-            holding_id=f"hold-{sym.lower()}",
-            symbol=sym,
-            display_name=display_name.strip() or sym,
-            weight_pct=Decimal(str(weight_pct)),
-            avg_price=parsed_avg,
-            memo=memo.strip(),
-            updated_at_utc=datetime.now(tz=UTC),
-        )
-        self._store.upsert_holding(pos)
-        return self.payload()
-
-    def remove_holding(self, holding_id: str) -> dict[str, object]:
-        self._store.delete_holding(holding_id.strip())
+        if weights is not None:
+            self._weights = weights
         return self.payload()
 
     def inspectorate_report(self, *, as_of_utc: datetime | None = None) -> dict[str, object]:
-        records = self._store.list_inspectorate_forecasts()
-        gradings = self._store.list_inspectorate_gradings()
-        approvals = self._store.list_inspectorate_approvals()
+        ref = as_of_utc or datetime.now(tz=UTC)
+        ref = ref.astimezone(UTC) if ref.tzinfo else ref.replace(tzinfo=UTC)
+        records = self._store.list_inspectorate_forecasts(limit=-1)
+        gradings = self._store.list_inspectorate_gradings(limit=-1)
+        approvals = self._store.list_inspectorate_approvals(include_weight_since=ref - timedelta(days=30))
         cur_w = {
             "chart": self._weights.chart,
             "anomaly": self._weights.anomaly,
@@ -878,11 +963,12 @@ class SituationRoomViewModel:
             gradings=gradings,
             current_weights=cur_w,
             approvals=approvals,
-            as_of_utc=as_of_utc,
+            as_of_utc=ref,
         )
         prop_id = str(base_report["weight_proposal"]["proposal_id"])  # type: ignore[index]
         latest_dec = next(
-            (a.decision for a in reversed(approvals) if a.target_type == "weight_proposal" and a.target_id == prop_id),
+            (a.decision for a in reversed(approvals) if a.target_type == "weight_proposal" and a.target_id == prop_id
+             and a.created_at_utc <= ref),
             None,
         )
         if latest_dec is not None:
@@ -890,6 +976,9 @@ class SituationRoomViewModel:
         return base_report
 
     def _market_source_status(self) -> dict[str, object]:
+        provider = {
+            "yahoo": "Yahoo Finance", "yahoo_delayed": "Yahoo Finance", "stooq": "Stooq",
+        }.get(self._market_venue, self._market_venue.upper())
         if self._data_origin == "LIVE":
             venue_name = (
                 "Bybit 현물 시세"
@@ -905,36 +994,52 @@ class SituationRoomViewModel:
                 else f"기본 경로 지연으로 {venue_name} 전환 수신"
             )
         elif self._data_origin == "DELAYED":
-            venue_name = f"{self._market_venue.upper()} 무료 일봉 (지연)"
+            venue_name = f"{provider} 일간 시세 (지연)"
             status = "delayed"
             msg = f"무료 일봉·지연 시세 기준 ({len(self._candles)}봉)"
         elif self._data_origin == "SNAPSHOT":
-            venue_name = "로컬 시세 스냅샷"
+            venue_name = "로컬 시세 스냅샷" if self._market_venue == "snapshot" else f"{provider} 일간 시세 (저장본)"
             status = "cached"
             msg = f"저장된 시세 스냅샷 사용 ({len(self._candles)}봉)"
+        elif self._data_origin == "UNAVAILABLE":
+            venue_name = "Yahoo Finance 일간 시세"
+            status = "unavailable"
+            msg = "확인 가능한 일간 시세가 아직 없어요."
         else:
             venue_name = "내장 예시 시세"
             status = "seed"
-            msg = "일제 갱신 전 내장 예시 시세 (극단 경보 제한)"
+            msg = "내장 예시 시세 (극단 경보 제한)"
+        key = (self._symbol, self._timeframe.value)
+        if key in self._market_refresh_failures:
+            status = "refresh_failed"
+            msg = "마지막 갱신에서 새 시세를 받지 못했어요."
+        cache_entry = self._candle_cache.get(key)
+        received_at = (
+            self._market_receipts.get(key)
+            if cache_entry is not None and cache_entry[0] is self._candles and self._data_origin in {"LIVE", "DELAYED", "SNAPSHOT"}
+            else None
+        )
         return {
             "name": venue_name,
             "kind": "market",
             "status": status,
             "item_count": len(self._candles),
-            "last_ok_at": self._market_fetched_at or self._last_refreshed_at or "-",
+            "last_ok_at": received_at.strftime("%Y-%m-%d %H:%M UTC") if received_at else "-",
+            "received_at_utc": received_at.isoformat() if received_at else None,
             "message": msg,
         }
 
-    def payload(self) -> dict[str, object]:
+    def payload(self, *, record_baseline: bool = True) -> dict[str, object]:
         now_utc = datetime.now(tz=UTC)
+        instrument = get_instrument_spec(self._symbol)
         brief, items = self.current_brief()
-        if self._store.snapshot_count(self._symbol, self._timeframe.value) == 0:
+        if self._candles and record_baseline and self._store.snapshot_count(self._symbol, self._timeframe.value) == 0:
             self._store.record_brief_snapshot(brief)
         prev_snapshot = self._store.get_comparison_snapshot(brief)
         brief_delta = compute_brief_delta(brief, prev_snapshot)
 
         series_by_tf: dict[str, list[Candle]] = {self._timeframe.value: self._candles}
-        for tf_meta in SUPPORTED_TIMEFRAMES:
+        for tf_meta in SUPPORTED_TIMEFRAMES if instrument.theater is MarketTheater.CRYPTO else ():
             tf_val = tf_meta["value"]
             if tf_val == self._timeframe.value:
                 continue
@@ -947,23 +1052,10 @@ class SituationRoomViewModel:
                 )
         timeframe_consensus = build_timeframe_consensus(series_by_tf, as_of=now_utc).as_dict()
 
-        ordered_candles = sorted(self._candles, key=lambda c: c.open_time)
         spike_timestamps = {
             e.timestamp_ms for e in brief.desk2.events if e.volume_multiple >= Decimal("1.8")
         }
-        candle_rows = [
-            {
-                "timestamp_ms": int(c.open_time.timestamp() * 1000),
-                "open": float(c.open),
-                "high": float(c.high),
-                "low": float(c.low),
-                "close": float(c.close),
-                "volume": float(c.volume),
-                "bullish": c.close >= c.open,
-                "is_volume_spike": int(c.open_time.timestamp() * 1000) in spike_timestamps,
-            }
-            for c in ordered_candles
-        ]
+        candle_rows = self._chart_rows(self._candles, spike_timestamps)
         sym_label = next(
             (s["label"] for s in SUPPORTED_SYMBOLS if s["value"] == self._symbol),
             self._symbol,
@@ -972,7 +1064,6 @@ class SituationRoomViewModel:
             (t["label"] for t in SUPPORTED_TIMEFRAMES if t["value"] == self._timeframe.value),
             self._timeframe.value,
         )
-        instrument = get_instrument_spec(self._symbol)
         session_snapshot = evaluate_market_session(instrument.calendar_code, now_utc)
         event_standby = evaluate_event_standby(now_utc)
 
@@ -1008,9 +1099,8 @@ class SituationRoomViewModel:
             {
                 "theater": th.value,
                 "theater_label": THEATER_LABELS_KO[th],
-                "is_delayed": th in {MarketTheater.US_EQUITY, MarketTheater.KR_EQUITY, MarketTheater.MACRO}
-                and (
-                    self._data_origin == "DELAYED"
+                "is_delayed": (
+                    (th is instrument.theater and self._data_origin == "DELAYED")
                     or (self._candle_cache.get((ref_sym, Timeframe.DAY_1.value), (None, "SEED", ""))[1] == "DELAYED")
                 ),
                 **evaluate_market_session(cal, now_utc).as_dict(),
@@ -1018,128 +1108,10 @@ class SituationRoomViewModel:
             for th, cal, ref_sym in (
                 (MarketTheater.CRYPTO, CalendarCode.CRYPTO_24_7, "BTCUSDT"),
                 (MarketTheater.US_EQUITY, CalendarCode.US_EQUITY, "QQQ"),
-                (MarketTheater.KR_EQUITY, CalendarCode.KR_EQUITY, "005930"),
+                (MarketTheater.KR_EQUITY, CalendarCode.KR_EQUITY, "KOSPI"),
                 (MarketTheater.MACRO, CalendarCode.MACRO_DAILY, "US10Y"),
             )
         ]
-
-        usdkrw_sorted = sorted(usdkrw_ref, key=lambda c: c.open_time)
-        usdkrw_chg = Decimal("0")
-        if len(usdkrw_sorted) >= 2 and usdkrw_sorted[-2].close > 0:
-            usdkrw_chg = ((usdkrw_sorted[-1].close - usdkrw_sorted[-2].close) / usdkrw_sorted[-2].close) * Decimal("100")
-
-        kr_sym = self._symbol if instrument.theater is MarketTheater.KR_EQUITY else "005930"
-        kr_flow = self._kr_flow_by_symbol.get(kr_sym) or build_seed_kr_investor_flow(
-            kr_sym, usdkrw_change_pct=usdkrw_chg, as_of_utc=now_utc
-        )
-        kr_supply = analyze_kr_supply_demand(kr_flow)
-
-        idx_ref = _ref_series("069500" if instrument.theater is MarketTheater.KR_EQUITY else "QQQ", Timeframe.DAY_1)
-        idx_sorted = sorted(idx_ref, key=lambda c: c.open_time)
-        idx_ret = None
-        if len(idx_sorted) >= 2 and idx_sorted[-2].close > 0:
-            idx_ret = ((idx_sorted[-1].close - idx_sorted[-2].close) / idx_sorted[-2].close) * Decimal("100")
-
-        cross_checks_7_12 = evaluate_cross_checks_7_to_12(
-            desk1=brief.desk1,
-            desk2=brief.desk2,
-            intel_items=items,
-            disclosures=self._disclosures,
-            candles=ordered_candles,
-            rate_dollar_headwind=cross_market.headwind.headwind_active,
-            index_return_pct=idx_ret,
-            kr_supply=kr_supply,
-        )
-        kr_preopen_brief = build_us_to_kr_preopen_brief(
-            qqq_candles=qqq_ref,
-            usdkrw_candles=usdkrw_ref,
-            rate_dollar_headwind=cross_market.headwind.headwind_active,
-            kr_supply=kr_supply,
-            disclosures=self._disclosures,
-            as_of_utc=now_utc,
-        )
-        periodic_rows = self._store.list_periodic_reports(limit=12)
-        holdings_rows = self._store.list_holdings()
-        holdings_alerts = evaluate_holdings_exposure(
-            holdings_rows,
-            brief=brief,
-            disclosures=self._disclosures,
-            cross_checks_7_12=cross_checks_7_12,
-            rate_dollar_headwind=cross_market.headwind.headwind_active,
-        )
-        news_clusters = self._ai.cluster_news_for_ai(items)
-
-        def _sym_quote(sym: str) -> dict[str, object]:
-            spec = get_instrument_spec(sym)
-            bars = _ref_series(sym, Timeframe.DAY_1)
-            ordered = sorted(bars, key=lambda c: c.open_time)
-            px = float(ordered[-1].close) if ordered else float(_SYMBOL_ANCHORS.get(sym, Decimal("0")))
-            chg = 0.0
-            if len(ordered) >= 2 and ordered[-2].close > 0:
-                chg = float(round(((ordered[-1].close - ordered[-2].close) / ordered[-2].close) * Decimal("100"), 2))
-            return {
-                "symbol": sym,
-                "label": spec.display_name_ko,
-                "price": px,
-                "currency": spec.currency.value,
-                "change_pct": chg,
-                "active": sym == self._symbol,
-            }
-
-        session_by_th = {str(ts["theater"]): ts for ts in theater_sessions}
-        market_defs: tuple[tuple[str, str, str, tuple[str, ...], str], ...] = (
-            (
-                MarketTheater.KR_EQUITY.value,
-                "한국 증시 (코스피)",
-                "069500",
-                ("069500", "005930", "000660"),
-                f"{kr_supply.regime_label} · {kr_preopen_brief.headline}",
-            ),
-            (
-                MarketTheater.US_EQUITY.value,
-                "미국 증시",
-                "SPY",
-                ("SPY", "QQQ", "SOXX", "IBIT"),
-                f"{cross_market.headwind.status_label} · {cross_market.coupling.regime_label}",
-            ),
-            (
-                MarketTheater.CRYPTO.value,
-                "코인 시장",
-                "BTCUSDT",
-                ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
-                f"{cross_market.kimchi_premium.status_label} · 24시간 실시간 감시",
-            ),
-            (
-                MarketTheater.MACRO.value,
-                "거시 · 환율",
-                "USDKRW",
-                ("USDKRW", "US10Y", "US2Y", "DXY", "VIX"),
-                cross_market.headwind.summary_line,
-            ),
-        )
-        market_overviews: list[dict[str, object]] = []
-        for th_key, title, bench_sym, members, summary in market_defs:
-            member_rows = [_sym_quote(m) for m in members]
-            bench = next((r for r in member_rows if r["symbol"] == bench_sym), member_rows[0])
-            chg_val = float(bench["change_pct"])
-            sess_info = session_by_th.get(th_key, {})
-            market_overviews.append(
-                {
-                    "theater": th_key,
-                    "title": title,
-                    "benchmark_symbol": bench_sym,
-                    "benchmark_label": bench["label"],
-                    "benchmark_price": bench["price"],
-                    "benchmark_currency": bench["currency"],
-                    "benchmark_change_pct": chg_val,
-                    "tone": "bull" if chg_val >= 0.3 else ("bear" if chg_val <= -0.3 else "neutral"),
-                    "session_label": str(sess_info.get("state_label", "")),
-                    "is_trading_active": bool(sess_info.get("is_trading_active", False)),
-                    "active": th_key == instrument.theater.value,
-                    "summary_line": summary,
-                    "symbols": member_rows,
-                }
-            )
         return {
             "live_trading_enabled": False,
             "simulation_only": True,
@@ -1148,26 +1120,19 @@ class SituationRoomViewModel:
             "supported_symbols": list(SUPPORTED_SYMBOLS),
             "timeframe": self._timeframe.value,
             "timeframe_label": tf_label,
-            "supported_timeframes": list(SUPPORTED_TIMEFRAMES),
+            "supported_timeframes": [
+                t for t in SUPPORTED_TIMEFRAMES if instrument.theater is MarketTheater.CRYPTO or t["value"] == "1d"
+            ],
             "theater": instrument.theater.value,
             "theater_label": instrument.theater_label,
             "instrument": instrument.as_dict(),
             "session_status": session_snapshot.as_dict(),
             "theater_sessions": theater_sessions,
-            "market_overviews": market_overviews,
-            "is_delayed": self._data_origin == "DELAYED",
+            "is_delayed": self._data_origin == "DELAYED" or (
+                self._data_origin == "SNAPSHOT" and self._market_venue != "snapshot"
+            ),
             "event_standby": event_standby.as_dict(as_of_utc=now_utc),
             "cross_market": cross_market.as_dict(),
-            "disclosures": [d.as_dict() for d in self._disclosures],
-            "kr_supply": kr_supply.as_dict(),
-            "cross_checks_7_12": [c.as_dict() for c in cross_checks_7_12],
-            "kr_preopen_brief": kr_preopen_brief.as_dict(),
-            "periodic_reports": [r.as_dict() for r in periodic_rows],
-            "missed_report_count": sum(1 for r in periodic_rows if r.is_missed_catchup),
-            "holdings_exposure": [a.as_dict() for a in holdings_alerts],
-            "last_war_game": self._last_war_game.as_dict() if self._last_war_game else None,
-            "last_debate": self._last_debate.as_dict() if self._last_debate else None,
-            "news_clusters": [c.as_dict() for c in news_clusters],
             "inspectorate": self.inspectorate_report(as_of_utc=now_utc),
             "data_origin": self._data_origin,
             "data_origin_label": _ORIGIN_LABELS.get(self._data_origin, self._data_origin),

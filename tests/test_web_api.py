@@ -6,6 +6,7 @@ import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +17,7 @@ from cryptoquanttrading.domain.models import Exchange, Market, MarketKind, Timef
 from cryptoquanttrading.storage.catalog import SQLiteCatalog
 from cryptoquanttrading.storage.snapshots import create_snapshot
 from cryptoquanttrading.ui.catalog_vm import build_sample_candles
+from cryptoquanttrading.web import connection_checks
 from cryptoquanttrading.web.app import create_app
 
 
@@ -37,6 +39,44 @@ def client(tmp_path: Path) -> TestClient:
     app = create_app(config=cfg, allow_test_host=True)
     with TestClient(app) as tc:
         yield tc
+
+
+def test_connection_diagnostics_redact_credentials_and_never_generate(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BAZE_API_BASE", "https://gateway.example.test/private-prefix")
+    monkeypatch.setenv("BAZE_API_KEY", "test-baze-key")
+    monkeypatch.setenv("ECOS_API_KEY", "test-ecos-key")
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def get(url: str, headers: dict[str, str]) -> str:
+        calls.append((url, headers))
+        if url.endswith("/models/?type=llm"):
+            return '{"data":[{"id":"test-model"}]}'
+        if "ecos.bok.or.kr" in url:
+            raise HTTPError(url, 403, "test-ecos-key", {}, None)
+        return '{"retCode":20001,"retMsg":"no data"}'
+
+    monkeypatch.setattr(connection_checks, "_get_text", get)
+    inventory = client.get("/api/settings/connections")
+    assert inventory.status_code == 200
+    assert not calls
+    listed = {entry["id"]: entry for entry in inventory.json()["sources"]}
+    assert listed["baze"]["target"] == "https://gateway.example.test/…/chat/completions"
+    assert all(value not in inventory.text for value in ("test-baze-key", "test-ecos-key", "private-prefix"))
+
+    route = "/api/settings/connections/check"
+    assert client.post(route, json={"source": "https://example.test"}).status_code == 404
+    assert not calls
+    assert client.post(route, json={"source": "baze"}).json()["status"] == "ok"
+    assert calls[0] == ("https://gateway.example.test/private-prefix/models/?type=llm", {"Authorization": "Bearer test-baze-key"})
+    denied = client.post(route, json={"source": "ecos"})
+    assert denied.json()["status"] == "denied"
+    assert "test-ecos-key" not in denied.text
+    assert client.post(route, json={"source": "bybit"}).json()["status"] == "no_data"
+    monkeypatch.delenv("BAZE_API_KEY")
+    assert client.post(route, json={"source": "baze"}).json()["status"] == "unconfigured"
+    assert len(calls) == 3
 
 
 def test_health_app_settings_and_selection(client: TestClient) -> None:

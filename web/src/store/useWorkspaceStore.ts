@@ -13,6 +13,7 @@ interface WorkspaceStore {
   cockpitMode: boolean;
   settingsOpen: boolean;
   activeTask: TaskRecord | null;
+  refreshTask: TaskRecord | null;
   banner: BannerState;
   settings: UISettingsPayload;
   setSelectedSnapshotId: (id: string) => void;
@@ -31,6 +32,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   cockpitMode: false,
   settingsOpen: false,
   activeTask: null,
+  refreshTask: null,
   banner: { kind: "ready", message: "준비됨", detail: "" },
   settings: {
     theme_variant: "dark_slate",
@@ -49,7 +51,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   setBanner: (b) => set({ banner: b }),
   clearBanner: () => set({ banner: { kind: "ready", message: "준비됨", detail: "" } }),
   handleTaskEvent: (task) =>
-    set(() => {
+    set((state) => {
+      if (task.kind === "situation_refresh") {
+        const previous = state.refreshTask;
+        // A progress poll can arrive after the WebSocket has already reported completion.
+        if (previous && (
+          task.created_at < previous.created_at ||
+          (previous.task_id === task.task_id && task.status === "running" && (
+            previous.status !== "running" || task.percent < previous.percent
+          ))
+        )) return state;
+        return { refreshTask: task };
+      }
       if (task.status === "running") {
         return {
           activeTask: task,

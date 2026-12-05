@@ -1,30 +1,15 @@
-export function formatInstrumentPrice(
-  value: number | null | undefined,
-  currency?: string | null,
-): string {
-  if (value === null || value === undefined || Number.isNaN(value)) {
-    return "-";
-  }
-  const cur = (currency ?? "USDT").toUpperCase();
-  if (cur === "KRW") {
-    return `${Math.round(value).toLocaleString("ko-KR")}원`;
-  }
-  if (cur === "PCT") {
-    return `${value.toFixed(2)}%`;
-  }
-  if (cur === "PTS") {
-    return `${value.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}pt`;
-  }
-  const abs = Math.abs(value);
-  const digits = abs >= 1000 ? 2 : abs >= 10 ? 2 : 4;
-  return `$${value.toLocaleString("ko-KR", {
+export function formatMarketPrice(value: number | null | undefined, unit?: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "-";
+  const digits = unit === "KRW" ? 0 : unit === "PTS" || unit === "PCT" || Math.abs(value) >= 10 ? 2 : 4;
+  const price = value.toLocaleString("ko-KR", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
-  })}`;
-}
-
-export function formatUsdPrice(value: number | null | undefined): string {
-  return formatInstrumentPrice(value, "USD");
+  });
+  if (unit === "KRW") return `${price}원`;
+  if (unit === "PTS") return `${price}p`;
+  if (unit === "PCT") return `${price}%`;
+  if (unit === "USDT") return `${price} USDT`;
+  return `$${price}`;
 }
 
 export function postureToneClass(level: number): "bull" | "warn" | "bear" {

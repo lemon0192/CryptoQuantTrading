@@ -12,8 +12,9 @@ import json
 import os
 import urllib.request
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote as url_quote
 
 from cryptoquanttrading.core.markets.feed_contract import (
     DataSourceKind,
@@ -24,6 +25,20 @@ from cryptoquanttrading.domain.instruments import MarketTheater
 from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKind, Timeframe
 
 HttpTextGetter = Callable[[str, float], str]
+
+STOOQ_URL = "https://stooq.com/q/d/l/"
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
+_YAHOO_CHART_BACKUP = "https://query2.finance.yahoo.com/v8/finance/chart"
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+ECOS_URL = "https://ecos.bok.or.kr/api/StatisticSearch"
+UPBIT_URL = "https://api.upbit.com/v1/ticker"
+
+
+def ecos_usdkrw_url(key: str, now: datetime) -> str:
+    start = (now - timedelta(days=90)).strftime("%Y%m%d")
+    end = now.strftime("%Y%m%d")
+    return f"{ECOS_URL}/{key}/json/kr/1/90/731Y001/D/{start}/{end}/0000001"
+
 
 _FRED_SERIES_MAP: dict[str, str] = {
     "US10Y": "DGS10",
@@ -40,13 +55,17 @@ _STOOQ_SYMBOL_MAP: dict[str, str] = {
     "IBIT": "ibit.us",
 }
 
+YAHOO_DAILY_EQUITY_SYMBOLS = {
+    "KOSPI": "^KS11", "KOSDAQ": "^KQ11", "005930": "005930.KS", "000660": "000660.KS",
+    "IXIC": "^IXIC", "NDX": "^NDX", "SPX": "^GSPC",
+}
+
 
 def _default_http_get(url: str, timeout: float) -> str:
     req = urllib.request.Request(
         url,
         headers={
             "User-Agent": "CryptoQuantTrading-SituationRoom/1.4 (research; read-only)",
-            "Accept": "text/csv,application/json,*/*",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
@@ -130,7 +149,7 @@ def parse_yahoo_chart_json(raw_json: str, symbol: str, *, limit: int = 90) -> li
         h = _safe_dec(highs[idx] if idx < len(highs) else None)
         lo = _safe_dec(lows[idx] if idx < len(lows) else None)
         c = _safe_dec(closes[idx])
-        v = _safe_dec(vols[idx] if idx < len(vols) else None) or Decimal("1")
+        v = _safe_dec(vols[idx] if idx < len(vols) else None) or Decimal("0")
         if o is None or h is None or lo is None or c is None:
             continue
         dt_raw = datetime.fromtimestamp(int(ts), tz=UTC)
@@ -148,6 +167,49 @@ def parse_yahoo_chart_json(raw_json: str, symbol: str, *, limit: int = 90) -> li
         )
     ordered = sorted(seen_days.values(), key=lambda bar: bar.open_time)
     return ordered[-limit:]
+
+
+def fetch_yahoo_daily_equity(
+    symbol: str, *, as_of: datetime, http_get: HttpTextGetter = _default_http_get
+) -> list[Candle]:
+    """Return completed daily bars for the exact configured index/stock, never its proxy ETF."""
+    ticker = YAHOO_DAILY_EQUITY_SYMBOLS[symbol]
+    encoded = url_quote(ticker, safe="")
+    for base in (YAHOO_CHART_URL, _YAHOO_CHART_BACKUP):
+        try:
+            raw = http_get(f"{base}/{encoded}?range=6mo&interval=1d", 3.5)
+            result = ((json.loads(raw).get("chart") or {}).get("result") or [None])[0]
+            if not isinstance(result, dict) or (result.get("meta") or {}).get("symbol") != ticker:
+                continue
+            bars = [bar for bar in parse_yahoo_chart_json(raw, symbol) if bar.known_at <= as_of]
+            if len(bars) >= 10:
+                return bars
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+            continue
+    return []
+
+
+def fetch_equity_session_bars(
+    symbol: str, first_day: date, last_day: date, *, http_get: HttpTextGetter = _default_http_get,
+) -> list[Candle]:
+    """Exact-symbol range for the opening desk and older equity maturity dates."""
+    ticker = YAHOO_DAILY_EQUITY_SYMBOLS.get(symbol) or (symbol if symbol in _STOOQ_SYMBOL_MAP else None)
+    if ticker is None or first_day > last_day:
+        return []
+    first = int(datetime.combine(first_day, time.min, tzinfo=UTC).timestamp())
+    end = int(datetime.combine(last_day + timedelta(days=1), time.min, tzinfo=UTC).timestamp())
+    for base in (YAHOO_CHART_URL, _YAHOO_CHART_BACKUP):
+        try:
+            raw = http_get(f"{base}/{url_quote(ticker, safe='')}?period1={first}&period2={end}&interval=1d", 3.5)
+            result = ((json.loads(raw).get("chart") or {}).get("result") or [None])[0]
+            if not isinstance(result, dict) or (result.get("meta") or {}).get("symbol") != ticker:
+                continue
+            bars = [bar for bar in parse_yahoo_chart_json(raw, symbol) if first_day <= bar.open_time.date() <= last_day]
+            if bars:
+                return bars
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+            continue
+    return []
 
 
 def parse_fred_csv(csv_text: str, symbol: str, *, limit: int = 90) -> list[Candle]:
@@ -215,7 +277,7 @@ class UsEquityUnifiedSource:
         candles: list[Candle] = []
         used_venue = "stooq"
         try:
-            csv_text = self._http_get(f"https://stooq.com/q/d/l/?s={stooq_sym}&i=d", self._timeout)
+            csv_text = self._http_get(f"{STOOQ_URL}?s={stooq_sym}&i=d", self._timeout)
             candles = parse_stooq_daily_csv(csv_text, sym)
         except Exception:
             candles = []
@@ -224,7 +286,7 @@ class UsEquityUnifiedSource:
             try:
                 used_venue = "yahoo_delayed"
                 y_json = self._http_get(
-                    f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=3mo&interval=1d",
+                    f"{YAHOO_CHART_URL}/{sym}?range=3mo&interval=1d",
                     self._timeout,
                 )
                 candles = parse_yahoo_chart_json(y_json, sym)
@@ -307,12 +369,7 @@ class MacroSeriesUnifiedSource:
     def _try_ecos_usdkrw(self, now_utc: datetime) -> list[Candle]:
         if not self._ecos_api_key:
             return []
-        end_d = now_utc.strftime("%Y%m%d")
-        start_d = (now_utc - timedelta(days=90)).strftime("%Y%m%d")
-        url = (
-            f"https://ecos.bok.or.kr/api/StatisticSearch/{self._ecos_api_key}"
-            f"/json/kr/1/90/731Y001/D/{start_d}/{end_d}/0000001"
-        )
+        url = ecos_usdkrw_url(self._ecos_api_key, now_utc)
         raw = self._http_get(url, self._timeout)
         rows = ((json.loads(raw).get("StatisticSearch") or {}).get("row")) or []
         market = Market(Exchange.BYBIT, MarketKind.SPOT, "USDKRW")
@@ -342,7 +399,9 @@ class MacroSeriesUnifiedSource:
         out.sort(key=lambda c: c.open_time)
         return out
 
-    def collect(self, *, symbol: str = "US10Y", as_of: datetime | None = None) -> UnifiedSourceResult:
+    def collect(
+        self, *, symbol: str = "US10Y", as_of: datetime | None = None, lookback_days: int | None = None,
+    ) -> UnifiedSourceResult:
         now_utc = (
             as_of.astimezone(UTC)
             if as_of is not None and as_of.tzinfo
@@ -362,9 +421,13 @@ class MacroSeriesUnifiedSource:
 
         if len(candles) < 5 and sym in _FRED_SERIES_MAP:
             series_id = _FRED_SERIES_MAP[sym]
+            query = f"id={series_id}"
+            if lookback_days is not None:
+                start = now_utc.date() - timedelta(days=lookback_days)
+                query += f"&cosd={start.isoformat()}&coed={now_utc.date().isoformat()}"
             try:
                 csv_text = self._http_get(
-                    f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}",
+                    f"{FRED_URL}?{query}",
                     self._timeout,
                 )
                 candles = parse_fred_csv(csv_text, sym)
@@ -432,7 +495,7 @@ def fetch_upbit_btc_krw_price(
     """Fetch public Upbit KRW-BTC trade price for Kimchi Premium calculation (returns None on failure)."""
     getter = http_get or _default_http_get
     try:
-        raw = getter("https://api.upbit.com/v1/ticker?markets=KRW-BTC", timeout)
+        raw = getter(f"{UPBIT_URL}?markets=KRW-BTC", timeout)
         arr = json.loads(raw)
         if isinstance(arr, list) and arr:
             return _safe_dec(arr[0].get("trade_price"))

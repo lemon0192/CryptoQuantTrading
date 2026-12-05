@@ -5,11 +5,16 @@ import type {
   BlindSessionPayload,
   ChartFramePayload,
   CockpitPayload,
+  ConnectionCheck,
+  ConnectionsPayload,
   DashboardPayload,
   ExperimentSummary,
   PaperStatePayload,
   ResearchStatePayload,
+  KoreaDisclosuresPayload,
+  KoreaOpeningPayload,
   SelectionPayload,
+  SituationCandleBar,
   SituationRoomPayload,
   SnapshotChoice,
   SnapshotSummary,
@@ -17,6 +22,8 @@ import type {
   TaskRecord,
   UISettingsPayload,
 } from "./types";
+import type { ExerciseDesk, HoldingDesk, MarketExercise, ReportAnalysis, ReportsDesk } from "./deskTypes";
+import type { CustomTheme, CustomThemeInput, ThemeBoard, ThemeInstrument, ThemeNote, ThemeNoteInput, ThemePeriod, ThemeRegion, ThemeSummary } from "./themeTypes";
 
 export class ApiClientError extends Error {
   status: number;
@@ -51,9 +58,32 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  themeBoard: (region: ThemeRegion, period: ThemePeriod, signal?: AbortSignal) =>
+    requestJson<ThemeBoard>(`/api/situation/themes?region=${region}&period=${period}`, { signal }),
+  themeSummary: async ({ signal }: { signal: AbortSignal }) => {
+    const data = await requestJson<ThemeSummary>("/api/situation/themes/summary", { signal });
+    if (!data || ![data.gain, data.loss, data.funds, data.jobs].every(Array.isArray)) throw new Error("테마 요약 형식이 올바르지 않아요.");
+    return data;
+  },
+  themeRefresh: () => requestJson<{ started: boolean }>("/api/situation/themes/refresh", { method: "POST" }),
+  themeArchive: (at: string, signal?: AbortSignal) =>
+    requestJson<ThemeBoard>(`/api/situation/themes/archive?at=${encodeURIComponent(at)}`, { signal }),
+  themeSearch: (q: string, signal?: AbortSignal) =>
+    requestJson<{ items: ThemeInstrument[]; status: "local" | "searched" | "unavailable" }>(`/api/situation/themes/search?q=${encodeURIComponent(q)}`, { signal }),
+  saveTheme: (input: CustomThemeInput, id?: string) =>
+    requestJson<CustomTheme>(`/api/situation/themes/custom${id ? `/${encodeURIComponent(id)}` : ""}`, { method: id ? "PUT" : "POST", body: JSON.stringify(input) }),
+  themeNotes: (id: string, signal?: AbortSignal) =>
+    requestJson<{ items: ThemeNote[] }>(`/api/situation/themes/${encodeURIComponent(id)}/notes`, { signal }),
+  saveThemeNote: (id: string, input: ThemeNoteInput) =>
+    requestJson<ThemeNote>(`/api/situation/themes/${encodeURIComponent(id)}/notes`, { method: "POST", body: JSON.stringify(input) }),
   getApp: () => requestJson<AppMetadata>("/api/app"),
   getDashboard: () => requestJson<DashboardPayload>("/api/dashboard"),
   getSettings: () => requestJson<UISettingsPayload>("/api/settings"),
+  getConnections: () => requestJson<ConnectionsPayload>("/api/settings/connections"),
+  checkConnection: (source: string) => requestJson<ConnectionCheck>("/api/settings/connections/check", {
+    method: "POST",
+    body: JSON.stringify({ source }),
+  }),
   putSettings: (body: Partial<UISettingsPayload>) =>
     requestJson<UISettingsPayload>("/api/settings", {
       method: "PUT",
@@ -335,9 +365,36 @@ export const api = {
 
   // White House Situation Room (PDB)
   getSituation: () => requestJson<SituationRoomPayload>("/api/situation"),
+  getDeskReports: (signal?: AbortSignal) => requestJson<ReportsDesk>("/api/situation/desk/reports", { signal }),
+  analyzeDeskReport: (slot: string) => requestJson<ReportAnalysis>("/api/situation/desk/reports/analysis", {
+    method: "POST", body: JSON.stringify({ slot }),
+  }),
+  getDeskExercises: (signal?: AbortSignal) => requestJson<ExerciseDesk>("/api/situation/desk/exercises", { signal }),
+  runDeskExercise: (input: { preset: string; symbol: string; timeframe: string }) => requestJson<MarketExercise>("/api/situation/desk/exercises", {
+    method: "POST", body: JSON.stringify(input),
+  }),
+  startDeskDebate: (id: string) => requestJson<MarketExercise>(`/api/situation/desk/exercises/${encodeURIComponent(id)}/debate`, { method: "POST" }),
+  getDeskHoldings: (signal?: AbortSignal) => requestJson<HoldingDesk>("/api/situation/desk/holdings", { signal }),
+  saveDeskHolding: ({ symbol, quantity }: { symbol: string; quantity: string }) =>
+    requestJson<HoldingDesk>(`/api/situation/desk/holdings/${encodeURIComponent(symbol)}`, { method: "PUT", body: JSON.stringify({ quantity }) }),
+  removeDeskHolding: (symbol: string) => requestJson<HoldingDesk>(`/api/situation/desk/holdings/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+  refreshDeskHoldings: () => requestJson<HoldingDesk>("/api/situation/desk/holdings/refresh", { method: "POST" }),
+  getKoreaDisclosures: (symbol: string, refresh = false, signal?: AbortSignal) =>
+    requestJson<KoreaDisclosuresPayload>(`/api/situation/korea/disclosures?symbol=${encodeURIComponent(symbol)}&refresh=${refresh}`, { signal }),
+  getKoreaOpening: (refresh = false, signal?: AbortSignal) =>
+    requestJson<KoreaOpeningPayload>(`/api/situation/korea/opening?refresh=${refresh}`, { signal }),
+  getSituationDailyChart: (symbol: string, signal: AbortSignal) =>
+    requestJson<{ candles: SituationCandleBar[]; origin: string }>(
+      `/api/situation/chart/daily?symbol=${encodeURIComponent(symbol)}`, { signal },
+    ),
   setSituationContext: (symbol: string, timeframe: string) =>
-    requestJson<SituationRoomPayload>("/api/situation/context", {
+    requestJson<SituationRoomPayload & { market_update_needed: boolean }>("/api/situation/context", {
       method: "PUT",
+      body: JSON.stringify({ symbol, timeframe }),
+    }),
+  refreshContextMarket: (symbol: string, timeframe: string) =>
+    requestJson<void>("/api/situation/context/market", {
+      method: "POST",
       body: JSON.stringify({ symbol, timeframe }),
     }),
   setSituationWeights: (weights: {
@@ -393,32 +450,5 @@ export const api = {
     requestJson<SituationRoomPayload>("/api/situation/inspectorate/approve", {
       method: "POST",
       body: JSON.stringify(body),
-    }),
-  runWarGame: (scenario_prompt: string) =>
-    requestJson<SituationRoomPayload>("/api/situation/wargame", {
-      method: "POST",
-      body: JSON.stringify({ scenario_prompt }),
-    }),
-  runStaffDebate: () =>
-    requestJson<SituationRoomPayload>("/api/situation/debate", { method: "POST" }),
-  upsertHolding: (body: {
-    symbol: string;
-    weight_pct: number;
-    display_name?: string;
-    avg_price?: string;
-    memo?: string;
-  }) =>
-    requestJson<SituationRoomPayload>("/api/situation/holdings", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  deleteHolding: (holdingId: string) =>
-    requestJson<SituationRoomPayload>(
-      `/api/situation/holdings/${encodeURIComponent(holdingId)}`,
-      { method: "DELETE" },
-    ),
-  catchupPeriodicReports: () =>
-    requestJson<SituationRoomPayload>("/api/situation/periodic-reports/catchup", {
-      method: "POST",
     }),
 };

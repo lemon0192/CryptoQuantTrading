@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { ChartSurveillancePage } from "./pages/situation/ChartSurveillancePage";
-import { ExecutiveBriefPage } from "./pages/situation/ExecutiveBriefPage";
-import { InspectoratePage } from "./pages/situation/InspectoratePage";
-import { IntelVerificationPage } from "./pages/situation/IntelVerificationPage";
-import { ScenarioCommandPage } from "./pages/situation/ScenarioCommandPage";
+import { ChartSurveillancePage } from "./pages/ChartSurveillancePage";
+import { ConnectionSettingsPage } from "./pages/ConnectionSettingsPage";
+import { ExecutiveBriefPage } from "./pages/ExecutiveBriefPage";
+import { InspectoratePage } from "./pages/InspectoratePage";
+import { IntelVerificationPage } from "./pages/IntelVerificationPage";
+import { ScenarioCommandPage } from "./pages/ScenarioCommandPage";
+import { ThemeFlowsPage } from "./pages/ThemeFlowsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,6 +29,8 @@ export function App() {
             <Route path="intelligence" element={<IntelVerificationPage />} />
             <Route path="scenarios" element={<ScenarioCommandPage />} />
             <Route path="inspectorate" element={<InspectoratePage />} />
+            <Route path="themes" element={<ThemeFlowsPage />} />
+            <Route path="settings/connections" element={<ConnectionSettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

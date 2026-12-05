@@ -33,12 +33,14 @@ def fetch_binance_vision_klines(
     *,
     limit: int = 96,
     timeout: float = 5.0,
+    end: datetime | None = None,
 ) -> list[Candle]:
     """Fetch closed public spot klines from Binance's global market-data mirror."""
     interval = _BINANCE_INTERVALS.get(timeframe, "1h")
-    query = urllib.parse.urlencode(
-        {"symbol": symbol.upper(), "interval": interval, "limit": min(max(limit, 10), 200)}
-    )
+    params: dict[str, str | int] = {"symbol": symbol.upper(), "interval": interval, "limit": min(max(limit, 10), 200)}
+    if end is not None:
+        params["endTime"] = int(end.timestamp() * 1000) - 1
+    query = urllib.parse.urlencode(params)
     url = f"{_BINANCE_VISION_URL}?{query}"
     req = urllib.request.Request(
         url,
@@ -116,12 +118,12 @@ def fetch_public_spot_candles_with_status(
             bybit_market, timeframe, start, aligned_end
         )
         if len(batch.candles) >= 15:
-            return list(batch.candles), "bybit", now
+            return list(batch.candles), "bybit", datetime.now(tz=UTC)
     except Exception:
         pass
 
     candles = fetch_binance_vision_klines(symbol, timeframe, limit=bars, timeout=timeout)
-    return candles, "binance_vision", now
+    return candles, "binance_vision", datetime.now(tz=UTC)
 
 
 def fetch_public_spot_candles(
@@ -139,3 +141,19 @@ def fetch_public_spot_candles(
         timeout=timeout,
     )
     return candles
+
+
+def fetch_spot_maturity_candles(symbol: str, timeframe: Timeframe, expiry: datetime) -> list[Candle]:
+    """Fetch a narrow historical window when the regular feed no longer covers expiry."""
+    interval = int(timeframe.duration.total_seconds())
+    end = datetime.fromtimestamp(int(expiry.timestamp()) // interval * interval, tz=UTC)
+    try:
+        market = Market(Exchange.BYBIT, MarketKind.SPOT, symbol)
+        batch = BybitKlineSource(timeout=2.5, max_retries=0).fetch_batch(
+            market, timeframe, end - timeframe.duration * 2, end,
+        )
+        if any(bar.close_time == end and bar.known_at <= expiry for bar in batch.candles):
+            return list(batch.candles)
+    except DataSourceError:
+        pass
+    return fetch_binance_vision_klines(symbol, timeframe, limit=10, timeout=2.5, end=end)

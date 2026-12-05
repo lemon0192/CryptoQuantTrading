@@ -547,21 +547,6 @@ class MacroFeedSnapshot:
     source_statuses: tuple[FeedSourceStatus, ...] = ()
 
 
-_GENERAL_NEWS_RELEVANCE_KEYWORDS: tuple[str, ...] = (
-    "fed", "fomc", "ecb", "boj", "pboc", "central bank", "interest rate", "inflation", "cpi", "gdp",
-    "treasury", "bond", "yield", "dollar", "currency", "tariff", "trade", "sanction", "oil", "opec",
-    "energy", "economy", "recession", "stimulus", "debt", "deficit", "stock", "market", "bank",
-    "crypto", "bitcoin", "semiconductor", "chip", "ai", "china", "russia", "ukraine", "middle east",
-    "iran", "israel", "trump", "white house", "war", "ceasefire", "nuclear",
-    "금리", "연준", "물가", "환율", "관세", "무역", "제재", "유가", "경기", "증시", "반도체", "전쟁", "휴전",
-)
-
-
-def _is_market_relevant_news(text: str) -> bool:
-    low = text.lower()
-    return any(kw in low for kw in _GENERAL_NEWS_RELEVANCE_KEYWORDS)
-
-
 class MacroFeedCollector:
     """Collect public RSS headlines & FRED CSVs concurrently with ETag cache and circuit breaker."""
 
@@ -756,11 +741,9 @@ class MacroFeedCollector:
                 source_name=source_name,
                 default_domain=default_domain,
                 default_category=default_cat,
-                limit=8 if "BBC" in source_name else 4,
+                limit=4,
                 now=ref_now,
             )
-            if "BBC" in source_name:
-                parsed = [it for it in parsed if _is_market_relevant_news(it.summary)][:4]
             self._record_success(url, ref_now)
             status = "cached" if from_cache else "ok"
             msg = f"변경 없음 (캐시 {len(parsed)}건)" if from_cache else f"정상 ({len(parsed)}건)"

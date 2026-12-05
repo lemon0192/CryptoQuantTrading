@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from cryptoquanttrading import __version__
+from cryptoquanttrading.web.connection_checks import SOURCES, check_connection, list_connections
 from cryptoquanttrading.web.deps import SessionDep
 from cryptoquanttrading.web.schemas import SelectionUpdateRequest, SettingsUpdateRequest
 from cryptoquanttrading.web.state import safe_call
@@ -35,6 +37,22 @@ def get_dashboard(session: SessionDep) -> dict[str, object]:
 @router.get("/settings")
 def get_settings(session: SessionDep) -> dict[str, object]:
     return session.settings_payload()
+
+
+class ConnectionCheckRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=32)
+
+
+@router.get("/settings/connections")
+def get_connections(session: SessionDep) -> dict[str, object]:
+    return {"sources": list_connections(), "ai": session.situation_vm.ai_connection_stats()}
+
+
+@router.post("/settings/connections/check")
+def run_connection_check(body: ConnectionCheckRequest) -> dict[str, object]:
+    if body.source not in SOURCES:
+        raise HTTPException(status_code=404, detail="등록된 연결이 아니에요.")
+    return check_connection(body.source)
 
 
 @router.put("/settings")

@@ -15,7 +15,7 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8765",
+        target: `http://127.0.0.1:${Number(process.env.CQT_VITE_API_PORT || 8765)}`,
         changeOrigin: true,
         ws: true,
       },

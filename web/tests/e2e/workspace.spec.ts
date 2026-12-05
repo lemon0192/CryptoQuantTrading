@@ -7,21 +7,27 @@ test.describe("White House Trading Situation Room E2E", () => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
 
-    // 1. Executive Brief Board (Home)
+    // 1. Operations overview and expandable Executive Brief (Home)
     await page.goto("/");
     await expect(page.getByText("백악관 트레이딩 상황실")).toBeVisible();
     await expect(page.getByText("실거래 주문 원천 차단 · 읽기 전용 시세 관제")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "지금 상황" })).toBeVisible();
+    await expect(page.getByText("자동매매 미연결")).toBeVisible();
+    await expect(page.getByTestId("vip-three-lines")).toHaveCount(0);
+    await page.getByText("왜 이렇게 판단했나요?", { exact: true }).click();
     await expect(page.getByTestId("vip-three-lines")).toContainText("핵심 본질");
     await expect(page.getByTestId("redteam-invalidation")).toContainText("판단 폐기 기준선");
-    await expect(page.getByTestId("data-freshness-badge")).toBeVisible();
     await expect(page.getByTestId("invalidation-watch-badge")).toBeVisible();
     await expect(page.getByTestId("timeframe-consensus")).toBeVisible();
-    await expect(page.getByTestId("source-status-strip")).toBeVisible();
+    await expect(page.getByTestId("source-status-strip")).toHaveCount(0);
     await page.getByTestId("toggle-evidence-btn").click();
     await expect(page.getByTestId("evidence-trace-list")).toBeVisible();
 
     // Switch symbol to ETHUSDT & timeframe to 4h
-    await page.locator("#global-symbol-select").selectOption("ETHUSDT");
+    await page.getByRole("button", { name: /^관제 종목 / }).click();
+    const marketPicker = page.getByRole("dialog", { name: "관제 종목 선택" });
+    await marketPicker.getByRole("button", { name: "코인", exact: true }).click();
+    await marketPicker.getByRole("button", { name: "이더리움 ETHUSDT" }).click();
     await expect(page.getByTestId("vip-three-lines")).toContainText("ETHUSDT");
     await page.locator("#global-timeframe-select").selectOption("4h");
     await expect(page.getByTestId("vip-three-lines")).toContainText("4h");
@@ -72,5 +78,49 @@ test.describe("White House Trading Situation Room E2E", () => {
     await page.getByRole("button", { name: "닫기" }).click();
 
     expect(errors).toEqual([]);
+  });
+
+  test("browses markets by keyboard and selects separate daily indexes, shares, and ETFs on mobile", async ({ page }) => {
+    const before = await (await page.request.get("/api/situation")).json();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/");
+      const trigger = page.getByRole("button", { name: /^관제 종목 / });
+      const picker = page.getByRole("dialog", { name: "관제 종목 선택" });
+      await expect(trigger).toBeEnabled();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      await expect(picker).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await expect(trigger).toBeFocused();
+
+      for (const [market, group, option, symbol, label] of [
+        ["한국 시장", "주요 지수", "코스피 KOSPI", "KOSPI", "코스피"],
+        ["한국 시장", "개별 종목", "삼성전자 005930", "005930", "삼성전자"],
+        ["미국 시장", "주요 지수", "나스닥 100 지수 NDX", "NDX", "나스닥 100 지수"],
+        ["미국 시장", "ETF", "나스닥 100 ETF QQQ", "QQQ", "나스닥 100 ETF (QQQ)"],
+      ]) {
+        const priorLabel = await trigger.locator("strong").innerText();
+        await trigger.click();
+        await picker.getByRole("button", { name: market, exact: true }).click();
+        await expect(trigger.locator("strong")).toHaveText(priorLabel);
+        await picker.getByRole("region", { name: group, exact: true }).getByRole("button", { name: option, exact: true }).click();
+        await expect(picker).toBeHidden();
+        await expect(trigger).toBeEnabled();
+        await expect(trigger).toContainText(label);
+        const unit = page.getByRole("combobox", { name: "시간 단위" });
+        await expect(unit).toHaveValue("1d");
+        await expect(unit).toBeDisabled();
+        const selected = await (await page.request.get("/api/situation")).json();
+        expect(selected).toMatchObject({ symbol, timeframe: "1d", live_trading_enabled: false });
+      }
+
+      await page.reload();
+      await expect(trigger).toContainText("나스닥 100 ETF (QQQ)");
+      await expect(page.getByRole("button", { name: "새 자료 받기" })).toBeVisible();
+    } finally {
+      await page.request.put("/api/situation/context", { data: { symbol: before.symbol, timeframe: before.timeframe } });
+    }
   });
 });

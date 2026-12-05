@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,7 +37,10 @@ from cryptoquanttrading.domain.models import Candle, Exchange, Market, MarketKin
 from cryptoquanttrading.errors import DataSourceError, ValidationError
 from cryptoquanttrading.release.integrity_audit import audit_codebase_invariants
 from cryptoquanttrading.storage.situation_store import SituationRoomStore
-from cryptoquanttrading.ui.situation_vm import SituationRoomViewModel
+from cryptoquanttrading.ui.situation_vm import (
+    SituationRoomViewModel,
+    build_fallback_situation_candles,
+)
 from cryptoquanttrading.web.app import create_app
 
 
@@ -333,8 +339,6 @@ def test_situation_api_endpoints_and_persistence(tmp_path: Path, monkeypatch: py
 
 
 def test_p11_invalidation_closed_bar_only_decay_freshness_consensus_and_delta(tmp_path: Path) -> None:
-    from datetime import timedelta
-
     from cryptoquanttrading.core.research.situation_room import (
         build_timeframe_consensus,
         compute_intel_decay,
@@ -520,3 +524,183 @@ def test_p11_invalidation_closed_bar_only_decay_freshness_consensus_and_delta(tm
     p2 = vm.payload()
     assert "지난 보고 대비:" in str(p2["brief_delta"])
     assert p2["timeframe_consensus"]["total_count"] >= 1
+
+
+def test_market_receipt_belongs_to_selected_context(tmp_path: Path) -> None:
+    def fetch(symbol: str, timeframe: Timeframe) -> list[Candle]:
+        if symbol == "BTCUSDT" and timeframe is Timeframe.HOUR_1:
+            return _make_candles(48)
+        return []
+
+    vm = SituationRoomViewModel(tmp_path, candle_fetcher=fetch)
+    first = vm.payload()["source_statuses"][0]["received_at_utc"]
+    assert datetime.fromisoformat(first).utcoffset() == timedelta(0)
+
+    fallback = vm.set_context("QQQ", "1d")
+    assert fallback["data_origin"] == "SEED"
+    assert fallback["source_statuses"][0]["received_at_utc"] is None
+    assert vm.set_context("BTCUSDT", "1h")["source_statuses"][0]["received_at_utc"] == first
+
+
+def test_context_switch_does_not_wait_for_market_and_reuses_completed_bars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = AppConfig.from_env({"CQT_DATA_DIR": str(tmp_path)})
+    app = create_app(config=cfg, allow_test_host=True)
+    vm = app.state.session.situation_vm
+    vm._allow_live_market = True
+    started, release = Event(), Event()
+    calls = []
+
+    def fetch(symbol: str, timeframe: Timeframe) -> tuple[str, list[Candle], str, datetime, str]:
+        calls.append((symbol, timeframe))
+        started.set()
+        if not release.wait(timeout=5):
+            raise RuntimeError("test did not release the provider")
+        return timeframe.value, build_fallback_situation_candles(symbol, timeframe), "test", datetime.now(UTC), "LIVE"
+
+    monkeypatch.setattr(vm, "_fetch_tf_candles", fetch)
+    eth = {"symbol": "ETHUSDT", "timeframe": "1h"}
+    btc = {"symbol": "BTCUSDT", "timeframe": "1h"}
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        initial = client.put("/api/situation/context", json=eth).json()
+        assert initial["symbol"] == "ETHUSDT"
+        assert initial["data_origin"] == "SEED"
+        assert initial["market_update_needed"] is True
+        assert initial["live_trading_enabled"] is False
+        assert not started.is_set()
+        source = pool.submit(client.post, "/api/situation/context/market", json=eth)
+        try:
+            assert started.wait(timeout=3)
+            switch = pool.submit(client.put, "/api/situation/context", json=btc)
+            assert switch.result(timeout=3).json()["symbol"] == "BTCUSDT"
+            assert source.running()
+        finally:
+            release.set()
+        assert source.result(timeout=3).status_code == 204
+        assert client.get("/api/situation").json()["symbol"] == "BTCUSDT"
+        cached = client.put("/api/situation/context", json=eth).json()
+        assert cached["data_origin"] == "LIVE"
+        assert cached["market_update_needed"] is False
+        assert cached["source_statuses"][0]["received_at_utc"]
+        assert calls == [("ETHUSDT", Timeframe.HOUR_1)]
+
+
+def test_daily_chart_fetch_does_not_switch_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app(config=AppConfig.from_env({"CQT_DATA_DIR": str(tmp_path)}), allow_test_host=True)
+    vm = app.state.session.situation_vm
+    vm._allow_live_market = True
+    calls = []
+
+    def fetch(symbol: str, timeframe: Timeframe) -> tuple[str, list[Candle], str, datetime, str]:
+        calls.append((symbol, timeframe))
+        return timeframe.value, build_fallback_situation_candles(symbol, timeframe), "bybit", datetime.now(UTC), "LIVE"
+
+    monkeypatch.setattr(vm, "_fetch_tf_candles", fetch)
+    with TestClient(app) as client:
+        report = client.put("/api/situation/context", json={"symbol": "BTCUSDT", "timeframe": "1h"}).json()
+        missing = client.get("/api/situation/chart/daily", params={"symbol": "ETHUSDT"})
+        assert missing.json() == {"candles": [], "origin": "UNAVAILABLE"}
+        chart = client.get("/api/situation/chart/daily", params={"symbol": "BTCUSDT"}).json()
+        assert chart["origin"] == "LIVE"
+        assert len(chart["candles"]) >= 10
+        assert client.get("/api/situation/chart/daily", params={"symbol": "BTCUSDT"}).json() == chart
+        updated = client.get("/api/situation").json()
+        assert updated["timeframe"] == "1h"
+        assert updated["chart_series"] == report["chart_series"]
+        assert calls == [("BTCUSDT", Timeframe.DAY_1)]
+
+
+def test_context_daily_source_and_retry_do_not_replace_previous_bars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = AppConfig.from_env({"CQT_DATA_DIR": str(tmp_path)})
+    app = create_app(config=cfg, allow_test_host=True)
+    vm = app.state.session.situation_vm
+    vm._allow_live_market = True
+    received_at = datetime.now(UTC) - timedelta(minutes=6)
+    bars = build_fallback_situation_candles("QQQ", Timeframe.DAY_1)
+    calls = []
+
+    def fetch(symbol: str, timeframe: Timeframe) -> tuple[str, list[Candle], str, datetime, str]:
+        calls.append((symbol, timeframe))
+        return timeframe.value, bars if len(calls) == 1 else [], "stooq", received_at, "DELAYED"
+
+    monkeypatch.setattr(vm, "_fetch_tf_candles", fetch)
+    daily = {"symbol": "QQQ", "timeframe": "1d"}
+    intraday = {"symbol": "QQQ", "timeframe": "4h"}
+    with TestClient(app) as client:
+        selected = client.put("/api/situation/context", json=intraday).json()
+        assert selected["timeframe"] == "1d"
+        assert selected["supported_timeframes"] == [{"value": "1d", "label": "일간 흐름"}]
+        assert selected["market_update_needed"] is True
+        assert client.post("/api/situation/context/market", json=intraday).status_code == 204
+        assert not calls
+        assert client.post("/api/situation/context/market", json=daily).status_code == 204
+        prior = client.get("/api/situation").json()
+        assert prior["is_delayed"] is True
+        assert client.put("/api/situation/context", json=daily).json()["market_update_needed"] is True
+        assert client.post("/api/situation/context/market", json=daily).status_code == 204
+        failed = client.get("/api/situation").json()
+        assert failed["source_statuses"][0]["status"] == "refresh_failed"
+        assert failed["source_statuses"][0]["received_at_utc"] == prior["source_statuses"][0]["received_at_utc"]
+        assert failed["chart_series"] == prior["chart_series"]
+        assert client.put("/api/situation/context", json=daily).json()["market_update_needed"] is False
+        assert client.post("/api/situation/context/market", json=daily).status_code == 204
+        assert calls == [("QQQ", Timeframe.DAY_1)] * 2
+
+
+def test_daily_watchlist_missing_data_then_reuses_last_real_quotes_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = AppConfig.from_env({"CQT_DATA_DIR": str(tmp_path)})
+    app = create_app(config=cfg, allow_test_host=True)
+    vm = app.state.session.situation_vm
+    vm._allow_live_market = True
+    received_at = datetime.now(UTC)
+    bars = build_fallback_situation_candles("005930", Timeframe.DAY_1, now=received_at - timedelta(days=1))
+    bars = [replace(bar, open=Decimal("195000"), high=Decimal("196000"), low=Decimal("191000"), close=Decimal("193200")) for bar in bars]
+    monkeypatch.setattr(vm, "_fetch_tf_candles", lambda _sym, tf: (tf.value, bars, "yahoo", received_at, "DELAYED"))
+    with TestClient(app) as client:
+        request = {"symbol": "005930", "timeframe": "1d"}
+        blank = client.put("/api/situation/context", json=request).json()
+        assert blank["data_origin"] == "UNAVAILABLE"
+        assert blank["chart_series"]["candles"] == []
+        assert blank["brief"]["scenarios"] == []
+        assert blank["brief"]["freshness"]["level"] == "unavailable"
+        assert blank["live_trading_enabled"] is False
+        assert client.post("/api/situation/context/market", json=request).status_code == 204
+        current = client.get("/api/situation").json()
+        assert current["data_origin"] == "DELAYED"
+        assert "193,200원" in current["brief"]["vip_summary"]["essence"]
+        assert "원" in current["brief"]["scenarios"][0]["target_zone"]
+        assert current["instrument"]["currency"] == "KRW"
+
+    after_restart = create_app(config=cfg, allow_test_host=True).state.session.situation_vm.payload()
+    assert after_restart["symbol"] == "005930"
+    assert after_restart["data_origin"] == "SNAPSHOT"
+    assert after_restart["is_delayed"] is True
+    assert after_restart["chart_series"] == current["chart_series"]
+    assert after_restart["source_statuses"][0]["received_at_utc"] == received_at.isoformat()
+    assert "Yahoo Finance" in after_restart["source_statuses"][0]["name"]
+
+
+def test_failed_market_refresh_keeps_the_previous_receipt(tmp_path: Path) -> None:
+    available = True
+
+    def fetch(symbol: str, timeframe: Timeframe) -> list[Candle]:
+        return _make_candles(48) if available and timeframe is Timeframe.HOUR_1 else []
+
+    vm = SituationRoomViewModel(tmp_path, candle_fetcher=fetch, http_get=lambda *_: "<rss><channel/></rss>")
+    first = vm.payload()["source_statuses"][0]
+    available = False
+    vm.refresh_all()
+    failed = vm.payload()["source_statuses"][0]
+    assert failed["status"] == "refresh_failed"
+    assert failed["received_at_utc"] == first["received_at_utc"]
+
+    available = True
+    vm.refresh_all()
+    recovered = vm.payload()["source_statuses"][0]
+    assert recovered["status"] == "ok"
+    assert recovered["received_at_utc"] > failed["received_at_utc"]

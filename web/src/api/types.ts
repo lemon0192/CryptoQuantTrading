@@ -448,8 +448,6 @@ export interface Desk6RedTeamPayload {
   invalidation_watch?: InvalidationWatchPayload;
   pattern_sample_count?: number | null;
   sample_sufficiency_warning?: string;
-  confidence_cap_pct?: number | null;
-  red_team_rules_triggered?: string[];
 }
 
 export interface DataFreshnessPayload {
@@ -467,6 +465,7 @@ export interface FeedSourceStatusPayload {
   status: "ok" | "cached" | "fallback" | "circuit_open" | "error" | "seed" | string;
   item_count: number;
   last_ok_at: string;
+  received_at_utc?: string | null;
   message: string;
 }
 
@@ -495,64 +494,29 @@ export interface AiStatsPayload {
   cache_hits: number;
   fast_model: string;
   reasoning_model: string;
-  tier_policy?: Array<{ tier: string; label: string; cost: string; scope: string }>;
 }
 
-export interface PeriodicReportPayload {
-  report_id: string;
-  slot_key: string;
-  slot_label: string;
-  scheduled_for_utc: string;
-  generated_at_utc: string;
-  is_missed_catchup: boolean;
-  symbol: string;
-  posture_level: number;
-  headline: string;
-  summary: string;
+export interface ConnectionSource {
+  id: string;
+  name: string;
+  group: "market" | "intel" | "ai";
+  role: string;
+  module: string;
+  target: string;
+  setting: string;
+  configured: boolean;
 }
 
-export interface HoldingExposurePayload {
-  holding_id: string;
-  symbol: string;
-  display_name: string;
-  weight_pct: number;
-  risk_level: string;
-  impact_summary: string;
-  action_hint: string;
+export interface ConnectionCheck {
+  status: "ok" | "unconfigured" | "denied" | "no_data" | "error";
+  message: string;
+  checked_at: string;
+  elapsed_ms: number | null;
 }
 
-export interface WarGameResultPayload {
-  scenario_prompt: string;
-  is_simulation: boolean;
-  isolation_notice: string;
-  baseline_posture_level: number;
-  simulated_posture_level: number;
-  simulated_posture_label: string;
-  simulated_up_pct: number;
-  simulated_flat_pct: number;
-  simulated_down_pct: number;
-  desk_impacts: string[];
-  recommended_contingency: string;
-}
-
-export interface StaffDebatePayload {
-  symbol: string;
-  generated_at_utc: string;
-  mode: string;
-  turns: Array<{ round_no: number; speaker: string; stance: string; argument: string }>;
-  winner_stance: string;
-  verdict_headline: string;
-  action_guideline: string;
-}
-
-export interface NewsClusterPayload {
-  cluster_id: string;
-  representative_id: string;
-  representative_title: string;
-  domain: string;
-  direction: string;
-  item_ids: string[];
-  duplicate_count: number;
+export interface ConnectionsPayload {
+  sources: ConnectionSource[];
+  ai: AiStatsPayload;
 }
 
 export interface FutureScenarioPayload {
@@ -758,6 +722,7 @@ export interface InspectorateForecastRowPayload {
   issued_at_utc: string;
   expires_at_utc: string;
   horizon_bars: number;
+  maturity_session: string | null;
   anchor_close: number;
   up_prob_pct: number;
   flat_prob_pct: number;
@@ -794,86 +759,12 @@ export interface InspectorateReportPayload {
   approvals: InspectorateApprovalPayload[];
 }
 
-export interface DisclosureRecordPayload {
-  disclosure_id: string;
-  symbol: string;
-  company_name: string;
-  source: string;
-  source_label: string;
-  form_type: string;
-  title: string;
-  summary: string;
-  published_at_utc: string;
-  available_at_utc: string;
-  trust_tier: string;
-  trust_tier_label: string;
-  category: string;
-  category_label: string;
-  direction: string;
-  impact_score: number;
-  is_dilution: boolean;
-  is_insider_sell: boolean;
-  url: string;
-  is_example: boolean;
-}
-
-export interface KrSupplyPayload {
-  symbol: string;
-  regime: string;
-  regime_label: string;
-  severity: string;
-  score: number;
-  fx_foreign_outflow_alert: boolean;
-  summary_line: string;
-  foreign_net_krw_100m: number;
-  institution_net_krw_100m: number;
-  retail_net_krw_100m: number;
-  short_ratio_pct: number;
-  credit_balance_change_pct: number;
-  usdkrw_change_pct: number;
-  is_example: boolean;
-}
-
-export interface CrossCheckFindingPayload {
-  code: string;
-  key: string;
-  title: string;
-  triggered: boolean;
-  tone: string;
-  detail: string;
-}
-
-export interface UsToKrPreOpenBriefPayload {
-  headline: string;
-  us_session_summary: string;
-  kr_outlook_tone: string;
-  key_watchpoints: string[];
-  generated_at_utc: string;
-}
-
-export interface MarketOverviewSymbolPayload {
-  symbol: string;
+export interface SituationSymbolOption {
+  value: string;
   label: string;
-  price: number;
-  currency: string;
-  change_pct: number;
-  active: boolean;
-}
-
-export interface MarketOverviewPayload {
-  theater: string;
-  title: string;
-  benchmark_symbol: string;
-  benchmark_label: string;
-  benchmark_price: number;
-  benchmark_currency: string;
-  benchmark_change_pct: number;
-  tone: "bull" | "bear" | "neutral" | string;
-  session_label: string;
-  is_trading_active: boolean;
-  active: boolean;
-  summary_line: string;
-  symbols: MarketOverviewSymbolPayload[];
+  market: "kr_equity" | "us_equity" | "crypto" | "macro";
+  asset_class: string;
+  daily_only: boolean;
 }
 
 export interface SituationRoomPayload {
@@ -881,7 +772,7 @@ export interface SituationRoomPayload {
   simulation_only: true;
   symbol: string;
   symbol_label: string;
-  supported_symbols: Array<{ value: string; label: string }>;
+  supported_symbols: SituationSymbolOption[];
   timeframe: string;
   timeframe_label: string;
   supported_timeframes: Array<{ value: string; label: string }>;
@@ -890,20 +781,9 @@ export interface SituationRoomPayload {
   instrument?: InstrumentSpecPayload;
   session_status?: SessionStatusPayload;
   theater_sessions?: TheaterSessionPayload[];
-  market_overviews?: MarketOverviewPayload[];
   is_delayed?: boolean;
   event_standby?: EventStandbyPayload;
   cross_market?: CrossMarketPayload;
-  disclosures?: DisclosureRecordPayload[];
-  kr_supply?: KrSupplyPayload;
-  cross_checks_7_12?: CrossCheckFindingPayload[];
-  kr_preopen_brief?: UsToKrPreOpenBriefPayload;
-  periodic_reports?: PeriodicReportPayload[];
-  missed_report_count?: number;
-  holdings_exposure?: HoldingExposurePayload[];
-  last_war_game?: WarGameResultPayload | null;
-  last_debate?: StaffDebatePayload | null;
-  news_clusters?: NewsClusterPayload[];
   inspectorate?: InspectorateReportPayload;
   data_origin: string;
   data_origin_label: string;
@@ -921,4 +801,52 @@ export interface SituationRoomPayload {
   };
   executive_memo: string;
   qa_messages: SituationQaMessage[];
+}
+export interface KoreaDisclosure {
+  receipt: string;
+  symbol: string;
+  company: string;
+  title: string;
+  category: string;
+  dilution_risk: boolean;
+  correction: boolean;
+  published_at: string;
+  url: string;
+}
+
+export interface KoreaFilingStatus {
+  company: string;
+  status: "ready" | "empty" | "saved" | "error";
+  received_at: string | null;
+}
+
+export interface KoreaDisclosuresPayload extends KoreaFilingStatus {
+  symbol: string;
+  items: KoreaDisclosure[];
+}
+
+export type KoreaOpeningQuote = { symbol: string; status: "missing" } | {
+  symbol: string;
+  status: "delayed" | "saved";
+  observation_date: string;
+  value: number;
+  change: number | null;
+  source: string;
+  received_at: string;
+};
+
+export interface KoreaOpeningReport {
+  date: string;
+  cutoff: string;
+  received_at: string | null;
+  market: "closed" | "preopen" | "reference";
+  quotes: KoreaOpeningQuote[];
+  disclosures: KoreaDisclosure[];
+  filing_statuses: KoreaFilingStatus[];
+  checks: string[];
+}
+
+export interface KoreaOpeningPayload extends KoreaOpeningReport {
+  status: "ready" | "saved" | "error";
+  saved_report: KoreaOpeningReport | null;
 }

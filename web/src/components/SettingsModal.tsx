@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { ThemeVariant, UISettingsPayload } from "../api/types";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
@@ -89,10 +90,10 @@ export function SettingsModal() {
     { keys: "Ctrl + 2", label: "제1·2본부 · 차트 및 이상 매매 감시실" },
     { keys: "Ctrl + 3", label: "제3·4·5본부 · 발언 해독 및 첩보 검증실" },
     { keys: "Ctrl + 4", label: "비서실장실 · 미래 3대 시나리오 및 문답" },
-    { keys: "Ctrl + 5", label: "감찰관실 · 사후 검증 및 VIP 결재" },
+    { keys: "Ctrl + 6", label: "API 연결 설정" },
     { keys: "Alt + H", label: "고대비 모드 바로 켜기 / 끄기" },
     { keys: "Ctrl + = / -", label: "화면 글자 크기 키우기 / 줄이기" },
-    { keys: "Esc", label: "설정창 닫기 또는 진행 중 갱신 취소" },
+    { keys: "Esc", label: "설정창 또는 자료 받기 상태 창 닫기" },
   ];
 
   return (
@@ -115,6 +116,8 @@ export function SettingsModal() {
             닫기
           </button>
         </div>
+
+        <Link className="btn" to="/settings/connections" onClick={() => setOpen(false)}>API 연결 설정 열기</Link>
 
         <div className="field">
           <label htmlFor="theme-select">색상 테마 고르기</label>

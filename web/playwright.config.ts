@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const port = Number(process.env.CQT_E2E_PORT || 18765);
+const devWebPort = process.env.CQT_E2E_DEV_WEB_PORT;
 const dataDir = process.env.CQT_E2E_DATA_DIR || "/tmp/opencode/cqt-e2e-data";
 
 function findChromium(): string | undefined {
@@ -22,6 +23,13 @@ function findChromium(): string | undefined {
 }
 
 const executablePath = findChromium();
+const apiServer = {
+  command: `CQT_DATA_DIR=${JSON.stringify(dataDir)} python -m uvicorn --factory cryptoquanttrading.web.app:create_app --host 127.0.0.1 --port ${port}`,
+  cwd: "..",
+  url: `http://127.0.0.1:${port}/api/health`,
+  reuseExistingServer: false,
+  timeout: 25_000,
+};
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -30,15 +38,15 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   use: {
-    baseURL: `http://127.0.0.1:${port}`,
+    baseURL: `http://127.0.0.1:${devWebPort || port}`,
     headless: true,
     launchOptions: executablePath ? { executablePath } : undefined,
   },
-  webServer: {
-    command: `CQT_DATA_DIR=${dataDir} python -m uvicorn --factory cryptoquanttrading.web.app:create_app --host 127.0.0.1 --port ${port}`,
-    cwd: "..",
-    url: `http://127.0.0.1:${port}/api/health`,
+  webServer: devWebPort ? [apiServer, {
+    command: `npm exec vite -- --host 127.0.0.1 --port ${Number(devWebPort)} --strictPort`,
+    env: { CQT_VITE_API_PORT: String(port) },
+    url: `http://127.0.0.1:${devWebPort}`,
     reuseExistingServer: false,
     timeout: 25_000,
-  },
+  }] : apiServer,
 });

@@ -203,15 +203,3 @@ class InspectorateApprovalRequest(BaseModel):
     decision: str = "approved"
     vip_stance: str = "none"
     memo: str = ""
-
-
-class SituationWarGameRequest(BaseModel):
-    scenario_prompt: str = ""
-
-
-class SituationHoldingRequest(BaseModel):
-    symbol: str = ""
-    weight_pct: float = 10.0
-    display_name: str = ""
-    avg_price: str = ""
-    memo: str = ""
