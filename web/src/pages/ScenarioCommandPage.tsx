@@ -212,7 +212,9 @@ export function ScenarioCommandPage() {
               {brief.scenarios.map((scenario) => (
                 <li key={scenario.code}>
                   <span className={`scenario-probability-dot ${scenario.stance}`} aria-hidden="true" />
-                  <span className="scenario-probability-name">{scenario.title}</span>
+                  <span className="scenario-probability-name" title={scenario.title}>
+                    {scenario.stance === "bullish" ? "상승" : scenario.stance === "bearish" ? "하락" : "횡보"}
+                  </span>
                   <strong>{scenario.probability_pct}%</strong>
                 </li>
               ))}
