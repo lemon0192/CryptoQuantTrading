@@ -27,6 +27,7 @@ export function ScenarioCommandPage() {
   const [question, setQuestion] = useState("");
   const [askError, setAskError] = useState("");
   const [memoError, setMemoError] = useState("");
+  const [selectedScenarioCode, setSelectedScenarioCode] = useState("");
 
   useEffect(() => {
     if (data?.brief?.weights) {
@@ -36,6 +37,15 @@ export function ScenarioCommandPage() {
       setIntelW(data.brief.weights.intel);
     }
   }, [data?.brief?.weights]);
+
+  useEffect(() => {
+    const scenarios = data?.brief?.scenarios ?? [];
+    if (scenarios.length > 0 && !scenarios.some((scenario) => scenario.code === selectedScenarioCode)) {
+      setSelectedScenarioCode(
+        [...scenarios].sort((a, b) => b.probability_pct - a.probability_pct)[0]?.code ?? "",
+      );
+    }
+  }, [data?.brief?.scenarios, selectedScenarioCode]);
 
   const weightsMutation = useMutation({
     mutationFn: api.setSituationWeights,
@@ -220,49 +230,47 @@ export function ScenarioCommandPage() {
               ))}
             </ul>
           </div>
-          <div className="scenario-grid" data-testid="scenario-cards-grid">
-          {brief.scenarios.map((sc) => (
-            <article key={sc.code} className={`scenario-card ${sc.stance}`}>
-              <div className="desk-card-head">
-                <h3 className="desk-dept-title" style={{ margin: 0 }}>
-                  {sc.title}
-                </h3>
-                <span className={`${directionPillClass(sc.stance)} num`}>
-                  예상 확률 {sc.probability_pct}%
+          <div className="scenario-choice-grid" role="group" aria-label="상세 내용을 볼 시나리오 선택" data-testid="scenario-cards-grid">
+            {brief.scenarios.map((sc) => (
+              <button
+                key={sc.code}
+                type="button"
+                className={`scenario-choice ${sc.stance}${selectedScenarioCode === sc.code ? " selected" : ""}`}
+                aria-pressed={selectedScenarioCode === sc.code}
+                onClick={() => setSelectedScenarioCode(sc.code)}
+              >
+                <span className={`scenario-choice-icon ${sc.stance}`} aria-hidden="true">
+                  {sc.stance === "bullish" ? "↗" : sc.stance === "bearish" ? "↘" : "↔"}
+                </span>
+                <span className="scenario-choice-copy">
+                  <span className="scenario-choice-title">{sc.title}</span>
+                  <span className="scenario-choice-hint">
+                    {sc.stance === "bullish" ? "상승" : sc.stance === "bearish" ? "하락" : "횡보"} 가능성
+                  </span>
+                </span>
+                <strong className="scenario-choice-probability num">{sc.probability_pct}%</strong>
+              </button>
+            ))}
+          </div>
+          {brief.scenarios.filter((sc) => sc.code === selectedScenarioCode).map((sc) => (
+            <article key={sc.code} className={`scenario-detail-card ${sc.stance}`} aria-live="polite">
+              <div className="scenario-detail-head">
+                <div>
+                  <span className="field-hint">선택한 전개 · 예상 확률 {sc.probability_pct}%</span>
+                  <h3 className="panel-title">{sc.stance === "bullish" ? "상승 전개" : sc.stance === "bearish" ? "하락 전개" : "횡보 전개"} 대응 세부</h3>
+                </div>
+                <span className={directionPillClass(sc.stance)}>
+                  {sc.stance === "bullish" ? "상승 시" : sc.stance === "bearish" ? "하락 시" : "횡보 시"} 대응
                 </span>
               </div>
-
-              <div className="intel-layer-grid">
-                <div className="intel-layer-row">
-                  <div className="intel-layer-label">전개 전제 조건</div>
-                  <p className="intel-layer-text" style={{ fontSize: "0.85rem" }}>
-                    {sc.trigger_condition}
-                  </p>
-                </div>
-                <div className="intel-layer-row">
-                  <div className="intel-layer-label">핵심 가격 구간</div>
-                  <p className="intel-layer-text num" style={{ fontSize: "0.85rem", fontWeight: 700 }}>
-                    {sc.target_zone}
-                  </p>
-                </div>
-                <div className="intel-layer-row">
-                  <div className="intel-layer-label">권고 대응 지침</div>
-                  <p className="intel-layer-text" style={{ fontSize: "0.85rem" }}>
-                    {sc.vip_action}
-                  </p>
-                </div>
-                <div className="intel-layer-row">
-                  <div className="intel-layer-label" style={{ color: "var(--bear)" }}>
-                    시나리오 폐기 기준선
-                  </div>
-                  <p className="intel-layer-text" style={{ fontSize: "0.84rem" }}>
-                    {sc.invalidation_line}
-                  </p>
-                </div>
+              <div className="scenario-detail-grid">
+                <div className="scenario-detail-item"><span>이 전개가 이어질 조건</span><p>{sc.trigger_condition}</p></div>
+                <div className="scenario-detail-item"><span>살펴볼 가격 구간</span><p className="num">{sc.target_zone}</p></div>
+                <div className="scenario-detail-item"><span>권고 대응</span><p>{sc.vip_action}</p></div>
+                <div className="scenario-detail-item invalidation"><span>판단을 거둘 기준</span><p>{sc.invalidation_line}</p></div>
               </div>
             </article>
           ))}
-          </div>
         </> : <p className="desk-prose" role="status">일간 시세를 받으면 시나리오와 참모 문답을 이용할 수 있어요.</p>}
       </section>
 

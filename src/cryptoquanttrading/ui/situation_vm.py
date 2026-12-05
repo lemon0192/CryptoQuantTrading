@@ -18,6 +18,7 @@ from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_spot_maturity_candles,
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
+from cryptoquanttrading.adapters.market_quotes import SituationQuoteService
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
 from cryptoquanttrading.adapters.us_macro_sources import (
     YAHOO_DAILY_EQUITY_SYMBOLS,
@@ -261,6 +262,9 @@ class SituationRoomViewModel:
         self._collector = MacroFeedCollector(http_get=http_get, timeout_seconds=5.0)
         self._candle_fetcher = candle_fetcher
         self._allow_live_market = allow_live_market
+        self._quote_service = SituationQuoteService(allow_live_market=allow_live_market)
+        self._chart_annotation_key: tuple[str, str] | None = None
+        self._chart_annotation_text: dict[str, tuple[str, str]] = {}
 
         saved = self._store.load_state()
         raw_sym = str(saved["symbol"]).upper()
@@ -282,6 +286,7 @@ class SituationRoomViewModel:
         self._market_refresh_failures: set[tuple[str, str]] = set()
         self._market_retry_after: dict[tuple[str, str], datetime] = {}
         self._market_updates: dict[tuple[str, str], Future[None]] = {}
+        self._chart_annotation_mode = "analysis"
         raw_statuses = saved.get("source_statuses")
         self._feed_source_statuses: list[dict[str, object]] = (
             list(raw_statuses) if isinstance(raw_statuses, list) else []
@@ -303,6 +308,59 @@ class SituationRoomViewModel:
 
     def ai_connection_stats(self) -> dict[str, object]:
         return self._ai.stats()
+
+    def live_quote(self, symbol: str) -> dict[str, object]:
+        """Fetch an ephemeral, read-only quote without changing the analytical candle set."""
+        clean = symbol.strip().upper()
+        return self._quote_service.fetch(clean)
+
+    def generate_chart_annotations(self) -> dict[str, object]:
+        """Ask the configured model to explain only verified numeric chart anchors."""
+        if self._data_origin in {"SEED", "UNAVAILABLE"} or not self._candles:
+            self._chart_annotation_key = None
+            self._chart_annotation_text = {}
+            return self.payload()
+
+        brief, _items = self.current_brief()
+        d1 = brief.desk1
+        anchors = [
+            {
+                "anchor_id": "support",
+                "kind": "support",
+                "price": float(d1.support_price),
+                "label": "지지선",
+                "source": "제1본부 기술 분석",
+                "detail": d1.summary_line,
+            },
+            {
+                "anchor_id": "resistance",
+                "kind": "resistance",
+                "price": float(d1.resistance_price),
+                "label": "저항선",
+                "source": "제1본부 기술 분석",
+                "detail": d1.summary_line,
+            },
+            {
+                "anchor_id": "invalidation",
+                "kind": "invalidation",
+                "price": float(brief.desk6.invalidation_price),
+                "label": "판단 폐기 기준",
+                "source": "제6본부 레드팀",
+                "detail": brief.desk6.invalidation_rule,
+            },
+        ]
+        descriptions, mode = self._ai.generate_chart_annotations(
+            symbol=self._symbol,
+            timeframe=self._timeframe.value,
+            anchors=anchors,
+        )
+        self._chart_annotation_key = (self._symbol, self._timeframe.value)
+        self._chart_annotation_text = {
+            row["anchor_id"]: (row["label"], row["detail"])
+            for row in descriptions
+        }
+        self._chart_annotation_mode = mode
+        return self.payload()
 
     def _resolve_candles(
         self,
@@ -504,6 +562,9 @@ class SituationRoomViewModel:
         self._market_refresh_failures.discard(key)
         self._market_retry_after.pop(key, None)
         if key == (self._symbol, self._timeframe.value):
+            self._chart_annotation_key = None
+            self._chart_annotation_text = {}
+            self._chart_annotation_mode = "analysis"
             self._candles, self._data_origin, self._market_venue = entry
         if origin == "DELAYED" and key[1] == Timeframe.DAY_1.value and get_instrument_spec(key[0]).theater in _EQUITY_THEATERS:
             try:
@@ -1148,6 +1209,39 @@ class SituationRoomViewModel:
             "chart_series": {
                 "candles": candle_rows,
             },
+            "chart_annotations": self._chart_annotations_payload(brief),
+            "chart_annotation_mode": (
+                self._chart_annotation_mode
+                if self._chart_annotation_key == (self._symbol, self._timeframe.value)
+                else "analysis"
+            ),
             "executive_memo": self._executive_memo,
             "qa_messages": self._store.list_qa(limit=30),
         }
+
+    def _chart_annotations_payload(self, brief: PresidentDailyBrief) -> list[dict[str, object]]:
+        if self._data_origin in {"SEED", "UNAVAILABLE"}:
+            return []
+        d1 = brief.desk1
+        key = (self._symbol, self._timeframe.value)
+        definitions = (
+            ("support", "support", float(d1.support_price), "지지선", "제1본부 기술 분석", d1.summary_line, "#38bdf8"),
+            ("resistance", "resistance", float(d1.resistance_price), "저항선", "제1본부 기술 분석", d1.summary_line, "#f59e0b"),
+            ("invalidation", "invalidation", float(brief.desk6.invalidation_price), "판단 폐기 기준", "제6본부 레드팀", brief.desk6.invalidation_rule, "#f43f5e"),
+        )
+        rows: list[dict[str, object]] = []
+        for anchor_id, kind, price, label, source, detail, color in definitions:
+            if price <= 0:
+                continue
+            ai_label, ai_detail = self._chart_annotation_text.get(anchor_id, (label, detail)) if self._chart_annotation_key == key else (label, detail)
+            rows.append({
+                "id": anchor_id,
+                "kind": kind,
+                "price": price,
+                "label": ai_label,
+                "detail": ai_detail,
+                "source": source,
+                "origin": "ai" if self._chart_annotation_key == key and anchor_id in self._chart_annotation_text else "analysis",
+                "color": color,
+            })
+        return rows

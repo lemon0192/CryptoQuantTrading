@@ -4,6 +4,7 @@ import {
   LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
@@ -11,6 +12,8 @@ import {
 import type {
   Desk1TechnicalPayload,
   Desk2AnomalyPayload,
+  SituationChartAnnotation,
+  SituationLiveQuote,
   SituationCandleBar,
 } from "../api/types";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
@@ -30,6 +33,10 @@ interface Props {
   daily: boolean;
   desk1: Desk1TechnicalPayload;
   desk2: Desk2AnomalyPayload;
+  annotations?: SituationChartAnnotation[];
+  liveQuote?: SituationLiveQuote;
+  selectedEventKey?: string | null;
+  onSelectEvent?: (event: Desk2AnomalyPayload["events"][number]) => void;
 }
 
 export function SituationTechnicalChart({
@@ -40,10 +47,16 @@ export function SituationTechnicalChart({
   daily,
   desk1,
   desk2,
+  annotations = [],
+  liveQuote,
+  selectedEventKey,
+  onSelectEvent,
 }: Props) {
   const priceRef = useRef<HTMLDivElement | null>(null);
   const volumeRef = useRef<HTMLDivElement | null>(null);
   const rsiRef = useRef<HTMLDivElement | null>(null);
+  const candleSeriesRef = useRef<ReturnType<IChartApi["addCandlestickSeries"]> | null>(null);
+  const liveQuoteLineRef = useRef<IPriceLine | null>(null);
   const theme = useWorkspaceStore((s) => s.settings.theme_variant);
 
   useEffect(() => {
@@ -104,6 +117,7 @@ export function SituationTechnicalChart({
         wickDownColor: bear,
         borderVisible: false,
       });
+      candleSeriesRef.current = candleSeries;
 
       const sortedCandles = [...candles].sort((a, b) => a.timestamp_ms - b.timestamp_ms);
       candleSeries.setData(
@@ -179,15 +193,19 @@ export function SituationTechnicalChart({
       }
 
       if (desk2.events.length > 0) {
-        const recentTop = [...desk2.events].slice(-4);
+        const recentTop = [...desk2.events].slice(-12);
+        const selected = desk2.events.find((event) => `${event.timestamp_ms}-${event.kind}` === selectedEventKey);
+        if (selected && !recentTop.includes(selected)) recentTop.push(selected);
         const byTime = new Map<number, SeriesMarker<Time>>();
         for (const ev of recentTop) {
           const sec = Math.floor(ev.timestamp_ms / 1000) as UTCTimestamp;
+          const isSelected = `${ev.timestamp_ms}-${ev.kind}` === selectedEventKey;
           byTime.set(sec, {
             time: sec,
             position: ev.is_bullish_flow ? "belowBar" : "aboveBar",
-            color: ev.severity === "경계" ? brass : ev.is_bullish_flow ? bull : bear,
+            color: isSelected ? accent : ev.severity === "경계" ? brass : ev.is_bullish_flow ? bull : bear,
             shape: ev.is_bullish_flow ? "arrowUp" : "arrowDown",
+            text: isSelected ? "선택" : "",
           });
         }
         const markers = Array.from(byTime.entries())
@@ -195,6 +213,26 @@ export function SituationTechnicalChart({
           .map((entry) => entry[1]);
         candleSeries.setMarkers(markers);
       }
+
+      for (const annotation of annotations) {
+        if (!Number.isFinite(annotation.price) || annotation.price <= 0) continue;
+        candleSeries.createPriceLine({
+          price: annotation.price,
+          color: annotation.color,
+          lineWidth: annotation.kind === "invalidation" ? 2 : 1,
+          lineStyle: annotation.kind === "invalidation" ? LineStyle.Dashed : LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: annotation.label,
+        });
+      }
+
+      priceChart.subscribeClick((param) => {
+        if (param.time === undefined || param.time === null || typeof param.time !== "number") return;
+        const selectedEvent = [...desk2.events].reverse().find(
+          (event) => Math.floor(event.timestamp_ms / 1000) === param.time,
+        );
+        if (selectedEvent) onSelectEvent?.(selectedEvent);
+      });
 
       // Volume chart
       volChart = createChart(volEl, {
@@ -280,6 +318,11 @@ export function SituationTechnicalChart({
 
     return () => {
       ro?.disconnect();
+      if (liveQuoteLineRef.current) {
+        try { candleSeriesRef.current?.removePriceLine(liveQuoteLineRef.current); } catch { /* chart is being removed */ }
+        liveQuoteLineRef.current = null;
+      }
+      candleSeriesRef.current = null;
       try {
         priceChart?.remove();
         volChart?.remove();
@@ -288,7 +331,26 @@ export function SituationTechnicalChart({
         // ignore cleanup error
       }
     };
-  }, [candles, currency, daily, desk1, desk2, theme]);
+  }, [annotations, candles, currency, daily, desk1, desk2, onSelectEvent, selectedEventKey, theme]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    if (liveQuoteLineRef.current) {
+      try { series.removePriceLine(liveQuoteLineRef.current); } catch { /* previous chart instance already removed */ }
+      liveQuoteLineRef.current = null;
+    }
+    if (liveQuote?.status === "ok" && typeof liveQuote.price === "number" && Number.isFinite(liveQuote.price) && liveQuote.price > 0) {
+      liveQuoteLineRef.current = series.createPriceLine({
+        price: liveQuote.price,
+        color: readToken("--brass", "#e2b857"),
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "현재 공개 시세",
+      });
+    }
+  }, [liveQuote]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

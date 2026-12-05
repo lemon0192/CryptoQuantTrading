@@ -574,6 +574,30 @@ export interface SituationCandleBar {
   is_volume_spike: boolean;
 }
 
+export interface SituationChartAnnotation {
+  id: string;
+  kind: "support" | "resistance" | "invalidation" | string;
+  price: number;
+  label: string;
+  detail: string;
+  source: string;
+  origin: "ai" | "analysis" | string;
+  color: string;
+}
+
+export interface SituationLiveQuote {
+  status: "ok" | "unconfigured" | "error" | "unsupported" | "unavailable" | string;
+  symbol: string;
+  price: number | null;
+  change_pct: number | null;
+  currency: string;
+  source: string;
+  observed_at: string | null;
+  received_at: string | null;
+  time_label: string;
+  message: string;
+}
+
 export interface SituationQaMessage {
   id: string;
   role: "user" | "assistant";
@@ -799,6 +823,8 @@ export interface SituationRoomPayload {
   chart_series: {
     candles: SituationCandleBar[];
   };
+  chart_annotations?: SituationChartAnnotation[];
+  chart_annotation_mode?: string;
   executive_memo: string;
   qa_messages: SituationQaMessage[];
 }

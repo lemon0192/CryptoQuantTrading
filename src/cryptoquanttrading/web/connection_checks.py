@@ -15,6 +15,7 @@ from urllib.parse import quote, urlsplit
 from cryptoquanttrading.adapters.exchanges.bybit import _BYBIT_URL
 from cryptoquanttrading.adapters.exchanges.public_klines import _BINANCE_VISION_URL
 from cryptoquanttrading.adapters.macro.feeds import _DEFAULT_RSS_SOURCES
+from cryptoquanttrading.adapters.market_quotes import KisReadOnlyQuoteSource
 from cryptoquanttrading.adapters.us_macro_sources import (
     ECOS_URL,
     FRED_URL,
@@ -48,6 +49,7 @@ SOURCES = {
     "upbit": Source("Upbit", "market", "김치 프리미엄 비교용 BTC/KRW 가격", _GLOBAL, f"{UPBIT_URL}?markets=KRW-BTC", f"{UPBIT_URL}?markets=KRW-BTC"),
     "stooq": Source("Stooq", "market", "미국 ETF 지연 일봉 기본 조회", _GLOBAL, STOOQ_URL, f"{STOOQ_URL}?s=qqq.us&i=d"),
     "yahoo": Source("Yahoo Finance", "market", "한국 주식·한미 주요 지수 일간 시세 및 미국 ETF 예비 조회", _GLOBAL, f"{YAHOO_CHART_URL}/{{symbol}}", f"{YAHOO_CHART_URL}/QQQ?range=1mo&interval=1d"),
+    "kis": Source("한국투자증권", "market", "한국 주식·지수 장중 현재가 조회(읽기 전용)", "adapters/market_quotes.py", "https://openapi.koreainvestment.com:9443/uapi/domestic-stock/v1/quotations/inquire-price", "", "KIS_APP_KEY / KIS_APP_SECRET"),
     "fred": Source("FRED", "intel", "금리·달러·변동성·환율과 통화량·역레포 지표", f"{_GLOBAL} · {_FEEDS}", FRED_URL, f"{FRED_URL}?id=DGS10"),
     "ecos": Source("한국은행 ECOS", "intel", "원/달러 환율 우선 조회 · 미설정 또는 실패 시 FRED", _GLOBAL, f"{ECOS_URL}/{{키 비공개}}/…", "", "ECOS_API_KEY"),
     **{
@@ -84,7 +86,7 @@ def list_connections() -> list[dict[str, object]]:
             "id": sid, "name": source.name, "group": source.group, "role": source.role,
             "target": _display_target(sid, source), "module": source.module,
             "setting": source.credential,
-            "configured": (not source.credential or bool(os.getenv(source.credential, "").strip()))
+            "configured": (KisReadOnlyQuoteSource.is_configured() if sid == "kis" else (not source.credential or bool(os.getenv(source.credential, "").strip())))
             and (sid != "baze" or bool(_baze_base())),
         }
         for sid, source in SOURCES.items()
@@ -129,6 +131,27 @@ def _valid_response(sid: str, raw: str) -> bool:
 
 def check_connection(sid: str) -> dict[str, object]:
     source = SOURCES[sid]
+    if sid == "kis":
+        started = monotonic()
+        now = datetime.now(UTC)
+        if not KisReadOnlyQuoteSource.is_configured():
+            return {
+                "status": "unconfigured",
+                "message": "KIS_APP_KEY와 KIS_APP_SECRET을 환경 변수로 설정해 주세요.",
+                "checked_at": now.isoformat(),
+                "elapsed_ms": None,
+            }
+        try:
+            KisReadOnlyQuoteSource().fetch("KOSPI")
+            status, message = "ok", "한국투자증권에서 읽기 전용 지수 현재가를 받았어요."
+        except Exception:
+            status, message = "error", "KIS 지수 현재가 조회에 실패했어요. API 앱과 시세 권한을 확인해 주세요."
+        return {
+            "status": status,
+            "message": message,
+            "checked_at": datetime.now(UTC).isoformat(),
+            "elapsed_ms": round((monotonic() - started) * 1000),
+        }
     key = os.getenv(source.credential, "").strip() if source.credential else ""
     now = datetime.now(UTC)
     started = monotonic()

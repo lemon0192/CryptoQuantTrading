@@ -15,6 +15,7 @@ import type {
   KoreaOpeningPayload,
   SelectionPayload,
   SituationCandleBar,
+  SituationLiveQuote,
   SituationRoomPayload,
   SnapshotChoice,
   SnapshotSummary,
@@ -365,6 +366,10 @@ export const api = {
 
   // White House Situation Room (PDB)
   getSituation: () => requestJson<SituationRoomPayload>("/api/situation"),
+  getSituationLiveQuote: (symbol: string, signal?: AbortSignal) =>
+    requestJson<SituationLiveQuote>(`/api/situation/live-quote?symbol=${encodeURIComponent(symbol)}`, { signal }),
+  generateSituationChartAnnotations: () =>
+    requestJson<SituationRoomPayload>("/api/situation/chart/annotations", { method: "POST" }),
   getDeskReports: (signal?: AbortSignal) => requestJson<ReportsDesk>("/api/situation/desk/reports", { signal }),
   analyzeDeskReport: (slot: string) => requestJson<ReportAnalysis>("/api/situation/desk/reports/analysis", {
     method: "POST", body: JSON.stringify({ slot }),

@@ -28,6 +28,17 @@ def get_daily_chart(symbol: str, session: SessionDep) -> dict[str, object]:
     return session.situation_vm.daily_chart_payload(symbol, lock=session.lock)
 
 
+@router.get("/live-quote")
+def get_live_quote(symbol: str, session: SessionDep) -> dict[str, object]:
+    return session.situation_vm.live_quote(symbol)
+
+
+@router.post("/chart/annotations")
+def generate_chart_annotations(session: SessionDep) -> dict[str, object]:
+    with session.lock:
+        return safe_call(session.situation_vm.generate_chart_annotations, "차트 근거 해설을 만들지 못했어요.")
+
+
 @router.get("/korea/disclosures")
 def get_korea_disclosures(symbol: str, session: SessionDep, refresh: bool = False) -> dict[str, object]:
     return safe_call(

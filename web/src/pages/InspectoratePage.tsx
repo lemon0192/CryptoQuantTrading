@@ -245,16 +245,9 @@ export function InspectoratePage() {
             {proposal.rationale}
           </p>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-              gap: 8,
-              marginBottom: 12,
-            }}
-          >
+          <div className="inspectorate-scorecards">
             {(ins?.desk_scorecards ?? []).map((sc) => (
-              <div key={sc.desk_key} className="intel-layer-row">
+              <div key={sc.desk_key} className="intel-layer-row inspectorate-scorecard">
                 <div className="intel-layer-label">{sc.desk_label}</div>
                 <div className="num" style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--text-primary)" }}>
                   현행 {sc.current_weight}% → 건의 {sc.suggested_weight}%
