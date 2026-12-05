@@ -28,6 +28,8 @@ textarea {
 
 button {
   cursor: pointer;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
 }
 
 :focus-visible {
@@ -186,7 +188,7 @@ button {
   align-items: center;
   gap: 10px;
   padding: 9px 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -356,7 +358,13 @@ button {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.inspectorate-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -429,9 +437,9 @@ button {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 7px 13px;
-  min-height: 34px;
-  border-radius: var(--radius-sm);
+  padding: 8px 15px;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
@@ -439,7 +447,7 @@ button {
   font-size: 0.86rem;
   white-space: nowrap;
   text-decoration: none;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .btn:hover:not(:disabled) {
@@ -451,9 +459,14 @@ button {
   cursor: not-allowed;
 }
 
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
 .btn-sm {
-  min-height: 28px;
-  padding: 4px 10px;
+  min-height: 36px;
+  min-width: 40px;
+  padding: 6px 12px;
   font-size: 0.8rem;
 }
 
@@ -491,7 +504,7 @@ button {
   flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
@@ -500,8 +513,9 @@ button {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  padding: 5px 11px;
-  border-radius: 4px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
   font-size: 0.82rem;
   font-weight: 600;
   transition: background var(--transition-fast), color var(--transition-fast);
@@ -516,6 +530,12 @@ button {
   background: var(--accent-bg);
   border-color: var(--accent);
   color: var(--text-primary);
+}
+
+.seg-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--accent-bg);
+  border-color: var(--accent);
 }
 
 /* ---- Status Banner & Progress ---- */
@@ -759,7 +779,7 @@ table.data-table tr.selected-row td {
   align-items: center;
   gap: 10px;
   padding: 9px 11px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   text-align: left;
@@ -769,6 +789,8 @@ table.data-table tr.selected-row td {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
+
+.theme-swatch-btn { min-height: 40px; }
 
 .swatch-dot {
   width: 18px;
@@ -824,6 +846,17 @@ table.data-table tr.selected-row td {
 @media (max-width: 600px) {
   .grid-4 {
     grid-template-columns: 1fr;
+  }
+  .kpi-grid,
+  .inspectorate-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .btn-sm,
+  .seg-btn {
+    min-height: 40px;
+  }
+  .btn {
+    white-space: normal;
   }
   .theme-swatch-grid {
     grid-template-columns: 1fr;
@@ -1162,17 +1195,17 @@ table.data-table tr.selected-row td {
 .intel-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .intel-dossier-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 14px 16px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .intel-dossier-card.tier1 {
@@ -1202,9 +1235,9 @@ table.data-table tr.selected-row td {
 }
 
 .intel-layer-label {
-  font-size: 0.76rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   margin-bottom: 3px;
 }
 
@@ -1215,10 +1248,50 @@ table.data-table tr.selected-row td {
   color: var(--text-primary);
 }
 
+.intel-summary {
+  display: grid;
+  gap: 2px;
+  padding-inline-start: 2px;
+}
+
+.intel-summary .intel-layer-label {
+  margin: 0;
+}
+
+.intel-summary .intel-layer-text {
+  font-weight: 700;
+}
+
+.intel-details {
+  display: grid;
+  gap: 8px;
+}
+
+.intel-details > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+
+.intel-details > summary::-webkit-details-marker { display: none; }
+.intel-details[open] > summary svg { transform: rotate(180deg); }
+.intel-details-content { padding-top: 2px; }
+
 /* ---- Future Scenarios & Chief-of-Staff Intercom ---- */
 .scenario-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 12px;
 }
 

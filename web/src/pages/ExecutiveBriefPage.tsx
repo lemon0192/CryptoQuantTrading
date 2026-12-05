@@ -52,10 +52,6 @@ export function ExecutiveBriefPage() {
       <OperationsOverview data={data} />
 
       <div className="ops-resources">
-        <ThemePulse />
-        <KoreaOpeningDesk />
-        <ScheduledReportsDesk />
-        <HoldingsDesk />
         {data.data_origin !== "UNAVAILABLE" && <details className="ops-resource" onToggle={(event) => {
           if (event.currentTarget.open) setHasOpenedAnalysis(true);
         }}>
@@ -72,6 +68,22 @@ export function ExecutiveBriefPage() {
           <ArrowRight size={18} aria-hidden="true" />
         </Link>
       </div>
+
+      <details className="ops-secondary">
+        <summary>
+          <span>
+            <strong>추가 관제 자료</strong>
+            <small>테마 · 국내 개장 · 정기 보고 · 보유 현황</small>
+          </span>
+          <ChevronDown size={18} aria-hidden="true" />
+        </summary>
+        <div className="ops-secondary-body">
+          <ThemePulse />
+          <KoreaOpeningDesk />
+          <ScheduledReportsDesk />
+          <HoldingsDesk />
+        </div>
+      </details>
 
       <details className="ops-examples">
         <summary>모의 자동매매 화면 예시 <ChevronDown size={16} aria-hidden="true" /></summary>

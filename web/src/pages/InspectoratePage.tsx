@@ -164,14 +164,7 @@ export function InspectoratePage() {
         {!hasPrice && <p className="desk-prose">실제 마감 시세를 받은 뒤 새 판단을 기록할 수 있어요.</p>}
 
         {/* Summary KPI Strip */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))",
-            gap: 10,
-          }}
-          data-testid="inspectorate-summary-grid"
-        >
+        <div className="inspectorate-summary-grid" data-testid="inspectorate-summary-grid">
           <div className="intel-layer-row">
             <div className="intel-layer-label">발행 / 채점 / 대기</div>
             <div className="num" style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--text-primary)" }}>

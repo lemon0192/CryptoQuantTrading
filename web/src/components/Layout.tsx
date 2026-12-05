@@ -27,6 +27,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/",
     title: "지금 상황",
+    shortTitle: "지금 상황",
     desc: "운영 상태와 내가 할 일",
     shortcut: "Ctrl+1",
     Icon: FileCheck2,
@@ -35,6 +36,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/surveillance",
     title: "제1·2본부 · 차트 & 이상 매매",
+    shortTitle: "차트 관제",
     desc: "보조지표 판독 · 대량 거래 감시",
     shortcut: "Ctrl+2",
     Icon: Radar,
@@ -43,6 +45,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/intelligence",
     title: "제3·4·5본부 · 발언 해독 & 첩보",
+    shortTitle: "발언 · 첩보",
     desc: "공직자 속뜻 해독 · 루머 격리",
     shortcut: "Ctrl+3",
     Icon: Landmark,
@@ -51,6 +54,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/scenarios",
     title: "비서실장실 · 시나리오 & 문답",
+    shortTitle: "시나리오",
     desc: "미래 3대 작전판 · 참모단 문답",
     shortcut: "Ctrl+4",
     Icon: Compass,
@@ -59,6 +63,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/inspectorate",
     title: "감찰관실 · 사후 검증 & 결재",
+    shortTitle: "사후 검증",
     desc: "적중률 채점 · 가중치 VIP 결재",
     shortcut: "Ctrl+5",
     Icon: Award,
@@ -67,6 +72,7 @@ export const SITUATION_ROOMS = [
   {
     path: "/settings/connections",
     title: "API 연결 설정",
+    shortTitle: "연결 설정",
     desc: "외부 연결과 사용 엔진",
     shortcut: "Ctrl+6",
     Icon: Network,
@@ -348,7 +354,7 @@ export function Layout() {
                 to={room.path}
                  end={room.end}
                  className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-                 aria-label={settings.sidebar_collapsed ? room.title : undefined}
+                 aria-label={`${room.title} — ${room.desc} (${room.shortcut})`}
                 title={`${room.title} — ${room.desc} (${room.shortcut})`}
               >
                 <Icon
@@ -359,11 +365,11 @@ export function Layout() {
                 {!settings.sidebar_collapsed ? (
                   <span className="nav-meta">
                     <span className="nav-title-row">
-                      <span>{room.title}</span>
+                      <span>{room.shortTitle}</span>
                       {badge ? <span className="nav-count">{badge}</span> : null}
                     </span>
                     <span className="nav-shortcut">
-                      {room.desc} · {room.shortcut}
+                      {room.shortcut}
                     </span>
                   </span>
                 ) : null}

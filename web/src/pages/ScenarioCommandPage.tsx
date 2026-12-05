@@ -143,14 +143,11 @@ export function ScenarioCommandPage() {
         <div>
           <h1 className="page-title">비서실장실 · 미래 3대 시나리오 작전판 및 참모 문답</h1>
           <p className="page-desc">
-            6개 부서의 상호 검증 결과와 레드팀 폐기 기준선을 3가지 미래 전개 시나리오로 압축하고, 비서실장에게 직접 후속 질문을 지시합니다.
+            세 가지 전개 가능성과 판단 기준을 확인하고 참모단에 후속 질문을 할 수 있어요.
           </p>
         </div>
         <span className="pill pill-brass">{brief.posture_label}</span>
       </div>
-
-      <MarketExerciseDesk symbol={data.symbol} timeframe={data.timeframe}
-        instrumentLabel={data.supported_symbols?.find((row) => row.value === data.symbol)?.label ?? data.symbol} />
 
       {/* On-Demand Chief of Staff Executive Memo */}
       <section className="panel" style={{ border: "2px solid var(--brass)" }}>
@@ -234,6 +231,9 @@ export function ScenarioCommandPage() {
           ))}
         </div> : <p className="desk-prose" role="status">일간 시세를 받으면 시나리오와 참모 문답을 이용할 수 있어요.</p>}
       </section>
+
+      <MarketExerciseDesk symbol={data.symbol} timeframe={data.timeframe}
+        instrumentLabel={data.supported_symbols?.find((row) => row.value === data.symbol)?.label ?? data.symbol} />
 
       <div className="grid-2-asymmetric">
         {/* Left: 4-Desk Briefing Weights */}

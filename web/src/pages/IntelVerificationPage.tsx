@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Landmark, PlusCircle, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, Landmark, PlusCircle, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiClientError, api } from "../api/client";
 import type { SituationIntelItemPayload } from "../api/types";
 import { KoreaDisclosures } from "../components/KoreaOpeningDesk";
@@ -302,6 +302,7 @@ export function IntelVerificationPage() {
                   key={val}
                   type="button"
                   className={`btn btn-sm ${tierFilter === val ? "btn-primary" : ""}`}
+                  aria-pressed={tierFilter === val}
                   onClick={() => setTierFilter(val)}
                 >
                   {label}
@@ -324,6 +325,7 @@ export function IntelVerificationPage() {
                 key={val}
                 type="button"
                 className={`btn btn-sm ${domainFilter === val ? "btn-primary" : ""}`}
+                aria-pressed={domainFilter === val}
                 onClick={() => setDomainFilter(val)}
               >
                 {label}
@@ -377,7 +379,7 @@ export function IntelVerificationPage() {
 
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn btn-sm btn-danger"
                         aria-label={`${item.speaker_name} 항목 제외`}
                         onClick={() => deleteMutation.mutate(item.intel_id)}
                         disabled={deleteMutation.isPending}
@@ -394,26 +396,29 @@ export function IntelVerificationPage() {
                       </span>
                     </div>
 
-                    <div className="intel-layer-grid">
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">표면 발언 · 보도 요지</div>
-                        <p className="intel-layer-text">{item.surface_summary}</p>
-                      </div>
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">
-                          제3본부 행간 속뜻 · 정책 배경 해독
-                        </div>
-                        <p className="intel-layer-text">{item.hidden_context}</p>
-                      </div>
-                      <div className="intel-layer-row">
-                        <div className="intel-layer-label">
-                          제5본부 차트 · 자금 흐름 대조 메모
-                        </div>
-                        <p className="intel-layer-text" style={{ color: "var(--text-secondary)" }}>
-                          {item.cross_check_note}
-                        </p>
-                      </div>
+                    <div className="intel-summary">
+                      <div className="intel-layer-label">표면 발언 · 보도 요지</div>
+                      <p className="intel-layer-text">{item.surface_summary}</p>
                     </div>
+
+                    <details className="intel-details">
+                      <summary>
+                        해석 · 차트 대조 보기
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </summary>
+                      <div className="intel-layer-grid intel-details-content">
+                        <div className="intel-layer-row">
+                          <div className="intel-layer-label">제3본부 행간 속뜻 · 정책 배경 해독</div>
+                          <p className="intel-layer-text">{item.hidden_context}</p>
+                        </div>
+                        <div className="intel-layer-row">
+                          <div className="intel-layer-label">제5본부 차트 · 자금 흐름 대조 메모</div>
+                          <p className="intel-layer-text" style={{ color: "var(--text-secondary)" }}>
+                            {item.cross_check_note}
+                          </p>
+                        </div>
+                      </div>
+                    </details>
                   </article>
                 );
               })}

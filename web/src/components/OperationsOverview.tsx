@@ -100,6 +100,12 @@ export function OperationsOverview({ data }: { data: SituationRoomPayload }) {
         <div className="ops-briefing" role="status">
           <h2 className="ops-brief-label">시장 경계 태세</h2>
           <p className={`ops-posture${isDefensive ? " ops-posture-defensive" : ""}`}>{posture || "판단 보류"}</p>
+          {hasPrice ? (
+            <div className="ops-reasons" aria-label="핵심 판단 이유">
+              <div><span>차트</span><strong>{data.brief.desk1_technical.trend_label}</strong></div>
+              <div><span>수급</span><strong>{data.brief.desk2_anomaly.flow_bias_label}</strong></div>
+            </div>
+          ) : null}
           <h3 className="ops-brief-label ops-response-label">내가 할 일</h3>
           {posture && needsCheck && <p>이전 시세 기준이에요. 판단하기 전에 새 자료를 받아 주세요.</p>}
           <p>{directive || (hasPrice ? "판단 근거를 확인해 주세요." : "실제 시세를 받은 뒤 경계 태세와 대응 지침을 확인해 주세요.")}</p>
