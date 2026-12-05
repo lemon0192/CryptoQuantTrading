@@ -116,6 +116,7 @@ export function IntelVerificationPage() {
   const tier1Count = allItems.filter((i) => i.trust_tier === "tier1_official").length;
   const tier2Count = allItems.filter((i) => i.trust_tier === "tier2_credible").length;
   const tier3Count = allItems.filter((i) => i.trust_tier === "tier3_rumor").length;
+  const allTierCount = tier1Count + tier2Count + tier3Count;
 
   const filteredItems = allItems.filter((item: SituationIntelItemPayload) => {
     if (tierFilter !== "all" && item.trust_tier !== tierFilter) return false;
@@ -132,10 +133,21 @@ export function IntelVerificationPage() {
             고위 공직자 발언의 행간 속뜻을 해독하고, 모든 소식에 출처 등급을 매겨 미확인 루머를 격리한 뒤 실제 차트 거래량과 교차 대조합니다.
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <span className="pill pill-brass num">1급 공식 확인 {tier1Count}건</span>
-          <span className="pill pill-accent num">2급 유력 보도 {tier2Count}건</span>
-          <span className="pill pill-warn num">3급 격리 루머 {tier3Count}건</span>
+        <div className="intel-tier-overview" role="group" aria-label={`첩보 등급 분포, 전체 ${allTierCount}건`}>
+          <div
+            className="intel-tier-track"
+            role="img"
+            aria-label={`1급 공식 ${tier1Count}건, 2급 유력 ${tier2Count}건, 3급 루머 ${tier3Count}건`}
+          >
+            <span className="intel-tier-segment tier1" style={{ width: `${allTierCount ? tier1Count / allTierCount * 100 : 0}%` }} />
+            <span className="intel-tier-segment tier2" style={{ width: `${allTierCount ? tier2Count / allTierCount * 100 : 0}%` }} />
+            <span className="intel-tier-segment tier3" style={{ width: `${allTierCount ? tier3Count / allTierCount * 100 : 0}%` }} />
+          </div>
+          <ul className="intel-tier-legend">
+            <li><i className="tier1" aria-hidden="true" /><span>공식</span><strong>{tier1Count}</strong></li>
+            <li><i className="tier2" aria-hidden="true" /><span>유력</span><strong>{tier2Count}</strong></li>
+            <li><i className="tier3" aria-hidden="true" /><span>루머</span><strong>{tier3Count}</strong></li>
+          </ul>
         </div>
       </div>
 
@@ -153,8 +165,12 @@ export function IntelVerificationPage() {
           <span className="pill pill-accent">{d5.alignment_status}</span>
         </div>
         <p className="desk-prose" style={{ marginTop: 6 }}>
-          {d5.summary_verdict} ({d5.detail_explanation})
+          {d5.summary_verdict}
         </p>
+        <details className="intel-details intel-crosscheck-details">
+          <summary>세부 검증 설명 <ChevronDown size={14} aria-hidden="true" /></summary>
+          <p className="desk-prose">{d5.detail_explanation}</p>
+        </details>
       </div>
 
       <div className="grid-2-asymmetric">

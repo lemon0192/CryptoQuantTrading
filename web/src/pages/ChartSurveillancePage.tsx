@@ -166,7 +166,7 @@ export function ChartSurveillancePage() {
                 </div>
               </div>
             ) : (
-              <div className="intel-layer-grid" style={{ maxHeight: 360, overflowY: "auto" }}>
+              <div className="intel-layer-grid">
                 {[...d2.events].reverse().map((ev) => (
                   <div key={`${ev.timestamp_ms}-${ev.kind}`} className="intel-layer-row">
                     <div

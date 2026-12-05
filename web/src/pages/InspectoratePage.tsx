@@ -95,6 +95,11 @@ export function InspectoratePage() {
 
   const ins = data.inspectorate;
   const proposal = ins?.weight_proposal;
+  const issuedCount = ins?.total_issued ?? 0;
+  const gradedCount = ins?.graded_count ?? 0;
+  const pendingCount = ins?.pending_count ?? 0;
+  const gradedProgress = issuedCount > 0 ? Math.min(gradedCount, issuedCount) / issuedCount * 100 : 0;
+  const pendingProgress = issuedCount > 0 ? Math.min(pendingCount, issuedCount) / issuedCount * 100 : 0;
   const hasPrice = !["SEED", "UNAVAILABLE"].includes(data.data_origin);
   const canDecide = proposal?.has_changes && ["pending", "deferred"].includes(proposal.status);
   const busy = lockMutation.isPending || gradeMutation.isPending || approveMutation.isPending;
@@ -194,6 +199,24 @@ export function InspectoratePage() {
             </div>
           </div>
         </div>
+        <section className="inspectorate-progress" aria-label="예측 원장 채점 진행 현황">
+          <div className="inspectorate-progress-head">
+            <strong>예측 원장 진행 현황</strong>
+            <span>{issuedCount}건 중 {gradedCount}건 채점 완료</span>
+          </div>
+          <div
+            className="inspectorate-progress-track"
+            role="img"
+            aria-label={`발행 ${issuedCount}건 중 채점 완료 ${gradedCount}건, 대기 ${pendingCount}건`}
+          >
+            <span className="inspectorate-progress-graded" style={{ width: `${gradedProgress}%` }} />
+            <span className="inspectorate-progress-pending" style={{ width: `${pendingProgress}%` }} />
+          </div>
+          <div className="inspectorate-progress-legend">
+            <span>채점 완료 <strong>{gradedCount}건</strong></span>
+            <span>채점 대기 <strong>{pendingCount}건</strong></span>
+          </div>
+        </section>
       </section>
 
       {/* VIP-Gated Weight Adjustment Proposal */}

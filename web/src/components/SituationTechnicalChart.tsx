@@ -179,15 +179,6 @@ export function SituationTechnicalChart({
       }
 
       if (desk2.events.length > 0) {
-        const shortLabel = (kind: string, mult: number, bullish: boolean): string => {
-          if (kind === "volume_explosion") {
-            return `${mult.toFixed(1)}배 ${bullish ? "매수폭증" : "매도폭증"}`;
-          }
-          if (kind === "wick_absorption") return "저가 매집";
-          if (kind === "wick_distribution") return "고점 매도";
-          if (kind === "shock_bar") return bullish ? "급등 충격봉" : "급락 충격봉";
-          return bullish ? "수급 유입" : "매물 출회";
-        };
         const recentTop = [...desk2.events].slice(-4);
         const byTime = new Map<number, SeriesMarker<Time>>();
         for (const ev of recentTop) {
@@ -197,7 +188,6 @@ export function SituationTechnicalChart({
             position: ev.is_bullish_flow ? "belowBar" : "aboveBar",
             color: ev.severity === "경계" ? brass : ev.is_bullish_flow ? bull : bear,
             shape: ev.is_bullish_flow ? "arrowUp" : "arrowDown",
-            text: shortLabel(ev.kind, ev.volume_multiple, ev.is_bullish_flow),
           });
         }
         const markers = Array.from(byTime.entries())

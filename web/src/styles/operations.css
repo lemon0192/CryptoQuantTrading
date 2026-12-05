@@ -91,6 +91,13 @@
 .ops-change strong { color: var(--ops-ink); font-variant-numeric: tabular-nums; }
 .ops-reading .ops-signal { color: var(--ops-caution); font-size: 0.9rem; font-weight: 650; flex-wrap: nowrap; }
 .ops-signal > svg { flex: none; }
+.ops-mini-trend { display: grid; justify-items: end; gap: 0.08rem; width: fit-content; margin-top: 0.12rem; }
+.ops-mini-trend svg { display: block; width: clamp(6rem, 12vw, 8rem); height: 2rem; overflow: visible; }
+.ops-mini-trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ops-mini-trend circle { fill: var(--accent); }
+.ops-mini-trend.up polyline, .ops-mini-trend.up circle { stroke: var(--bull); fill: var(--bull); }
+.ops-mini-trend.down polyline, .ops-mini-trend.down circle { stroke: var(--bear); fill: var(--bear); }
+.ops-mini-trend span { color: var(--ops-muted); font-size: 0.72rem; }
 
 .ops-facts {
   min-width: min(17rem, 100%);
@@ -124,6 +131,12 @@
 .ops-brief-label { margin: 0; color: var(--ops-muted); font-size: 0.85rem; font-weight: 700; }
 .ops-briefing .ops-posture { color: var(--ops-ink); font-size: 1.15rem; font-weight: 750; }
 .ops-briefing .ops-posture-defensive { color: var(--ops-caution); }
+.ops-posture-meter { display: grid; grid-template-columns: repeat(5, minmax(1.6rem, 3.25rem)); gap: 0.3rem; margin-top: 0.12rem; }
+.ops-posture-meter i { display: block; height: 0.42rem; border-radius: var(--radius-pill); background: var(--bg-elevated); }
+.ops-posture-meter.bear i.active { background: var(--bear); }
+.ops-posture-meter.warn i.active { background: var(--warn); }
+.ops-posture-meter.bull i.active { background: var(--bull); }
+.ops-posture-scale-labels { display: flex; justify-content: space-between; max-width: 17rem; color: var(--ops-muted); font-size: 0.7rem; }
 .ops-reasons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-block: 0.25rem; }
 .ops-reasons > div { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.5rem; min-width: 0; padding: 0.38rem 0.72rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--ops-panel); }
 .ops-reasons span { color: var(--ops-muted); font-size: 0.76rem; font-weight: 700; }

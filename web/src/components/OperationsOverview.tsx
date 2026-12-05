@@ -1,6 +1,6 @@
 import { AlertCircle, ChevronDown, ShieldCheck } from "lucide-react";
 import type { SituationRoomPayload } from "../api/types";
-import { formatMarketPrice } from "../utils/situationFormat";
+import { formatMarketPrice, postureToneClass } from "../utils/situationFormat";
 
 const kst = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul",
@@ -50,10 +50,24 @@ export function OperationsOverview({ data }: { data: SituationRoomPayload }) {
     refreshFailed ? "새 시세를 받지 못했어요." : isExample ? "아래 분석은 내장 예시 시세를 사용해요." : null;
   const needsCheck = !hasPrice || notice !== null;
   const posture = hasPrice ? data.brief.posture_label.trim() : "";
+  const tone = postureToneClass(data.brief.posture_level);
   const directive = posture ? data.brief.vip_summary.directive.trim() : "";
   const isDefensive = Boolean(posture) && data.brief.posture_level <= 2;
   const change = hasPrice && previousBar && Number.isFinite(previousBar.close) && previousBar.close !== 0
     ? (latestBar.close - previousBar.close) / Math.abs(previousBar.close) : null;
+  const trendBars = hasPrice
+    ? data.chart_series.candles.filter((bar) => Number.isFinite(bar.close)).slice(-24)
+    : [];
+  const trendValues = trendBars.map((bar) => bar.close);
+  const trendMin = trendValues.length ? Math.min(...trendValues) : 0;
+  const trendMax = trendValues.length ? Math.max(...trendValues) : 0;
+  const trendRange = trendMax - trendMin || Math.max(Math.abs(trendMax) * 0.002, 1);
+  const trendPoints = trendValues.map((value, index) => {
+    const x = trendValues.length < 2 ? 50 : (index / (trendValues.length - 1)) * 100;
+    const y = 27 - ((value - trendMin) / trendRange) * 22;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const trendTone = change === null || change === 0 ? "neutral" : change > 0 ? "up" : "down";
   const comparisonLabel = data.theater === "kr_equity" || data.theater === "us_equity" ? "전 거래일 대비" :
     isMarketDaily ? "직전 일간 값 대비" : "직전 봉 대비";
 
@@ -75,6 +89,15 @@ export function OperationsOverview({ data }: { data: SituationRoomPayload }) {
             ) : <p className="ops-price-empty">아직 실제 시세가 없어요.</p>}
             {change !== null && Number.isFinite(change) ? (
               <p className="ops-change">{comparisonLabel} <strong>{signedPercent.format(change)}</strong></p>
+            ) : null}
+            {trendValues.length > 1 ? (
+              <div className={`ops-mini-trend ${trendTone}`}>
+                <svg viewBox="0 0 100 32" role="img" aria-label={`${marketName} 최근 ${trendValues.length}개 봉 가격 흐름`}>
+                  <polyline points={trendPoints} />
+                  <circle cx={trendPoints.split(" ").at(-1)?.split(",")[0]} cy={trendPoints.split(" ").at(-1)?.split(",")[1]} r="2.3" />
+                </svg>
+                <span>최근 {trendValues.length}개 봉</span>
+              </div>
             ) : null}
             {notice ? <p className="ops-signal"><AlertCircle size={16} aria-hidden="true" />{notice}</p> : null}
           </div>
@@ -100,6 +123,16 @@ export function OperationsOverview({ data }: { data: SituationRoomPayload }) {
         <div className="ops-briefing" role="status">
           <h2 className="ops-brief-label">시장 경계 태세</h2>
           <p className={`ops-posture${isDefensive ? " ops-posture-defensive" : ""}`}>{posture || "판단 보류"}</p>
+          {hasPrice ? (
+            <>
+              <div className={`ops-posture-meter ${tone}`} role="img" aria-label={`시장 경계 태세 ${data.brief.posture_level}단계, 5단계 중`}>
+                {[1, 2, 3, 4, 5].map((level) => (
+                  <i key={level} className={level <= data.brief.posture_level ? "active" : ""} />
+                ))}
+              </div>
+              <div className="ops-posture-scale-labels" aria-hidden="true"><span>방어</span><span>{data.brief.posture_level} / 5</span><span>순항</span></div>
+            </>
+          ) : null}
           {hasPrice ? (
             <div className="ops-reasons" aria-label="핵심 판단 이유">
               <div><span>차트</span><strong>{data.brief.desk1_technical.trend_label}</strong></div>

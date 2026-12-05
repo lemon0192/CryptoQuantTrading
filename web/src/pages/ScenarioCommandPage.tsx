@@ -101,6 +101,7 @@ export function ScenarioCommandPage() {
 
   const { brief } = data;
   const hasPrice = data.data_origin !== "UNAVAILABLE";
+  const scenarioProbabilityTotal = brief.scenarios.reduce((sum, scenario) => sum + scenario.probability_pct, 0);
   const totalWeight = chartW + anomalyW + officialW + intelW;
 
   const handleApplyWeights = () => {
@@ -187,7 +188,37 @@ export function ScenarioCommandPage() {
           </h2>
         </div>
 
-        {hasPrice ? <div className="scenario-grid" data-testid="scenario-cards-grid">
+        {hasPrice ? <>
+          <div className="scenario-probability" role="group" aria-label="시나리오 예상 확률 분포">
+            <div className="scenario-probability-head">
+              <strong>세 가지 전개의 예상 확률</strong>
+              <span>합계 {scenarioProbabilityTotal}%</span>
+            </div>
+            <div
+              className="scenario-probability-track"
+              role="img"
+              aria-label={brief.scenarios.map((scenario) => `${scenario.title} ${scenario.probability_pct}%`).join(", ")}
+            >
+              {brief.scenarios.map((scenario) => (
+                <span
+                  key={scenario.code}
+                  className={`scenario-probability-segment ${scenario.stance}`}
+                  style={{ width: `${scenarioProbabilityTotal > 0 ? scenario.probability_pct / scenarioProbabilityTotal * 100 : 0}%` }}
+                  aria-hidden="true"
+                />
+              ))}
+            </div>
+            <ul className="scenario-probability-legend">
+              {brief.scenarios.map((scenario) => (
+                <li key={scenario.code}>
+                  <span className={`scenario-probability-dot ${scenario.stance}`} aria-hidden="true" />
+                  <span className="scenario-probability-name">{scenario.title}</span>
+                  <strong>{scenario.probability_pct}%</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="scenario-grid" data-testid="scenario-cards-grid">
           {brief.scenarios.map((sc) => (
             <article key={sc.code} className={`scenario-card ${sc.stance}`}>
               <div className="desk-card-head">
@@ -229,7 +260,8 @@ export function ScenarioCommandPage() {
               </div>
             </article>
           ))}
-        </div> : <p className="desk-prose" role="status">일간 시세를 받으면 시나리오와 참모 문답을 이용할 수 있어요.</p>}
+          </div>
+        </> : <p className="desk-prose" role="status">일간 시세를 받으면 시나리오와 참모 문답을 이용할 수 있어요.</p>}
       </section>
 
       <MarketExerciseDesk symbol={data.symbol} timeframe={data.timeframe}

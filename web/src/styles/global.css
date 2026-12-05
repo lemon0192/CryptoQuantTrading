@@ -51,9 +51,12 @@ button {
 }
 
 .app-shell {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .skip-link {
@@ -79,8 +82,7 @@ button {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  position: sticky;
-  top: 0;
+  flex: none;
   z-index: 40;
 }
 
@@ -153,17 +155,21 @@ button {
   flex: 1;
   display: flex;
   min-height: 0;
+  overflow: hidden;
 }
 
 .sidebar {
   width: 236px;
   flex-shrink: 0;
+  min-height: 0;
   background: var(--bg-surface);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   padding: 12px 10px;
   gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transition: width var(--transition-fast);
 }
 
@@ -172,7 +178,7 @@ button {
 }
 
 .sidebar-section-label {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-muted);
   padding: 10px 10px 4px;
@@ -235,13 +241,13 @@ button {
 
 .nav-shortcut {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.76rem;
   color: var(--text-muted);
 }
 
 .nav-count {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.76rem;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-elevated);
@@ -252,11 +258,14 @@ button {
 .main-pane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   padding: 18px 22px 36px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   max-width: 1480px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ---- Panels & Cards ---- */
@@ -819,7 +828,9 @@ table.data-table tr.selected-row td {
   .sidebar.collapsed {
     width: 100%;
     flex-direction: row;
+    flex: 0 0 auto;
     overflow-x: auto;
+    overflow-y: hidden;
     border-right: none;
     border-bottom: 1px solid var(--border-subtle);
     padding: 8px 10px;
@@ -836,10 +847,15 @@ table.data-table tr.selected-row td {
     grid-template-columns: 1fr;
   }
   .main-pane {
+    flex: 1;
+    min-height: 0;
     padding: 14px 14px 28px;
   }
   .snapshot-chip-wrap .select {
     min-width: 160px;
+  }
+  .scenario-probability-legend {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1315,6 +1331,184 @@ table.data-table tr.selected-row td {
 
 .scenario-card.bearish {
   border: 2px solid var(--bear);
+}
+
+.scenario-probability {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem 0.95rem;
+  margin: 0 0 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+}
+
+.scenario-probability-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+}
+
+.scenario-probability-head strong {
+  color: var(--text-primary);
+}
+
+.scenario-probability-track {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+}
+
+.scenario-probability-segment {
+  height: 100%;
+}
+
+.scenario-probability-segment.bullish,
+.scenario-probability-dot.bullish { background: var(--bull); }
+.scenario-probability-segment.neutral,
+.scenario-probability-dot.neutral { background: var(--accent); }
+.scenario-probability-segment.bearish,
+.scenario-probability-dot.bearish { background: var(--bear); }
+
+.scenario-probability-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 0.8rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.scenario-probability-legend li {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.38rem;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+
+.scenario-probability-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.scenario-probability-name {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-probability-legend strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.inspectorate-progress {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.inspectorate-progress-head,
+.inspectorate-progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+.inspectorate-progress-head span,
+.inspectorate-progress-legend span {
+  color: var(--text-secondary);
+}
+
+.inspectorate-progress-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-panel);
+}
+
+.inspectorate-progress-graded { background: var(--accent); }
+.inspectorate-progress-pending { background: var(--warn); }
+
+.intel-tier-overview {
+  display: grid;
+  gap: 0.45rem;
+  min-width: min(18rem, 100%);
+}
+
+.intel-tier-track {
+  display: flex;
+  width: 100%;
+  height: 9px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+}
+
+.intel-tier-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.intel-tier-legend li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+
+.intel-tier-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.intel-tier-legend .tier1 { background: var(--brass); }
+.intel-tier-legend .tier2 { background: var(--accent); }
+.intel-tier-legend .tier3 { background: var(--warn); }
+.intel-tier-legend li span { color: var(--text-secondary); }
+.intel-tier-legend strong { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.intel-tier-segment.tier1 { background: var(--brass); }
+.intel-tier-segment.tier2 { background: var(--accent); }
+.intel-tier-segment.tier3 { background: var(--warn); }
+
+.intel-crosscheck-details {
+  margin-top: 0.35rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.intel-crosscheck-details > summary {
+  color: var(--accent);
+}
+
+.intel-crosscheck-details[open] > summary svg { transform: rotate(180deg); }
+
+.intel-crosscheck-details .desk-prose {
+  margin: 0.35rem 0 0;
 }
 
 .intercom-log {
