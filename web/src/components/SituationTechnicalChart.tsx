@@ -56,6 +56,7 @@ export function SituationTechnicalChart({
   const volumeRef = useRef<HTMLDivElement | null>(null);
   const rsiRef = useRef<HTMLDivElement | null>(null);
   const candleSeriesRef = useRef<ReturnType<IChartApi["addCandlestickSeries"]> | null>(null);
+  const lastCandleRef = useRef<SituationCandleBar | null>(null);
   const liveQuoteLineRef = useRef<IPriceLine | null>(null);
   const theme = useWorkspaceStore((s) => s.settings.theme_variant);
 
@@ -120,6 +121,7 @@ export function SituationTechnicalChart({
       candleSeriesRef.current = candleSeries;
 
       const sortedCandles = [...candles].sort((a, b) => a.timestamp_ms - b.timestamp_ms);
+      lastCandleRef.current = sortedCandles.at(-1) ?? null;
       candleSeries.setData(
         sortedCandles.map((c) => ({
           time: Math.floor(c.timestamp_ms / 1000) as UTCTimestamp,
@@ -323,6 +325,7 @@ export function SituationTechnicalChart({
         liveQuoteLineRef.current = null;
       }
       candleSeriesRef.current = null;
+      lastCandleRef.current = null;
       try {
         priceChart?.remove();
         volChart?.remove();
@@ -335,22 +338,41 @@ export function SituationTechnicalChart({
 
   useEffect(() => {
     const series = candleSeriesRef.current;
+    const lastBar = lastCandleRef.current;
     if (!series) return;
     if (liveQuoteLineRef.current) {
       try { series.removePriceLine(liveQuoteLineRef.current); } catch { /* previous chart instance already removed */ }
       liveQuoteLineRef.current = null;
     }
     if (liveQuote?.status === "ok" && typeof liveQuote.price === "number" && Number.isFinite(liveQuote.price) && liveQuote.price > 0) {
+      const livePrice = liveQuote.price;
+      if (lastBar) {
+        series.update({
+          time: Math.floor(lastBar.timestamp_ms / 1000) as UTCTimestamp,
+          open: lastBar.open,
+          high: Math.max(lastBar.high, livePrice),
+          low: Math.min(lastBar.low, livePrice),
+          close: livePrice,
+        });
+      }
       liveQuoteLineRef.current = series.createPriceLine({
-        price: liveQuote.price,
+        price: livePrice,
         color: readToken("--brass", "#e2b857"),
         lineWidth: 2,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
-        title: "현재 공개 시세",
+        title: "실시간 시세",
+      });
+    } else if (lastBar) {
+      series.update({
+        time: Math.floor(lastBar.timestamp_ms / 1000) as UTCTimestamp,
+        open: lastBar.open,
+        high: lastBar.high,
+        low: lastBar.low,
+        close: lastBar.close,
       });
     }
-  }, [liveQuote]);
+  }, [liveQuote, candles]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

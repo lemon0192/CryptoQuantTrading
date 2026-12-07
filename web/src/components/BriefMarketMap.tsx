@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { api } from "../api/client";
-import type { FutureScenarioPayload, SituationCandleBar, SituationRoomPayload } from "../api/types";
+import type { FutureScenarioPayload, SituationCandleBar, SituationLiveQuote, SituationRoomPayload } from "../api/types";
 import { groupDailyBars, type CalendarPeriod } from "../utils/chartPeriods";
 import { formatMarketPrice } from "../utils/situationFormat";
 import { useBriefMarketChart } from "./useBriefMarketChart";
@@ -14,7 +14,7 @@ function isChartBar({ open, high, low, close, timestamp_ms }: SituationCandleBar
   return [open, high, low, close].every(Number.isFinite) && Number.isFinite(new Date(timestamp_ms).getTime());
 }
 
-export function BriefMarketMap({ data }: { data: SituationRoomPayload }) {
+export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload; liveQuote?: SituationLiveQuote }) {
   const [selected, setSelected] = useState<FutureScenarioPayload["stance"]>("neutral");
   const [period, setPeriod] = useState<CalendarPeriod | "report">("report");
   const { brief, data_origin: origin } = data;
@@ -47,10 +47,13 @@ export function BriefMarketMap({ data }: { data: SituationRoomPayload }) {
   const hasRange = Number.isFinite(support) && Number.isFinite(resistance) && support < resistance;
   const threshold = brief.desk6_red_team.invalidation_price;
   const hasThreshold = Number.isFinite(threshold) && threshold !== 0;
+  const hasLivePrice = liveQuote?.status === "ok" && typeof liveQuote.price === "number" && Number.isFinite(liveQuote.price) && liveQuote.price > 0;
+  const currentPrice = hasLivePrice ? liveQuote!.price! : latest?.close;
   const chart = useBriefMarketChart({
     history, scope: `${data.symbol}:${data.timeframe}:${activePeriod}`, intraday: activePeriod === "report", currency,
     support: hasRange ? support : undefined, resistance: hasRange ? resistance : undefined,
     threshold: hasThreshold ? threshold : undefined, selected,
+    liveQuote: activePeriod === "report" || activePeriod === "day" ? liveQuote : undefined,
   });
   const scenarios = [
     { stance: "bullish", label: "상승", summary: "저항선 위 돌파", probability: brief.up_prob_pct },
@@ -59,6 +62,18 @@ export function BriefMarketMap({ data }: { data: SituationRoomPayload }) {
   ] as const;
   const active = scenarios.find(({ stance }) => stance === selected) ?? scenarios[1];
   const trigger = brief.scenarios.find(({ stance }) => stance === selected)?.trigger_condition;
+  const scalePoints = [
+    hasRange ? support : null,
+    hasRange ? resistance : null,
+    hasThreshold ? threshold : null,
+    currentPrice ?? null,
+  ].filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const scaleMin = scalePoints.length >= 2 ? Math.min(...scalePoints) : null;
+  const scaleMax = scalePoints.length >= 2 ? Math.max(...scalePoints) : null;
+  const scalePad = scaleMin !== null && scaleMax !== null ? Math.max((scaleMax - scaleMin) * 0.14, Math.abs(scaleMax) * 0.004) : 0;
+  const scaleLo = scaleMin !== null ? scaleMin - scalePad : 0;
+  const scaleHi = scaleMax !== null ? scaleMax + scalePad : 1;
+  const toScalePct = (value: number) => Math.max(2, Math.min(98, ((value - scaleLo) / Math.max(scaleHi - scaleLo, 1e-9)) * 100));
 
   return (
     <section className="brief-market-map" aria-labelledby="brief-market-map-title">
@@ -78,16 +93,56 @@ export function BriefMarketMap({ data }: { data: SituationRoomPayload }) {
           </div>
           {latest ? (
             <figure className="brief-map-figure">
-              <figcaption aria-live="polite">마지막 가격 <strong className="num">{price(latest.close)}</strong>{needsDaily && daily.data?.origin === "SNAPSHOT" ? " (저장 시세)" : ""}{history.some(({ volume }) => volume > 0) ? " · 하단 막대는 거래량" : ""}</figcaption>
+              <figcaption aria-live="polite">
+                {hasLivePrice ? "실시간 가격" : "마지막 가격"} <strong className="num">{price(currentPrice ?? latest.close)}</strong>
+                {hasLivePrice ? " (마지막 캔들 실시간 반영)" : ""}
+                {needsDaily && daily.data?.origin === "SNAPSHOT" ? " (저장 시세)" : ""}
+                {history.some(({ volume }) => volume > 0) ? " · 하단 막대는 거래량" : ""}
+              </figcaption>
               <div className="brief-map-chart">
                 <div ref={chart.container} className="brief-map-plot" />
-                <span className="brief-map-chart-summary" role="img" aria-label={`가격 캔들: 마지막 가격 ${price(latest.close)}${hasRange ? `, 지지선 ${price(support)}, 저항선 ${price(resistance)}, 강조 구간: ${active.summary}` : ""}${hasThreshold ? `, 판단 변경 기준선 ${price(threshold)}` : ""}`} />
+                <span className="brief-map-chart-summary" role="img" aria-label={`가격 캔들: 마지막 가격 ${price(currentPrice ?? latest.close)}${hasRange ? `, 지지선 ${price(support)}, 저항선 ${price(resistance)}, 강조 구간: ${active.summary}` : ""}${hasThreshold ? `, 판단 변경 기준선 ${price(threshold)}` : ""}`} />
               </div>
               {hasRange && <p className="brief-map-note brief-map-key"><span className="brief-map-bearish">지지선 <strong className="num">{price(support)}</strong></span>{" · "}<span className="brief-map-bullish">저항선 <strong className="num">{price(resistance)}</strong></span></p>}
               {hasThreshold && <p className="brief-map-note brief-map-key">판단 변경 기준선 <span className="num">{price(threshold)}</span>{hasRange && threshold === resistance ? " · 저항선과 같아요." : hasRange && threshold === support ? " · 지지선과 같아요." : " · 황색 점선"}</p>}
               {(activePeriod === "week" || activePeriod === "month") && <p className="brief-map-note brief-map-key">보유한 일봉으로 묶었어요. 처음과 마지막 기간은 일부 날짜만 포함될 수 있어요.</p>}
             </figure>
           ) : <p className="brief-map-note" role="status">{daily.isFetching ? "일봉을 불러오고 있어요…" : "아직 확인할 일봉이 없어요."} {needsDaily && !daily.isFetching && <button className="brief-map-retry" type="button" onClick={() => void daily.refetch()}>다시 불러오기</button>}</p>}
+
+          {/* Probability Split Bar & Price Target Ruler */}
+          <div className="brief-map-visual-bar" aria-label="시나리오 확률 분포">
+            <div className="brief-prob-split" role="img" aria-label={`상승 ${brief.up_prob_pct}%, 횡보 ${brief.flat_prob_pct}%, 하락 ${brief.down_prob_pct}%`}>
+              <span className="seg-bull" style={{ width: `${Math.max(0, brief.up_prob_pct)}%` }} />
+              <span className="seg-warn" style={{ width: `${Math.max(0, brief.flat_prob_pct)}%` }} />
+              <span className="seg-bear" style={{ width: `${Math.max(0, brief.down_prob_pct)}%` }} />
+            </div>
+            {hasRange && currentPrice !== undefined && scaleMin !== null && scaleMax !== null ? (
+              <div className="brief-price-ruler" data-testid="brief-price-ruler" aria-label="지지선·현재가·저항선·판단 폐기 기준선 위치">
+                <div className="brief-ruler-track">
+                  <div
+                    className="brief-ruler-band"
+                    style={{
+                      left: `${toScalePct(support)}%`,
+                      width: `${Math.max(2, toScalePct(resistance) - toScalePct(support))}%`,
+                    }}
+                  />
+                  <span className="brief-ruler-marker support" style={{ left: `${toScalePct(support)}%` }} title={`지지선 ${price(support)}`} />
+                  <span className="brief-ruler-marker resistance" style={{ left: `${toScalePct(resistance)}%` }} title={`저항선 ${price(resistance)}`} />
+                  {hasThreshold ? (
+                    <span className="brief-ruler-marker threshold" style={{ left: `${toScalePct(threshold)}%` }} title={`판단 변경 기준선 ${price(threshold)}`} />
+                  ) : null}
+                  <span className="brief-ruler-marker current" style={{ left: `${toScalePct(currentPrice)}%` }} title={`현재가 ${price(currentPrice)}`} />
+                </div>
+                <div className="brief-ruler-legend num">
+                  <span className="leg-support">지지 {price(support)}</span>
+                  <span className="leg-current">현재 {price(currentPrice)}</span>
+                  <span className="leg-resistance">저항 {price(resistance)}</span>
+                  {hasThreshold ? <span className="leg-threshold">폐기선 {price(threshold)}</span> : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
           <div className="brief-map-scenarios" role="group" aria-label="시나리오 선택">
             {scenarios.map(({ stance, label, probability, summary }) => (
               <button key={stance} type="button" className={`brief-map-${stance}`} aria-pressed={stance === selected} onClick={() => setSelected(stance)}>
