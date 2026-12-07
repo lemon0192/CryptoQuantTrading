@@ -21,6 +21,19 @@ from cryptoquanttrading.errors import DataSourceError
 
 _BYBIT_TICKER_URL = "https://api.bybit.com/v5/market/tickers"
 _BINANCE_TICKER_URL = "https://data-api.binance.vision/api/v3/ticker/24hr"
+_YAHOO_CHART_URLS = (
+    "https://query1.finance.yahoo.com/v8/finance/chart",
+    "https://query2.finance.yahoo.com/v8/finance/chart",
+)
+_US_YAHOO_TICKERS: dict[str, tuple[str, str]] = {
+    "IXIC": ("^IXIC", "PTS"),
+    "NDX": ("^NDX", "PTS"),
+    "SPX": ("^GSPC", "PTS"),
+    "SPY": ("SPY", "USD"),
+    "QQQ": ("QQQ", "USD"),
+    "SOXX": ("SOXX", "USD"),
+    "IBIT": ("IBIT", "USD"),
+}
 _KIS_BASE_URL = "https://openapi.koreainvestment.com:9443"
 _KIS_INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
 _KIS_STOCKS = frozenset({"005930", "000660"})
@@ -156,6 +169,68 @@ def _fetch_binance_ticker(symbol: str, *, opener: Callable[..., object], timeout
         received_at=now,
         time_label="거래소 응답 시각",
     )
+
+
+def _fetch_yahoo_us_quote(symbol: str, *, opener: Callable[..., object], timeout: float) -> LiveMarketQuote:
+    mapping = _US_YAHOO_TICKERS.get(symbol)
+    if mapping is None:
+        raise DataSourceError("미국 지연 시세 조회 대상이 아니에요.")
+    ticker, currency = mapping
+    encoded = urllib.parse.quote(ticker, safe="")
+    last_error: Exception | None = None
+    for base_url in _YAHOO_CHART_URLS:
+        url = f"{base_url}/{encoded}?range=5d&interval=1d"
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "CryptoQuantTrading-SituationRoom/1.6 (read-only)",
+            },
+            method="GET",
+        )
+        try:
+            body = _json_response(request, timeout=timeout, opener=opener)
+            chart = body.get("chart")
+            results = chart.get("result") if isinstance(chart, dict) else None
+            first = results[0] if isinstance(results, list) and results else None
+            meta = first.get("meta") if isinstance(first, dict) else None
+            if not isinstance(meta, dict):
+                raise DataSourceError("Yahoo Finance 시세 메타 정보가 없어요.")
+            raw_price = meta.get("regularMarketPrice")
+            if raw_price in (None, ""):
+                raise DataSourceError("Yahoo Finance 현재가 값이 없어요.")
+            price = _decimal(raw_price, "regularMarketPrice")
+            if price <= 0:
+                raise DataSourceError("Yahoo Finance 현재가가 0 이하예요.")
+            prev_raw = meta.get("chartPreviousClose") or meta.get("previousClose")
+            change: Decimal | None = None
+            if prev_raw not in (None, ""):
+                prev = _decimal(prev_raw, "chartPreviousClose")
+                if prev > 0:
+                    change = ((price - prev) / prev) * Decimal(100)
+            now = datetime.now(tz=UTC)
+            market_time = meta.get("regularMarketTime")
+            observed = now
+            if market_time not in (None, ""):
+                try:
+                    ts = int(str(market_time))
+                    if ts > 0:
+                        observed = datetime.fromtimestamp(ts, tz=UTC)
+                except (TypeError, ValueError, OverflowError, OSError):
+                    observed = now
+            return LiveMarketQuote(
+                symbol=symbol,
+                price=price,
+                change_pct=change,
+                currency=currency,
+                source="Yahoo Finance 공개 시세 (지연)",
+                observed_at=observed,
+                received_at=now,
+                time_label="지연 시세 기준 시각",
+            )
+        except (DataSourceError, ValueError, TypeError) as exc:
+            last_error = exc
+    raise DataSourceError("Yahoo Finance에서 미국 지연 시세를 받지 못했어요.") from last_error
 
 
 class KisReadOnlyQuoteSource:
@@ -296,4 +371,9 @@ class SituationQuoteService:
                 return self._kis.fetch(clean).as_dict()
             except (DataSourceError, ValueError, TypeError):
                 return QuoteUnavailable("error", clean, "한국투자증권 현재가 조회에 실패했어요. 기존 일간 자료는 유지합니다.").as_dict()
+        if theater is MarketTheater.US_EQUITY:
+            try:
+                return _fetch_yahoo_us_quote(clean, opener=self._opener, timeout=4.0).as_dict()
+            except (DataSourceError, ValueError, TypeError):
+                return QuoteUnavailable("error", clean, "미국 지연 시세를 받지 못했어요. 기존 일간 자료는 유지합니다.").as_dict()
         return QuoteUnavailable("unsupported", clean, "이 종목은 장중 현재가 조회 대상이 아니에요.").as_dict()

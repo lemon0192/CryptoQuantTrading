@@ -38,3 +38,86 @@
 .brief-map-signal.brief-map-bullish { --signal-color: var(--bull); color: var(--text-primary); }
 .brief-map-signal.brief-map-neutral { --signal-color: var(--warn); color: var(--text-primary); }
 .brief-map-signal.brief-map-bearish { --signal-color: var(--bear); color: var(--text-primary); }
+
+.brief-map-visual-bar {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.55rem;
+  background: var(--bg-panel);
+}
+
+.brief-prob-split {
+  display: flex;
+  height: 0.58rem;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--bg-elevated);
+  gap: 2px;
+}
+.brief-prob-split .seg-bull { background: var(--bull); }
+.brief-prob-split .seg-warn { background: var(--warn); }
+.brief-prob-split .seg-bear { background: var(--bear); }
+
+.brief-price-ruler {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.brief-ruler-track {
+  position: relative;
+  height: 0.65rem;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+}
+
+.brief-ruler-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.brief-ruler-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 0.5rem;
+  height: 0.95rem;
+  border-radius: 3px;
+}
+.brief-ruler-marker.support { background: var(--bear); }
+.brief-ruler-marker.resistance { background: var(--bull); }
+.brief-ruler-marker.threshold {
+  width: 0.32rem;
+  height: 1.05rem;
+  background: var(--warn);
+}
+.brief-ruler-marker.current {
+  width: 0.78rem;
+  height: 0.78rem;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-panel);
+}
+
+.brief-ruler-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+.brief-ruler-legend .leg-support { color: var(--bear); font-weight: 650; }
+.brief-ruler-legend .leg-resistance { color: var(--bull); font-weight: 650; }
+.brief-ruler-legend .leg-threshold { color: var(--warn); font-weight: 650; }
+.brief-ruler-legend .leg-current { color: var(--text-primary); font-weight: 750; }
+
+@media (max-width: 600px) {
+  .brief-map-scenarios { grid-template-columns: minmax(0, 1fr); }
+}

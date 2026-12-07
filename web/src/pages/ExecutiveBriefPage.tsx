@@ -16,13 +16,14 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
-import type { SituationRoomPayload } from "../api/types";
+import type { SituationLiveQuote, SituationRoomPayload } from "../api/types";
 import { BriefMarketMap } from "../components/BriefMarketMap";
 import { KoreaOpeningDesk } from "../components/KoreaOpeningDesk";
 import { HoldingsDesk } from "../components/HoldingsDesk";
 import { ScheduledReportsDesk } from "../components/ScheduledReportsDesk";
 import { ThemePulse } from "../components/ThemePulse";
 import { OperationsOverview, OperationsUnavailable } from "../components/OperationsOverview";
+import { useSituationLiveQuote } from "../hooks/useSituationRealtime";
 import "../styles/operations.css";
 import {
   alertSeverityPillClass,
@@ -38,6 +39,7 @@ export function ExecutiveBriefPage() {
     queryKey: ["situation"],
     queryFn: api.getSituation,
   });
+  const liveQuoteQuery = useSituationLiveQuote(data);
 
   if (isError || !data) {
     return (
@@ -49,7 +51,13 @@ export function ExecutiveBriefPage() {
 
   return (
     <div className="operations-desk">
-      <OperationsOverview data={data} />
+      <OperationsOverview
+        data={data}
+        liveQuote={liveQuoteQuery.data}
+        liveSyncEnabled={liveQuoteQuery.liveSyncEnabled}
+        liveFetching={liveQuoteQuery.isFetching}
+        liveIntervalMs={liveQuoteQuery.intervalMs}
+      />
 
       <div className="ops-resources">
         {data.data_origin !== "UNAVAILABLE" && <details className="ops-resource" onToggle={(event) => {
@@ -57,10 +65,17 @@ export function ExecutiveBriefPage() {
         }}>
           <summary>
             <FileCheck2 size={20} aria-hidden="true" />
-            <span><strong>왜 이렇게 판단했나요?</strong><small>시나리오 확률, 차트, 본부 보고서</small></span>
+            <span><strong>왜 이렇게 판단했나요?</strong><small>시나리오 확률, 실시간 차트, 6대 본부 신호등</small></span>
             <ChevronDown size={18} className="ops-disclosure-icon" aria-hidden="true" />
           </summary>
-          {hasOpenedAnalysis ? <div className="ops-resource-body"><ExecutiveAnalysis data={data} /></div> : null}
+          {hasOpenedAnalysis ? (
+            <div className="ops-resource-body">
+              <ExecutiveAnalysis
+                data={data}
+                liveQuote={liveQuoteQuery.liveSyncEnabled ? liveQuoteQuery.data : undefined}
+              />
+            </div>
+          ) : null}
         </details>}
         <Link className="ops-resource-link" to="/inspectorate">
           <History size={20} aria-hidden="true" />
@@ -98,7 +113,15 @@ export function ExecutiveBriefPage() {
   );
 }
 
-function ExecutiveAnalysis({ data }: { data: SituationRoomPayload }) {
+function inferSignalTone(text: string): "bull" | "bear" | "warn" | "neutral" {
+  const lower = text.toLowerCase();
+  if (/상승|강세|매집|완화|우호|정방향|확증|돌파|긍정|유입|bull|dovish|positive/.test(lower)) return "bull";
+  if (/하락|약세|매도|긴축|경계|붕괴|위험|경보|반박|부정|유출|이탈|bear|hawkish|negative/.test(lower)) return "bear";
+  if (/주의|관심|혼조|경고|지연|접근|변동/.test(lower)) return "warn";
+  return "neutral";
+}
+
+function ExecutiveAnalysis({ data, liveQuote }: { data: SituationRoomPayload; liveQuote?: SituationLiveQuote }) {
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const { brief } = data;
   const d1 = brief.desk1_technical;
@@ -111,6 +134,51 @@ function ExecutiveAnalysis({ data }: { data: SituationRoomPayload }) {
   const changeSign = d1.price_change_pct >= 0 ? "+" : "";
   const watch = d6.invalidation_watch;
   const consensus = data.timeframe_consensus;
+
+  const deskSignals = [
+    {
+      dept: "제1본부",
+      name: "기술·차트",
+      verdict: d1.trend_label,
+      tone: inferSignalTone(d1.trend_label),
+      strength: d1.rsi_14 !== null ? (d1.rsi_14 >= 65 || d1.rsi_14 <= 35 ? 3 : 2) : 2,
+    },
+    {
+      dept: "제2본부",
+      name: "이상·수급",
+      verdict: `${d2.flow_bias_label} (${d2.alert_level})`,
+      tone: d2.alert_level === "경계" ? "bear" : inferSignalTone(d2.flow_bias_label),
+      strength: d2.alert_level === "경계" ? 3 : d2.alert_level === "주의" ? 2 : 1,
+    },
+    {
+      dept: "제3본부",
+      name: "공직자 발언",
+      verdict: topOfficial ? topOfficial.direction_label : "대기 중",
+      tone: topOfficial ? inferSignalTone(topOfficial.direction_label || topOfficial.direction) : "neutral",
+      strength: topOfficial ? 2 : 1,
+    },
+    {
+      dept: "제4본부",
+      name: "뉴스·첩보",
+      verdict: `접수 ${brief.desk4_all_intel.length}건`,
+      tone: brief.desk4_all_intel.length > 0 ? inferSignalTone(brief.desk4_all_intel[0].direction_label || brief.desk4_all_intel[0].direction) : "neutral",
+      strength: brief.desk4_all_intel.length >= 3 ? 3 : brief.desk4_all_intel.length > 0 ? 2 : 1,
+    },
+    {
+      dept: "제5본부",
+      name: "교차 검증",
+      verdict: d5.alignment_status,
+      tone: inferSignalTone(d5.alignment_status),
+      strength: d5.verified_count >= 2 ? 3 : 2,
+    },
+    {
+      dept: "제6본부",
+      name: "레드팀",
+      verdict: watch ? watch.status_label : "반대 심문",
+      tone: watch?.status === "breached" ? "bear" : watch?.status === "approaching" ? "warn" : "bull",
+      strength: watch?.status === "breached" ? 3 : watch?.status === "approaching" ? 2 : 1,
+    },
+  ] as const;
 
   const watchToneClass =
     watch?.status === "breached"
@@ -224,7 +292,32 @@ function ExecutiveAnalysis({ data }: { data: SituationRoomPayload }) {
           </div>
         </div>
 
-        <BriefMarketMap data={data} />
+        <BriefMarketMap data={data} liveQuote={liveQuote} />
+
+        {/* 6-Desk Consensus Traffic Light Matrix */}
+        <section className="desk-signal-matrix" data-testid="desk-signal-matrix" aria-label="6대 참모 부서 합의 신호등">
+          <div className="desk-signal-head">
+            <h3>6대 참모 부서 합의 신호등</h3>
+            <span className="muted">찬성·관망·경고 구도를 한눈에 비교해요</span>
+          </div>
+          <div className="desk-signal-grid">
+            {deskSignals.map((sig) => (
+              <div key={sig.dept} className={`desk-signal-card tone-${sig.tone}`}>
+                <div className="desk-signal-top">
+                  <span className="desk-signal-lamp" aria-hidden="true" />
+                  <span className="desk-signal-dept">{sig.dept}</span>
+                  <span className="desk-signal-strength" aria-label={`강도 ${sig.strength}단계`}>
+                    {[1, 2, 3].map((n) => (
+                      <i key={n} className={n <= sig.strength ? "on" : ""} />
+                    ))}
+                  </span>
+                </div>
+                <div className="desk-signal-name">{sig.name}</div>
+                <div className="desk-signal-verdict">{sig.verdict}</div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Top-3 VIP Agenda Cards (Cross-Market / Macro / Event) */}
         {data.cross_market?.vip_agendas?.length ? (

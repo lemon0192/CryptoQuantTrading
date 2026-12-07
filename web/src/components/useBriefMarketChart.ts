@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ColorType, LineStyle, TickMarkType, createChart, type AutoscaleInfoProvider, type IChartApi, type ISeriesApi,
+  ColorType, LineStyle, TickMarkType, createChart, type AutoscaleInfoProvider, type IChartApi, type IPriceLine, type ISeriesApi,
   type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type LogicalRange,
   type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { FutureScenarioPayload, SituationCandleBar } from "../api/types";
+import type { FutureScenarioPayload, SituationCandleBar, SituationLiveQuote } from "../api/types";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
 import { formatMarketPrice } from "../utils/situationFormat";
 
@@ -66,9 +66,11 @@ interface ChartParts {
   zones: ReturnType<typeof scenarioBand>;
   colors: Record<Stance | "muted" | "accent", string>;
   scope: string;
+  liveLine: IPriceLine | null;
+  lastBar: SituationCandleBar | null;
 }
 
-export function useBriefMarketChart({ history, scope, intraday, currency, support, resistance, threshold, selected }: {
+export function useBriefMarketChart({ history, scope, intraday, currency, support, resistance, threshold, selected, liveQuote }: {
   history: SituationCandleBar[];
   scope: string;
   intraday: boolean;
@@ -77,6 +79,7 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
   resistance?: number;
   threshold?: number;
   selected: Stance;
+  liveQuote?: SituationLiveQuote;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const parts = useRef<ChartParts>(null);
@@ -108,7 +111,7 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
       borderVisible: false, priceLineStyle: LineStyle.Dotted,
     });
     const zones = scenarioBand(candles, colors);
-    parts.current = { chart, candles, volume, zones, colors, scope: "" };
+    parts.current = { chart, candles, volume, zones, colors, scope: "", liveLine: null, lastBar: null };
     const scale = chart.timeScale();
     scale.subscribeVisibleLogicalRangeChange(updateCount);
     return () => {
@@ -135,6 +138,7 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
       },
     });
     candles.setData(history.map(({ timestamp_ms, open, high, low, close }) => ({ time: Math.floor(timestamp_ms / 1000) as UTCTimestamp, open, high, low, close })));
+    current.lastBar = history.at(-1) ?? null;
     volume.setData(history.map(({ timestamp_ms, volume: value, is_volume_spike }) => ({
       time: Math.floor(timestamp_ms / 1000) as UTCTimestamp,
       value: Number.isFinite(value) ? Math.max(0, value) : 0,
@@ -145,6 +149,43 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
       resetRange(chart, history.length);
     }
   }, [history, scope, intraday, currency, theme]);
+
+  useEffect(() => {
+    const current = parts.current;
+    if (!current || !current.lastBar) return;
+    const { candles, lastBar, colors } = current;
+    if (current.liveLine) {
+      try { candles.removePriceLine(current.liveLine); } catch { /* ignore */ }
+      current.liveLine = null;
+    }
+    const time = Math.floor(lastBar.timestamp_ms / 1000) as UTCTimestamp;
+    if (liveQuote?.status === "ok" && typeof liveQuote.price === "number" && Number.isFinite(liveQuote.price) && liveQuote.price > 0) {
+      const livePrice = liveQuote.price;
+      candles.update({
+        time,
+        open: lastBar.open,
+        high: Math.max(lastBar.high, livePrice),
+        low: Math.min(lastBar.low, livePrice),
+        close: livePrice,
+      });
+      current.liveLine = candles.createPriceLine({
+        price: livePrice,
+        color: colors.accent,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "실시간",
+      });
+    } else {
+      candles.update({
+        time,
+        open: lastBar.open,
+        high: lastBar.high,
+        low: lastBar.low,
+        close: lastBar.close,
+      });
+    }
+  }, [liveQuote, history, hasData, theme]);
 
   useEffect(() => {
     const current = parts.current;

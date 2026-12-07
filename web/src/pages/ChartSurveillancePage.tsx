@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Radar } from "lucide-react";
 import { api } from "../api/client";
 import { SituationTechnicalChart } from "../components/SituationTechnicalChart";
+import { useSituationLiveQuote } from "../hooks/useSituationRealtime";
 import { alertSeverityPillClass, formatMarketPrice } from "../utils/situationFormat";
 
 function kstTime(value: string | number | null | undefined): string {
@@ -26,14 +27,7 @@ export function ChartSurveillancePage() {
     queryKey: ["situation"],
     queryFn: api.getSituation,
   });
-  const liveQuoteQuery = useQuery({
-    queryKey: ["situation-live-quote", data?.symbol],
-    queryFn: ({ signal }) => api.getSituationLiveQuote(data?.symbol ?? "", signal),
-    enabled: Boolean(data && (data.theater === "crypto" || data.theater === "kr_equity")),
-    refetchInterval: data?.theater === "crypto" ? 5_000 : data?.theater === "kr_equity" ? 15_000 : false,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-  });
+  const liveQuoteQuery = useSituationLiveQuote(data);
   const [selectedEventKey, setSelectedEventKey] = useState<string | null>(null);
   const annotationMutation = useMutation({
     mutationFn: api.generateSituationChartAnnotations,
