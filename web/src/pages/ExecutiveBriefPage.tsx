@@ -23,6 +23,7 @@ import { HoldingsDesk } from "../components/HoldingsDesk";
 import { ScheduledReportsDesk } from "../components/ScheduledReportsDesk";
 import { ThemePulse } from "../components/ThemePulse";
 import { OperationsOverview, OperationsUnavailable } from "../components/OperationsOverview";
+import { useSituationLiveQuote } from "../hooks/useSituationRealtime";
 import "../styles/operations.css";
 import {
   alertSeverityPillClass,
@@ -38,6 +39,7 @@ export function ExecutiveBriefPage() {
     queryKey: ["situation"],
     queryFn: api.getSituation,
   });
+  const liveQuoteQuery = useSituationLiveQuote(data);
 
   if (isError || !data) {
     return (
@@ -49,23 +51,40 @@ export function ExecutiveBriefPage() {
 
   return (
     <div className="operations-desk">
-      <OperationsOverview data={data} />
+      <OperationsOverview
+        data={data}
+        liveQuote={liveQuoteQuery.data}
+        liveSyncEnabled={liveQuoteQuery.liveSyncEnabled}
+        liveFetching={liveQuoteQuery.isFetching}
+        liveIntervalMs={liveQuoteQuery.intervalMs}
+      />
+
+      {data.data_origin !== "UNAVAILABLE" ? (
+        <BriefMarketMap
+          data={data}
+          liveQuote={liveQuoteQuery.liveSyncEnabled ? liveQuoteQuery.data : undefined}
+        />
+      ) : null}
 
       <div className="ops-resources">
         {data.data_origin !== "UNAVAILABLE" && <details className="ops-resource" onToggle={(event) => {
           if (event.currentTarget.open) setHasOpenedAnalysis(true);
         }}>
           <summary>
-            <FileCheck2 size={20} aria-hidden="true" />
-            <span><strong>왜 이렇게 판단했나요?</strong><small>시나리오 확률, 차트, 본부 보고서</small></span>
-            <ChevronDown size={18} className="ops-disclosure-icon" aria-hidden="true" />
+            <FileCheck2 size={18} aria-hidden="true" />
+            <span><strong>왜 이렇게 판단했나요?</strong><small>VIP 3줄 요약, 본부별 근거, 레드팀 반대 심문</small></span>
+            <ChevronDown size={17} className="ops-disclosure-icon" aria-hidden="true" />
           </summary>
-          {hasOpenedAnalysis ? <div className="ops-resource-body"><ExecutiveAnalysis data={data} /></div> : null}
+          {hasOpenedAnalysis ? (
+            <div className="ops-resource-body">
+              <ExecutiveAnalysis data={data} />
+            </div>
+          ) : null}
         </details>}
         <Link className="ops-resource-link" to="/inspectorate">
-          <History size={20} aria-hidden="true" />
+          <History size={18} aria-hidden="true" />
           <span><strong>지난 판단 검증</strong><small>감찰관실에서 기록과 채점 결과 보기</small></span>
-          <ArrowRight size={18} aria-hidden="true" />
+          <ArrowRight size={17} aria-hidden="true" />
         </Link>
       </div>
 
@@ -223,8 +242,6 @@ function ExecutiveAnalysis({ data }: { data: SituationRoomPayload }) {
             <p className="vip-line-body">{brief.vip_summary.directive}</p>
           </div>
         </div>
-
-        <BriefMarketMap data={data} />
 
         {/* Top-3 VIP Agenda Cards (Cross-Market / Macro / Event) */}
         {data.cross_market?.vip_agendas?.length ? (

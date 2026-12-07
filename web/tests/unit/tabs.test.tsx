@@ -425,8 +425,10 @@ describe("White House Situation Room 4-Screen Suite", () => {
     expect(screen.queryByText("지금 할 일 없어요.")).not.toBeInTheDocument();
     expect(screen.getByText("자동매매 미연결")).toBeVisible();
     expect(screen.queryByRole("heading", { name: /4단계 · 우호적 흐름/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "가격 흐름과 대응 시나리오" })).toBeVisible();
     fireEvent.click(screen.getByText("왜 이렇게 판단했나요?"));
     expect(await screen.findByTestId("vip-three-lines")).toHaveTextContent("핵심 본질");
+    expect(screen.queryByTestId("desk-signal-matrix")).not.toBeInTheDocument();
     expect(screen.getByTestId("redteam-invalidation")).toHaveTextContent("$86,500.00");
     expect(screen.getByTestId("brief-delta-line")).toHaveTextContent("상승 확률 +6%p");
     const dossier = screen.getByRole("region", { name: "VIP 일일 종합 결재판" });

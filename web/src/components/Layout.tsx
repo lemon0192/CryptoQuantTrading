@@ -8,6 +8,8 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
   Radar,
   RefreshCw,
   Settings,
@@ -18,6 +20,7 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { SituationRoomPayload } from "../api/types";
 import { useTaskRunner } from "../api/ws";
+import { usePageVisible } from "../hooks/useSituationRealtime";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
 import { MarketPicker } from "./MarketPicker";
 import { REFRESH_PANEL_ID, RefreshStatusPanel, type RefreshRequest } from "./RefreshStatusPanel";
@@ -87,6 +90,9 @@ export function Layout() {
 
   const settings = useWorkspaceStore((s) => s.settings);
   const setSettings = useWorkspaceStore((s) => s.setSettings);
+  const liveSyncEnabled = useWorkspaceStore((s) => s.liveSyncEnabled);
+  const setLiveSyncEnabled = useWorkspaceStore((s) => s.setLiveSyncEnabled);
+  const pageVisible = usePageVisible();
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const activeTask = useWorkspaceStore((s) => s.activeTask);
@@ -122,7 +128,13 @@ export function Layout() {
   }
 
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const situationQuery = useQuery({ queryKey: ["situation"], queryFn: api.getSituation });
+  const situationQuery = useQuery({
+    queryKey: ["situation"],
+    queryFn: api.getSituation,
+    refetchInterval: liveSyncEnabled && pageVisible ? 60_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: liveSyncEnabled,
+  });
 
   const contextMutation = useMutation({
     onMutate: () => queryClient.cancelQueries({ queryKey: ["situation"], exact: true }),
@@ -301,6 +313,18 @@ export function Layout() {
           </div>
 
           <div className="refresh-controls">
+            <button
+              type="button"
+              className={`btn live-sync-toggle ${liveSyncEnabled ? "active" : ""}`}
+              aria-pressed={liveSyncEnabled}
+              data-testid="live-sync-toggle"
+              title={liveSyncEnabled ? "실시간 자동 반영을 일시정지합니다." : "실시간 자동 반영을 다시 켭니다."}
+              onClick={() => setLiveSyncEnabled(!liveSyncEnabled)}
+            >
+              <span className={`live-sync-dot ${liveSyncEnabled ? "on" : "off"}`} aria-hidden="true" />
+              {liveSyncEnabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+              <span>{liveSyncEnabled ? "실시간 켜짐" : "실시간 꺼짐"}</span>
+            </button>
             <button type="button" className="btn btn-primary" disabled={contextMutation.isPending || refreshRunning || activeTask !== null} onClick={startRefresh}>
               <RefreshCw size={15} aria-hidden="true" />
               <span>새 자료 받기</span>

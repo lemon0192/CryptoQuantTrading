@@ -1,40 +1,211 @@
 .brief-market-map {
-  margin-block-start: 1rem;
-  padding: clamp(0.75rem, 2vw, 1.15rem);
-  border: 1px solid var(--border-subtle);
-  border-radius: 0.7rem;
-  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  padding: clamp(0.85rem, 2.2vw, 1.25rem) clamp(0.95rem, 2.8vw, 1.65rem);
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
-.brief-market-map h3 { margin: 0 0 0.65rem; font-size: 1rem; }
-.brief-map-note { margin: 0; color: var(--text-secondary); line-height: 1.7; }
-.brief-map-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.45rem; margin: 0.5rem 0 0.75rem; }
-.brief-map-toolbar > div { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.brief-map-toolbar button, .brief-map-retry { display: inline-flex; justify-content: center; align-items: center; min-width: 44px; min-height: 44px; padding: 0.35rem 0.65rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--bg-panel); color: var(--text-primary); font: inherit; font-size: 0.82rem; font-weight: 650; cursor: pointer; touch-action: manipulation; }
-.brief-map-toolbar button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
-.brief-map-toolbar button:not(:disabled):hover, .brief-map-retry:hover { border-color: var(--accent); }
-.brief-map-toolbar button:focus-visible, .brief-map-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.brief-map-toolbar button:disabled { opacity: 0.45; cursor: default; }
+.brief-map-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 0.85rem;
+}
+
+.brief-market-map h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brief-map-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.9rem;
+  margin: 0.35rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+}
+.brief-map-readout strong { color: var(--text-primary); font-size: 0.92rem; }
+.brief-map-live-tag {
+  color: var(--bull);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+.brief-map-levels {
+  display: inline-flex;
+  gap: 0.65rem;
+}
+.brief-map-threshold { color: var(--text-muted); }
+
+.brief-map-note {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+
+.brief-map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.brief-seg-group {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.brief-seg-group button,
+.brief-map-retry {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 40px;
+  min-height: 36px;
+  padding: 0.32rem 0.68rem;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.brief-seg-group button:last-child { border-right: none; }
+.brief-seg-group button[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.brief-seg-group button:not(:disabled):hover,
+.brief-map-retry:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.brief-seg-group button:focus-visible,
+.brief-map-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.brief-seg-group button:disabled { opacity: 0.4; cursor: default; }
+
+.brief-map-retry {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-left: 0.4rem;
+}
+
 .brief-map-figure { margin: 0; }
-.brief-map-figure figcaption { color: var(--text-secondary); font-size: 0.85rem; }
-.brief-market-map :is(figcaption, button, p) strong { display: inline; font-size: inherit; }
-.brief-map-figure figcaption strong { color: var(--text-primary); margin-inline-start: 0.25rem; }
-.brief-map-chart { position: relative; min-width: 0; margin-block-start: 0.65rem; border: 1px solid var(--border-subtle); border-radius: 0.4rem; }
-.brief-map-plot { width: 100%; height: clamp(275px, 30vw, 360px); background: var(--bg-panel); border-radius: inherit; overflow: hidden; }
-.brief-map-chart-summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.brief-map-key { margin-top: 0.5rem; font-size: 0.78rem; }
-.brief-map-scenarios { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; margin-top: 0.9rem; }
-.brief-map-scenarios button { display: grid; gap: 0.22rem; min-height: 52px; padding: 0.55rem 0.8rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--bg-panel); text-align: left; font: inherit; font-weight: 700; cursor: pointer; }
-.brief-map-scenarios button[aria-pressed="true"] { border-color: currentColor; background: color-mix(in srgb, currentColor 10%, var(--bg-panel)); }
-.brief-map-scenarios button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.brief-map-scenarios small { color: var(--text-secondary); font-size: 0.75rem; font-weight: 500; }
-.brief-map-signal { margin: 0.55rem 0 0; padding: 0.55rem 0.7rem; border: 1px solid var(--border-subtle); border-radius: 0.45rem; background: var(--bg-panel); color: var(--text-primary); font-size: 0.88rem; line-height: 1.7; }
-.brief-map-signal strong { color: var(--signal-color); margin-inline-end: 0.35rem; }
+.brief-map-chart {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+}
+.brief-map-plot {
+  width: 100%;
+  height: clamp(300px, 36vw, 410px);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.brief-map-chart-summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.brief-map-key {
+  margin-top: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.brief-map-scenarios {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+.brief-map-scenarios button {
+  display: grid;
+  gap: 0.18rem;
+  min-height: 54px;
+  padding: 0.6rem 0.85rem;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.brief-map-scenarios button:last-child { border-right: none; }
+.brief-map-scenarios button[aria-pressed="true"] {
+  background: var(--bg-panel);
+  box-shadow: inset 0 2px 0 currentColor;
+}
+.brief-map-scenarios button:hover { background: var(--bg-hover); }
+.brief-map-scenarios button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.brief-scenario-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.brief-map-scenarios small {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.brief-map-signal {
+  margin: 0.6rem 0 0;
+  padding: 0.6rem 0.85rem;
+  border-left: 2px solid var(--signal-color, var(--border-strong));
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  line-height: 1.65;
+}
+.brief-map-signal strong {
+  color: var(--signal-color);
+  margin-inline-end: 0.4rem;
+}
 .brief-map-bullish { color: var(--bull); }
 .brief-map-neutral { color: var(--warn); }
 .brief-map-bearish { color: var(--bear); }
 .brief-map-signal.brief-map-bullish { --signal-color: var(--bull); color: var(--text-primary); }
 .brief-map-signal.brief-map-neutral { --signal-color: var(--warn); color: var(--text-primary); }
 .brief-map-signal.brief-map-bearish { --signal-color: var(--bear); color: var(--text-primary); }
+
+@media (max-width: 650px) {
+  .brief-map-header { align-items: stretch; }
+  .brief-map-scenarios { grid-template-columns: minmax(0, 1fr); }
+  .brief-map-scenarios button {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .brief-map-scenarios button:last-child { border-bottom: none; }
+}

@@ -87,6 +87,37 @@ def test_kis_missing_credentials_returns_unconfigured_without_network(monkeypatc
     assert quote["price"] is None
 
 
+def test_us_equity_quote_uses_yahoo_delayed_endpoint() -> None:
+    calls = []
+
+    def opener(request, *, timeout):
+        calls.append((request.full_url, timeout))
+        assert request.get_method() == "GET"
+        return _Response({
+            "chart": {
+                "result": [
+                    {
+                        "meta": {
+                            "regularMarketPrice": 512.4,
+                            "chartPreviousClose": 508.0,
+                            "regularMarketTime": 1_796_000_000,
+                        }
+                    }
+                ]
+            }
+        })
+
+    quote = SituationQuoteService(allow_live_market=True, opener=opener).fetch("QQQ")
+
+    assert quote["status"] == "ok"
+    assert quote["price"] == 512.4
+    assert quote["currency"] == "USD"
+    assert quote["source"] == "Yahoo Finance 공개 시세 (지연)"
+    assert abs(float(quote["change_pct"]) - ((512.4 - 508.0) / 508.0 * 100)) < 0.01
+    assert len(calls) == 1
+    assert "/v8/finance/chart/QQQ" in calls[0][0]
+
+
 def test_chart_ai_annotations_must_reference_known_anchors_and_cannot_set_price() -> None:
     def transport(_url, _headers, body, _timeout):
         request = json.loads(body)

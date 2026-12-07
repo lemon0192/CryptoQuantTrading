@@ -11,6 +11,7 @@ interface WorkspaceStore {
   selectedSnapshotId: string;
   activeRunId: string;
   cockpitMode: boolean;
+  liveSyncEnabled: boolean;
   settingsOpen: boolean;
   activeTask: TaskRecord | null;
   refreshTask: TaskRecord | null;
@@ -19,6 +20,7 @@ interface WorkspaceStore {
   setSelectedSnapshotId: (id: string) => void;
   setActiveRunId: (id: string) => void;
   setCockpitMode: (enabled: boolean) => void;
+  setLiveSyncEnabled: (enabled: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSettings: (s: UISettingsPayload) => void;
   setBanner: (b: BannerState) => void;
@@ -30,6 +32,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   selectedSnapshotId: "",
   activeRunId: "",
   cockpitMode: false,
+  liveSyncEnabled: true,
   settingsOpen: false,
   activeTask: null,
   refreshTask: null,
@@ -46,6 +49,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   setSelectedSnapshotId: (id) => set({ selectedSnapshotId: id }),
   setActiveRunId: (id) => set({ activeRunId: id }),
   setCockpitMode: (enabled) => set({ cockpitMode: enabled }),
+  setLiveSyncEnabled: (enabled) => set({ liveSyncEnabled: enabled }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSettings: (s) => set({ settings: s }),
   setBanner: (b) => set({ banner: b }),
