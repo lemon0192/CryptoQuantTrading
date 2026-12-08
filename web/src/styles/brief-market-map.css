@@ -61,10 +61,8 @@
 
 .brief-seg-group {
   display: inline-flex;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--bg-surface);
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .brief-seg-group button,
@@ -73,12 +71,11 @@
   justify-content: center;
   align-items: center;
   min-width: 40px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0.32rem 0.68rem;
-  border: none;
-  border-right: 1px solid var(--border-subtle);
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   font: inherit;
   font-size: 0.8rem;
@@ -86,11 +83,10 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.brief-seg-group button:last-child { border-right: none; }
 .brief-seg-group button[aria-pressed="true"] {
-  background: var(--bg-elevated);
+  border-color: var(--accent);
+  background: var(--accent-bg);
   color: var(--text-primary);
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .brief-seg-group button:not(:disabled):hover,
 .brief-map-retry:hover {
@@ -100,13 +96,13 @@
 .brief-seg-group button:focus-visible,
 .brief-map-retry:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 .brief-seg-group button:disabled { opacity: 0.4; cursor: default; }
 
 .brief-map-retry {
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   margin-left: 0.4rem;
 }
 
@@ -140,32 +136,28 @@
 .brief-map-scenarios {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
   margin-top: 0.9rem;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--bg-surface);
 }
 .brief-map-scenarios button {
   display: grid;
   gap: 0.18rem;
   min-height: 54px;
   padding: 0.6rem 0.85rem;
-  border: none;
-  border-right: 1px solid var(--border-subtle);
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
   text-align: left;
   font: inherit;
   cursor: pointer;
 }
-.brief-map-scenarios button:last-child { border-right: none; }
 .brief-map-scenarios button[aria-pressed="true"] {
+  border-color: currentColor;
   background: var(--bg-panel);
-  box-shadow: inset 0 2px 0 currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .brief-map-scenarios button:hover { background: var(--bg-hover); }
-.brief-map-scenarios button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.brief-map-scenarios button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .brief-scenario-top {
   display: flex;
   align-items: baseline;

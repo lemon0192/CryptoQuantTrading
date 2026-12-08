@@ -1355,7 +1355,7 @@ table.data-table tr.selected-row td {
   color: var(--text-primary);
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   cursor: pointer;
 }
 
@@ -1424,7 +1424,7 @@ table.data-table tr.selected-row td {
   text-align: left;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   cursor: pointer;
 }
 .anomaly-event-button:hover { background: var(--bg-surface); border-color: var(--border-subtle); }
