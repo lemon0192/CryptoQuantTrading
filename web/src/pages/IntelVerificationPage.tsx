@@ -1,13 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Landmark, PlusCircle, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, Landmark, Languages, PlusCircle, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiClientError, api } from "../api/client";
 import type { SituationIntelItemPayload } from "../api/types";
 import { KoreaDisclosures } from "../components/KoreaOpeningDesk";
+import {
+  getOnDeviceTranslationAvailability,
+  type OnDeviceTranslationAvailability,
+  translateEnglishSummaryToKorean,
+} from "../utils/onDeviceTranslation";
 import { directionPillClass, trustTierPillClass } from "../utils/situationFormat";
 
 type TierFilter = "all" | "tier1_official" | "tier2_credible" | "tier3_rumor";
 type DomainFilter = "all" | "liquidity" | "diplomacy" | "policy" | "market";
+type IntelTranslationState = {
+  translatedText?: string;
+  error?: string;
+  isLoading?: boolean;
+  isDownloading?: boolean;
+  progress?: number;
+  isVisible?: boolean;
+};
+
+function isEnglishSummary(text: string): boolean {
+  const latinLetters = (text.match(/\p{Script=Latin}/gu) ?? []).length;
+  const hangulLetters = (text.match(/\p{Script=Hangul}/gu) ?? []).length;
+  return latinLetters >= 24 && latinLetters > hangulLetters * 2;
+}
 
 export function IntelVerificationPage() {
   const queryClient = useQueryClient();
@@ -28,6 +47,66 @@ export function IntelVerificationPage() {
 
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const [domainFilter, setDomainFilter] = useState<DomainFilter>("all");
+  const [translationAvailability, setTranslationAvailability] =
+    useState<OnDeviceTranslationAvailability | "checking">("checking");
+  const [translations, setTranslations] = useState<Record<string, IntelTranslationState>>({});
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getOnDeviceTranslationAvailability().then((availability) => {
+      if (active) setTranslationAvailability(availability);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const translateItem = (item: SituationIntelItemPayload) => {
+    const itemId = item.intel_id;
+    const current = translations[itemId];
+    if (current?.translatedText) {
+      setTranslations((previous) => ({
+        ...previous,
+        [itemId]: { ...previous[itemId], isVisible: !current.isVisible },
+      }));
+      return;
+    }
+    if (translatingId) return;
+
+    setTranslatingId(itemId);
+    setTranslations((previous) => ({
+      ...previous,
+      [itemId]: { isLoading: true },
+    }));
+    void translateEnglishSummaryToKorean(item.surface_summary, (progress) => {
+      setTranslations((previous) => ({
+        ...previous,
+        [itemId]: { isLoading: true, isDownloading: true, progress },
+      }));
+    })
+      .then((translatedText) => {
+        setTranslations((previous) => ({
+          ...previous,
+          [itemId]: { translatedText, isVisible: true },
+        }));
+      })
+      .catch((error: unknown) => {
+        const errorMessage = error instanceof Error ? error.message : "";
+        const isUnsupported = /NotSupportedError|unable to create translator|source and target language/i.test(
+          errorMessage,
+        );
+        setTranslations((previous) => ({
+          ...previous,
+          [itemId]: {
+            error: isUnsupported
+              ? "번역 모델을 아직 시작하지 못했어요. 잠시 후 다시 눌러 주세요."
+              : "기기 내 번역을 완료하지 못했어요. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
+          },
+        }));
+      })
+      .finally(() => setTranslatingId(null));
+  };
 
   const submitMutation = useMutation({
     mutationFn: api.submitSituationIntel,
@@ -355,6 +434,20 @@ export function IntelVerificationPage() {
             </div>
           ) : (
             <div className="intel-list">
+              {translationAvailability === "unsupported" || translationAvailability === "unavailable" ? (
+                <p className="intel-translation-note" role="status">
+                  {translationAvailability === "unsupported"
+                    ? "현재 브라우저는 기기 내 번역을 지원하지 않아요. Translator API를 지원하는 데스크톱 브라우저에서 사용할 수 있어요."
+                    : "이 브라우저에서 영어→한국어 번역 모델을 사용할 수 없어요."}
+                </p>
+              ) : null}
+              {translationAvailability === "available" ||
+              translationAvailability === "downloadable" ||
+              translationAvailability === "downloading" ? (
+                <p className="intel-translation-note" role="status">
+                  번역은 브라우저 기기 내에서 처리해요. 첫 사용 시 번역 모델 다운로드가 필요할 수 있어요.
+                </p>
+              ) : null}
               {filteredItems.map((item) => {
                 const tierClass =
                   item.trust_tier === "tier1_official"
@@ -410,6 +503,47 @@ export function IntelVerificationPage() {
                     <div className="intel-summary">
                       <div className="intel-layer-label">표면 발언 · 보도 요지</div>
                       <p className="intel-layer-text">{item.surface_summary}</p>
+                      {isEnglishSummary(item.surface_summary) ? (
+                        translationAvailability === "available" ||
+                        translationAvailability === "downloadable" ||
+                        translationAvailability === "downloading" ? (
+                          <div className="intel-translation-controls">
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              aria-label={`${item.speaker_name} 한국어 번역`}
+                              onClick={() => translateItem(item)}
+                              disabled={translatingId !== null && translatingId !== item.intel_id}
+                            >
+                              <Languages size={14} aria-hidden="true" />
+                              <span>
+                                {translations[item.intel_id]?.isLoading
+                                  ? translations[item.intel_id]?.isDownloading
+                                    ? `번역 모델 받는 중 ${translations[item.intel_id]?.progress ?? 0}%`
+                                    : "번역 중…"
+                                  : translations[item.intel_id]?.translatedText
+                                    ? translations[item.intel_id]?.isVisible
+                                      ? "번역 숨기기"
+                                      : "번역 보기"
+                                    : "한국어 번역"}
+                              </span>
+                            </button>
+                            {translations[item.intel_id]?.error ? (
+                              <span className="intel-translation-error" role="alert">
+                                {translations[item.intel_id]?.error}
+                              </span>
+                            ) : null}
+                            {translations[item.intel_id]?.translatedText && translations[item.intel_id]?.isVisible ? (
+                              <div className="intel-translation-result" lang="ko" aria-live="polite">
+                                <span className="intel-layer-label">한국어 번역</span>
+                                <p className="intel-layer-text">
+                                  {translations[item.intel_id]?.translatedText}
+                                </p>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null
+                      ) : null}
                     </div>
 
                     <details className="intel-details">
