@@ -201,8 +201,7 @@ export function InspectoratePage() {
         </div>
         <section className="inspectorate-progress" aria-label="예측 원장 채점 진행 현황">
           <div className="inspectorate-progress-head">
-            <strong>예측 원장 진행 현황</strong>
-            <span>{issuedCount}건 중 {gradedCount}건 채점 완료</span>
+            <strong>채점 진행</strong>
           </div>
           <div
             className="inspectorate-progress-track"
@@ -211,10 +210,6 @@ export function InspectoratePage() {
           >
             <span className="inspectorate-progress-graded" style={{ width: `${gradedProgress}%` }} />
             <span className="inspectorate-progress-pending" style={{ width: `${pendingProgress}%` }} />
-          </div>
-          <div className="inspectorate-progress-legend">
-            <span>채점 완료 <strong>{gradedCount}건</strong></span>
-            <span>채점 대기 <strong>{pendingCount}건</strong></span>
           </div>
         </section>
       </section>
@@ -245,19 +240,21 @@ export function InspectoratePage() {
             {proposal.rationale}
           </p>
 
-          <div className="inspectorate-scorecards">
-            {(ins?.desk_scorecards ?? []).map((sc) => (
-              <div key={sc.desk_key} className="intel-layer-row inspectorate-scorecard">
-                <div className="intel-layer-label">{sc.desk_label}</div>
-                <div className="num" style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--text-primary)" }}>
-                  현행 {sc.current_weight}% → 건의 {sc.suggested_weight}%
+          {proposal.has_changes ? (
+            <div className="inspectorate-scorecards">
+              {(ins?.desk_scorecards ?? []).map((sc) => (
+                <div key={sc.desk_key} className="intel-layer-row inspectorate-scorecard">
+                  <div className="intel-layer-label">{sc.desk_label}</div>
+                  <div className="num" style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--text-primary)" }}>
+                    현행 {sc.current_weight}% → 건의 {sc.suggested_weight}%
+                  </div>
+                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                    적중률 {sc.hit_rate_pct !== null ? `${sc.hit_rate_pct}% (${sc.hit_count}/${sc.judged_count})` : "표본 대기"}
+                  </div>
                 </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                  적중률 {sc.hit_rate_pct !== null ? `${sc.hit_rate_pct}% (${sc.hit_count}/${sc.judged_count})` : "표본 대기"}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : null}
 
           {canDecide && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
             <input

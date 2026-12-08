@@ -87,11 +87,6 @@ export function ExecutiveBriefPage() {
             </div>
           ) : null}
         </details>}
-        <Link className="ops-resource-link" to="/inspectorate">
-          <History size={18} aria-hidden="true" />
-          <span><strong>지난 판단 검증</strong><small>감찰관실에서 기록과 채점 결과 보기</small></span>
-          <ArrowRight size={17} aria-hidden="true" />
-        </Link>
       </div>
 
       <details className="ops-secondary">
@@ -110,15 +105,6 @@ export function ExecutiveBriefPage() {
         </div>
       </details>
 
-      <details className="ops-examples">
-        <summary>모의 자동매매 화면 예시 <ChevronDown size={16} aria-hidden="true" /></summary>
-        <p>아래는 설계 예시예요. 현재 상태가 아니며 모의 주문도 실행하지 않아요.</p>
-        <dl>
-          <div><dt>정상 가동 예시</dt><dd>모의 자동매매 중이에요. 지금 할 일 없어요.</dd></div>
-          <div><dt>확인 필요 예시</dt><dd>시세가 지연돼요. 마지막으로 받은 시각을 확인해 주세요.</dd></div>
-          <div><dt>주문 중단 예시</dt><dd>새 모의 주문을 멈췄어요. 기존 모의 포지션은 유지해요.</dd></div>
-        </dl>
-      </details>
     </div>
   );
 }

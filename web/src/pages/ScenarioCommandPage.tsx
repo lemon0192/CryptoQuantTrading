@@ -161,12 +161,15 @@ export function ScenarioCommandPage() {
       </div>
 
       {/* On-Demand Chief of Staff Executive Memo */}
-      <section className="panel" style={{ border: "2px solid var(--brass)" }}>
-        <div className="panel-header">
+      <details className="panel" style={{ border: "2px solid var(--brass)" }}>
+        <summary className="panel-header" style={{ cursor: "pointer" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <FileText size={16} style={{ color: "var(--brass)" }} aria-hidden="true" />
             <h2 className="panel-title">비서실장 특별 작전 메모</h2>
           </div>
+          <span className="field-hint">필요할 때 펼쳐 보기</span>
+        </summary>
+        <div style={{ padding: "0 14px 14px" }}>
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -177,7 +180,6 @@ export function ScenarioCommandPage() {
               {memoMutation.isPending ? "특별 작전평 작성 중..." : "현재 상황 기준 특별 작전평 작성"}
             </span>
           </button>
-        </div>
         {memoError ? (
           <div className="status-banner error" role="alert">
             <span>{memoError}</span>
@@ -187,7 +189,8 @@ export function ScenarioCommandPage() {
           {(hasPrice && data.executive_memo) ||
             `${brief.vip_summary.essence} ${brief.vip_summary.crosscheck} ${brief.vip_summary.directive}`}
         </p>
-      </section>
+        </div>
+      </details>
 
       {/* 3 Future Scenarios */}
       <section aria-label="미래 3대 시나리오 작전판">
@@ -225,7 +228,6 @@ export function ScenarioCommandPage() {
                   <span className="scenario-probability-name" title={scenario.title}>
                     {scenario.stance === "bullish" ? "상승" : scenario.stance === "bearish" ? "하락" : "횡보"}
                   </span>
-                  <strong>{scenario.probability_pct}%</strong>
                 </li>
               ))}
             </ul>
@@ -256,7 +258,7 @@ export function ScenarioCommandPage() {
             <article key={sc.code} className={`scenario-detail-card ${sc.stance}`} aria-live="polite">
               <div className="scenario-detail-head">
                 <div>
-                  <span className="field-hint">선택한 전개 · 예상 확률 {sc.probability_pct}%</span>
+                  <span className="field-hint">선택한 전개</span>
                   <h3 className="panel-title">{sc.stance === "bullish" ? "상승 전개" : sc.stance === "bearish" ? "하락 전개" : "횡보 전개"} 대응 세부</h3>
                 </div>
                 <span className={directionPillClass(sc.stance)}>

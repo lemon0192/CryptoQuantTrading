@@ -34,7 +34,7 @@ function TradingBoundary() {
   return (
     <div className="ops-boundary">
       <ShieldCheck size={15} aria-hidden="true" />
-      <span><strong>자동매매 미연결</strong><span className="ops-boundary-note">실거래 차단</span></span>
+      <strong>자동매매 미연결</strong>
     </div>
   );
 }
@@ -80,9 +80,7 @@ export function OperationsOverview({
   const marketName = data.instrument?.display_name_ko || data.symbol_label.split(" · ").at(-1) || data.symbol;
   const liveNotice = hasBarPrice && liveSyncEnabled && liveQuote?.status === "error"
     ? "실시간 시세를 잠시 받지 못했어요. 직전 시세를 유지해요."
-    : hasBarPrice && liveSyncEnabled && liveQuote?.status === "unconfigured" && data.theater === "kr_equity"
-      ? "장중 시세 키가 없어 기존 일간 시세를 표시해요."
-      : null;
+    : null;
   const notice = hasPrice ? (liveNotice ?? getQuoteNotice(data, refreshFailed)) :
     refreshFailed ? "새 시세를 받지 못했어요." : isExample ? "아래 분석은 내장 예시 시세를 사용해요." : null;
   const needsCheck = !hasPrice || notice !== null;

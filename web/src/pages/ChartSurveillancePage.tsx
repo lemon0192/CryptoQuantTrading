@@ -285,9 +285,11 @@ export function ChartSurveillancePage() {
                         </span>
                       </div>
                     </div>
-                    <p className="intel-layer-text" style={{ fontSize: "0.84rem" }}>
-                      {ev.explanation}
-                    </p>
+                    {selectedEventKey === eventKey ? (
+                      <p className="intel-layer-text" style={{ fontSize: "0.84rem" }}>
+                        {ev.explanation}
+                      </p>
+                    ) : null}
                     <div className="num muted" style={{ fontSize: "0.75rem", marginTop: 4 }}>
                       포착 {kstTime(ev.timestamp_ms)} KST · 기준가 {price(ev.price)}
                     </div>

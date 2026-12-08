@@ -121,7 +121,6 @@
 
 .ops-boundary { color: var(--ops-muted); font-size: 0.8rem; }
 .ops-boundary strong { color: var(--ops-ink); font-weight: 650; }
-.ops-boundary-note::before { content: "·" / ""; margin-inline-end: 0.4rem; }
 
 .ops-hero-body {
   display: grid;
@@ -177,8 +176,7 @@
 .ops-change.down strong { color: var(--bear); }
 
 .ops-reading p,
-.ops-source-content,
-.ops-examples p {
+.ops-source-content {
   max-width: 54ch;
   color: var(--ops-muted);
   font-size: 0.92rem;
@@ -340,8 +338,7 @@
 .operations-desk :is(summary, a, button) { touch-action: manipulation; }
 .operations-desk summary::-webkit-details-marker { display: none; }
 .operations-desk details[open] > summary .ops-disclosure-icon,
-.ops-source[open] > summary svg,
-.ops-examples[open] > summary svg { transform: rotate(180deg); }
+.ops-source[open] > summary svg { transform: rotate(180deg); }
 
 .ops-source summary,
 .ops-retry {
@@ -386,8 +383,7 @@
   min-width: 0;
 }
 
-.ops-resource > summary,
-.ops-resource-link {
+.ops-resource > summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -398,10 +394,8 @@
   text-decoration: none;
 }
 
-.ops-resource > summary svg,
-.ops-resource-link svg { color: var(--ops-muted); }
-.ops-resource > summary:hover, .ops-resource-link:hover { background: var(--bg-elevated); }
-.ops-resource-link { border-top: 1px solid var(--border-subtle); }
+.ops-resource > summary svg { color: var(--ops-muted); }
+.ops-resource > summary:hover { background: var(--bg-elevated); }
 .ops-resources strong { display: block; font-size: 0.96rem; }
 .ops-resources small { display: block; color: var(--ops-muted); font-size: 0.82rem; }
 .ops-resource-body { padding: 0 0.9rem 0.95rem; min-width: 0; overflow-wrap: anywhere; }
@@ -429,23 +423,6 @@
 .ops-secondary[open] > summary svg { transform: rotate(180deg); }
 .ops-secondary-body { display: grid; gap: 0.75rem; padding: 0.85rem; min-width: 0; }
 
-.ops-examples { color: var(--ops-muted); padding-inline: 0.1rem; }
-.ops-examples > summary {
-  display: inline-flex;
-  gap: 0.45rem;
-  align-items: center;
-  min-height: 36px;
-  padding: 0.32rem 0.72rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--ops-panel);
-  font-size: 0.82rem;
-}
-.ops-examples > p { max-width: none; margin-top: 0.45rem; }
-.ops-examples dl { display: grid; gap: 0.4rem; margin: 0.55rem 0 0; }
-.ops-examples dl div { padding: 0.5rem 0.8rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
-.ops-examples dt { font-weight: 700; color: var(--ops-ink); }
-.ops-examples dd { margin: 0; }
 
 /* Live sync button in topbar */
 .live-sync-toggle {

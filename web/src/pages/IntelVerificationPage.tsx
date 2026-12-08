@@ -383,13 +383,8 @@ export function IntelVerificationPage() {
                         </span>
                         <span className="pill pill-muted">{item.domain_label}</span>
                         <span className={directionPillClass(item.direction)}>
-                          {item.direction_label} · 파급력 {item.impact_score}
+                          {item.direction_label}
                         </span>
-                        {item.decay_pct !== undefined && item.decay_pct < 100 ? (
-                          <span className="pill pill-muted num" title="시간 경과 반감기 반영 비율">
-                            반감기 {item.decay_pct}%
-                          </span>
-                        ) : null}
                         {item.is_example ? <span className="pill pill-muted">예시 사례</span> : null}
                       </div>
 
@@ -423,6 +418,13 @@ export function IntelVerificationPage() {
                         <ChevronDown size={14} aria-hidden="true" />
                       </summary>
                       <div className="intel-layer-grid intel-details-content">
+                        <div className="intel-layer-row">
+                          <div className="intel-layer-label">판정 참고값</div>
+                          <p className="intel-layer-text">
+                            파급력 {item.impact_score}
+                            {item.decay_pct !== undefined ? ` · 반감기 반영 ${item.decay_pct}%` : ""}
+                          </p>
+                        </div>
                         <div className="intel-layer-row">
                           <div className="intel-layer-label">제3본부 행간 속뜻 · 정책 배경 해독</div>
                           <p className="intel-layer-text">{item.hidden_context}</p>

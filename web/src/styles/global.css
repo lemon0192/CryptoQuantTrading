@@ -1487,7 +1487,7 @@ table.data-table tr.selected-row td {
 
 .scenario-probability-legend li {
   display: grid;
-  grid-template-columns: 9px minmax(0, 1fr) auto;
+  grid-template-columns: 9px minmax(0, 1fr);
   align-items: center;
   gap: 0.38rem;
   min-width: 0;
@@ -1505,11 +1505,6 @@ table.data-table tr.selected-row td {
   color: var(--text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.scenario-probability-legend strong {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .inspectorate-progress {

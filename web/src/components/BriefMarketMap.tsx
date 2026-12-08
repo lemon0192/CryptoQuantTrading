@@ -61,8 +61,6 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
     { stance: "bearish", label: "하락", summary: "지지선 아래 이탈", probability: brief.down_prob_pct },
   ] as const;
   const active = scenarios.find(({ stance }) => stance === selected) ?? scenarios[1];
-  const trigger = brief.scenarios.find(({ stance }) => stance === selected)?.trigger_condition;
-
   const showReadout = Boolean(
     latest && (hasLivePrice || (needsDaily && daily.data?.origin === "SNAPSHOT") || hasRange || hasThreshold),
   );
@@ -113,7 +111,7 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
               </div>
               <figcaption className="brief-map-note brief-map-key">
                 {history.some(({ volume }) => volume > 0) ? "하단 막대는 거래량" : ""}
-                {hasThreshold && hasRange && threshold === resistance ? " · 판단 변경 기준선은 저항선과 같아요." : hasThreshold && hasRange && threshold === support ? " · 판단 변경 기준선은 지지선과 같아요." : hasThreshold ? " · 황색 점선은 판단 변경 기준선이에요." : ""}
+                {hasThreshold && !(hasRange && (threshold === resistance || threshold === support)) ? " · 황색 점선은 판단 변경 기준선이에요." : ""}
                 {(activePeriod === "week" || activePeriod === "month") ? " · 보유한 일봉으로 묶었어요." : ""}
               </figcaption>
             </figure>
@@ -131,7 +129,7 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
             ))}
           </div>
           <p className={`brief-map-signal brief-map-${selected}`} role="status">
-            <strong>{active.label} 확인 신호</strong> {trigger || "아직 확인할 신호가 없어요."}
+            <strong>{active.label} 시나리오</strong> 상세 조건은 시나리오 탭에서 확인할 수 있어요.
           </p>
           {(needsDaily || activePeriod === "week" || activePeriod === "month") && <p className="brief-map-note brief-map-key">기준선과 시나리오는 {data.timeframe_label} 보고서 기준이에요.</p>}
         </>
