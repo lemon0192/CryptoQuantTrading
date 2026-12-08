@@ -32,12 +32,12 @@
   gap: 0.35rem 0.9rem;
   margin: 0.35rem 0 0;
   color: var(--text-secondary);
-  font-size: 0.84rem;
+  font-size: var(--font-size-support);
 }
 .brief-map-readout strong { color: var(--text-primary); font-size: 0.92rem; }
 .brief-map-live-tag {
   color: var(--bull);
-  font-size: 0.76rem;
+  font-size: var(--font-size-support);
   font-weight: 650;
 }
 .brief-map-levels {
@@ -78,7 +78,7 @@
   background: var(--bg-surface);
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--font-size-support);
   font-weight: 650;
   cursor: pointer;
   touch-action: manipulation;
@@ -129,7 +129,7 @@
 }
 .brief-map-key {
   margin-top: 0.5rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-support);
   color: var(--text-muted);
 }
 
@@ -168,7 +168,7 @@
 }
 .brief-map-scenarios small {
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--font-size-support);
   font-weight: 500;
 }
 

@@ -9,7 +9,7 @@
 .ko-desk .btn, .ko-desk a, .ko-desk-archive > summary { min-height: 44px; touch-action: manipulation; }
 .ko-desk .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--text-primary); }
 .ko-desk-opening { border-top: 1px solid var(--border-subtle); padding: clamp(0.8rem, 3vw, 1.2rem); }
-.ko-desk .ko-desk-meta { color: var(--text-secondary); font-size: 0.79rem; line-height: 1.6; }
+.ko-desk .ko-desk-meta { color: var(--text-secondary); font-size: var(--font-size-support); line-height: 1.6; }
 .ko-desk-status { margin-top: 0.5rem; }
 .ko-desk-tags { display: flex; gap: 0.35rem; flex-wrap: wrap; }
 .ko-desk-filings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 0.9rem; padding: 0; margin: 0.7rem 0 0.4rem; list-style: none; }
@@ -22,7 +22,7 @@
 .ko-desk-quote { min-width: 0; padding: 0.65rem; border: 1px solid var(--border-subtle); border-radius: 0.35rem; background: var(--bg-surface); }
 .ko-desk-quote-head { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: space-between; align-items: center; font-size: 0.87rem; }
 .ko-desk-value { color: var(--text-primary); font-size: clamp(1rem, 1.8vw, 1.24rem); font-weight: 750; margin-top: 0.36rem; }
-.ko-desk-value small { font-size: 0.79rem; color: var(--text-secondary); font-weight: 600; }
+.ko-desk-value small { font-size: var(--font-size-support); color: var(--text-secondary); font-weight: 600; }
 .ko-desk-checks { margin-top: 0.9rem; }
 .ko-desk-checks > ul:not(.ko-desk-filings) { margin: 0.24rem 0; padding-inline-start: 1.15rem; color: var(--text-secondary); line-height: 1.72; }
 .ko-desk-archive { margin-top: 0.6rem; }
