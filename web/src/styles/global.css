@@ -1454,6 +1454,66 @@ table.data-table tr.selected-row td {
 .chart-annotation-row strong { font-size: var(--font-size-support); }
 .chart-annotation-row p { margin: 3px 0; color: var(--text-secondary); font-size: var(--font-size-support); line-height: 1.45; overflow-wrap: anywhere; }
 .chart-annotation-row small { color: var(--text-muted); font-size: var(--font-size-support); }
+.chart-annotation-row { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px 10px; }
+.chart-annotation-row .legend-swatch { grid-row: 1 / span 2; }
+.chart-annotation-copy { min-width: 0; }
+.chart-annotation-actions { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.chart-annotation-price-field { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-muted); font-size: var(--font-size-support); }
+.chart-annotation-price-field input { width: 132px; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--bg-elevated); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.chart-annotation-action-buttons { display: flex; gap: 6px; }
+.chart-annotation-row.hidden { opacity: 0.7; border: 1px dashed var(--border-strong); }
+.chart-annotation-row.deleted { opacity: 0.55; }
+.chart-annotation-storage-note { margin: 0; }
+.chart-annotation-undo { justify-self: start; }
+
+.timeline-summary { margin-bottom: 7px; font-size: var(--font-size-support); }
+.timeline-filter-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 12px 0 8px; }
+.timeline-source-status { margin-left: auto; }
+.timeline-filter-count { margin-left: 2px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.timeline-show-more { align-self: flex-start; margin-top: 8px; }
+.timeline-list { display: grid; gap: 7px; max-height: 480px; overflow: auto; padding: 2px; }
+.timeline-empty { padding: 8px 2px; }
+.timeline-event-wrap { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 4px; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--bg-surface); }
+.timeline-event-wrap.has-link { grid-template-columns: minmax(0, 1fr) 38px; }
+.timeline-event-wrap.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg-surface)); }
+.timeline-event-button { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: inherit; background: transparent; text-align: left; }
+.timeline-event-button:hover { background: color-mix(in srgb, var(--bg-hover) 65%, transparent); }
+.timeline-event-button:focus-visible { outline-offset: -2px; }
+.timeline-event-kind { display: inline-flex; align-items: center; justify-content: center; width: max-content; max-width: 104px; padding: 4px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-secondary); font-size: var(--font-size-support); font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.timeline-event-kind.kind-anomaly { border-color: color-mix(in srgb, var(--warn) 55%, var(--border-subtle)); color: var(--warn); }
+.timeline-event-kind.kind-speech { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-subtle)); color: var(--accent); }
+.timeline-event-kind.kind-news { border-color: color-mix(in srgb, var(--brass) 55%, var(--border-subtle)); color: var(--brass); }
+.timeline-event-kind.kind-rumor { color: var(--text-muted); }
+.timeline-event-kind.kind-disclosure { border-color: color-mix(in srgb, var(--brass) 65%, var(--border-subtle)); color: var(--brass); }
+.timeline-event-kind.kind-macro { border-color: color-mix(in srgb, var(--accent) 50%, var(--border-subtle)); color: var(--accent); }
+.timeline-event-main { min-width: 0; display: grid; gap: 3px; }
+.timeline-event-main strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; font-size: var(--font-size-support); line-height: 1.4; }
+.timeline-event-summary { color: var(--text-secondary); font-size: var(--font-size-support); line-height: 1.45; overflow-wrap: anywhere; }
+.timeline-event-meta { color: var(--text-muted); font-size: var(--font-size-support); line-height: 1.4; overflow-wrap: anywhere; }
+.timeline-event-side { display: flex; align-items: flex-end; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: var(--font-size-support); white-space: nowrap; }
+.timeline-external-link { display: grid; place-items: center; min-width: 38px; min-height: 38px; border-radius: var(--radius-pill); color: var(--text-secondary); }
+.timeline-external-link:hover { background: var(--bg-hover); color: var(--accent); }
+.timeline-schedule { display: grid; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.timeline-schedule h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: var(--font-size-support); }
+.timeline-schedule > .field-hint { margin: 0; }
+.timeline-schedule-item { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--bg-surface); }
+.timeline-schedule-item > div { min-width: 0; }
+.timeline-schedule-item strong { font-size: var(--font-size-support); }
+.timeline-schedule-item p { margin: 3px 0; color: var(--text-secondary); font-size: var(--font-size-support); overflow-wrap: anywhere; }
+.timeline-schedule-item small { color: var(--text-muted); font-size: var(--font-size-support); }
+.timeline-calm-state { margin: 4px 0 8px; padding: 8px 11px; }
+
+@media (max-width: 640px) {
+  .timeline-source-status { margin-left: 0; }
+  .timeline-event-wrap { grid-template-columns: minmax(0, 1fr); border-radius: var(--radius-lg); }
+  .timeline-event-wrap.has-link { grid-template-columns: minmax(0, 1fr) 36px; }
+  .timeline-event-button { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
+  .timeline-event-kind { grid-column: 1 / -1; }
+  .timeline-event-main { grid-column: 1 / -1; }
+  .timeline-event-side { grid-column: 1 / -1; align-items: center; flex-direction: row; flex-wrap: wrap; white-space: normal; }
+  .timeline-event-side .pill { margin-right: auto; }
+  .chart-annotation-actions { align-items: flex-start; flex-direction: column; }
+}
 
 .scenario-probability {
   display: grid;

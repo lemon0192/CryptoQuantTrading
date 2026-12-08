@@ -1,10 +1,38 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CheckCircle2, Radar } from "lucide-react";
+import { Activity, CalendarClock, CheckCircle2, ExternalLink, Eye, EyeOff, Radar, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "../api/client";
+import type { SituationChartAnnotation } from "../api/types";
 import { SituationTechnicalChart } from "../components/SituationTechnicalChart";
 import { useSituationLiveQuote } from "../hooks/useSituationRealtime";
 import { alertSeverityPillClass, formatMarketPrice } from "../utils/situationFormat";
+import { emptyChartAnnotationEdits, loadChartAnnotationEdits, saveChartAnnotationEdits, type ChartAnnotationEdits } from "../utils/chartAnnotationEdits";
+import { buildSituationChartTimeline, formatSituationChartEventTime, type SituationChartEvent } from "../utils/situationChartTimeline";
+
+type TimelineFilter = "all" | "speech-news" | "disclosure" | "macro" | "anomaly";
+
+const timelineFilters: Array<{ value: TimelineFilter; label: string }> = [
+  { value: "all", label: "전체" },
+  { value: "speech-news", label: "발언·보도" },
+  { value: "disclosure", label: "DART 공시" },
+  { value: "macro", label: "거시 자료·일정" },
+  { value: "anomaly", label: "이상 매매" },
+];
+const noChartAnnotations: SituationChartAnnotation[] = [];
+
+function supportedDisclosureSymbol(theater: string | undefined, symbol: string | undefined): string | null {
+  if (theater !== "kr_equity" || !symbol) return null;
+  const code = symbol.replace(/\D/g, "").slice(0, 6);
+  return code === "005930" || code === "000660" ? code : null;
+}
+
+function copyAnnotationEdits(edits: ChartAnnotationEdits): ChartAnnotationEdits {
+  return {
+    hiddenIds: [...edits.hiddenIds],
+    deletedIds: [...edits.deletedIds],
+    priceOverrides: { ...edits.priceOverrides },
+  };
+}
 
 function kstTime(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "시각 확인 안 됨";
@@ -29,15 +57,73 @@ export function ChartSurveillancePage() {
   });
   const liveQuoteQuery = useSituationLiveQuote(data);
   const [selectedEventKey, setSelectedEventKey] = useState<string | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
+  const [showAllTimelineEvents, setShowAllTimelineEvents] = useState(false);
+  const [annotationEditsByContext, setAnnotationEditsByContext] = useState(loadChartAnnotationEdits);
+  const [annotationUndo, setAnnotationUndo] = useState<{ context: string; edits: ChartAnnotationEdits } | null>(null);
+  const [annotationPriceDrafts, setAnnotationPriceDrafts] = useState<Record<string, string>>({});
+  const disclosureSymbol = supportedDisclosureSymbol(data?.theater, data?.symbol);
+  const disclosuresQuery = useQuery({
+    queryKey: ["korea-disclosures", disclosureSymbol],
+    queryFn: ({ signal }) => api.getKoreaDisclosures(disclosureSymbol!, false, signal),
+    enabled: disclosureSymbol !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const annotationContext = data ? `${data.symbol}:${data.timeframe}` : "";
+  const annotationEdits = annotationContext
+    ? annotationEditsByContext[annotationContext] ?? emptyChartAnnotationEdits
+    : emptyChartAnnotationEdits;
+  const timeline = useMemo(() => {
+    if (!data) return { events: [] as SituationChartEvent[], unplaced: [] as SituationChartEvent[], scheduled: [] as SituationChartEvent[] };
+    return buildSituationChartTimeline({
+      anomalies: data.brief.desk2_anomaly.events,
+      intelligence: data.brief.desk4_all_intel,
+      disclosures: disclosuresQuery.data,
+      scheduled: data.event_standby?.standby_events ?? [],
+      candles: data.chart_series.candles,
+      daily: data.timeframe === "1d",
+    });
+  }, [data, disclosuresQuery.data]);
+  const allActualEvents = useMemo(() => [...timeline.events, ...timeline.unplaced]
+    .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0)), [timeline]);
+  const visibleTimelineEvents = useMemo(() => allActualEvents.filter((event) => {
+    if (timelineFilter === "all") return true;
+    if (timelineFilter === "speech-news") return event.kind === "speech" || event.kind === "news" || event.kind === "rumor";
+    return event.kind === timelineFilter;
+  }), [allActualEvents, timelineFilter]);
+  const visibleScheduledEvents = useMemo(() => timelineFilter === "all" || timelineFilter === "macro" ? timeline.scheduled : [], [timelineFilter, timeline.scheduled]);
+  const shownTimelineEvents = showAllTimelineEvents
+    ? visibleTimelineEvents
+    : [...visibleTimelineEvents.slice(0, 12), ...visibleTimelineEvents.filter((event) => event.key === selectedEventKey && !visibleTimelineEvents.slice(0, 12).some((shown) => shown.key === event.key))];
+  const storedAnnotations = data?.chart_annotations ?? noChartAnnotations;
+  const visibleAnnotations = useMemo(() => storedAnnotations
+    .filter((annotation) => !annotationEdits.deletedIds.includes(annotation.id) && !annotationEdits.hiddenIds.includes(annotation.id))
+    .map((annotation) => ({ ...annotation, price: annotationEdits.priceOverrides[annotation.id] ?? annotation.price })), [storedAnnotations, annotationEdits]);
   const annotationMutation = useMutation({
     mutationFn: api.generateSituationChartAnnotations,
     onSuccess: (updated) => queryClient.setQueryData(["situation"], updated),
   });
-  const selectEvent = useCallback((event: { timestamp_ms: number; kind: string }) => {
-    const key = `${event.timestamp_ms}-${event.kind}`;
-    setSelectedEventKey(key);
-    window.setTimeout(() => document.getElementById(`anomaly-${key}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
+  const selectEvent = useCallback((event: SituationChartEvent) => {
+    setSelectedEventKey(event.key);
+    const rowId = event.kind === "anomaly" ? event.key : `timeline-${event.key}`;
+    window.setTimeout(() => document.getElementById(rowId)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
   }, []);
+  const commitAnnotationEdits = (next: ChartAnnotationEdits) => {
+    if (!annotationContext) return;
+    const previous = copyAnnotationEdits(annotationEdits);
+    const updated = { ...annotationEditsByContext, [annotationContext]: copyAnnotationEdits(next) };
+    setAnnotationUndo({ context: annotationContext, edits: previous });
+    setAnnotationEditsByContext(updated);
+    saveChartAnnotationEdits(updated);
+  };
+  const undoAnnotationEdit = () => {
+    if (!annotationUndo || annotationUndo.context !== annotationContext) return;
+    const updated = { ...annotationEditsByContext, [annotationContext]: copyAnnotationEdits(annotationUndo.edits) };
+    setAnnotationEditsByContext(updated);
+    saveChartAnnotationEdits(updated);
+    setAnnotationUndo(null);
+  };
 
   if (isLoading && !data) {
     return (
@@ -59,7 +145,6 @@ export function ChartSurveillancePage() {
   const d2 = data.brief.desk2_anomaly;
   const price = (value: number | null | undefined) => formatMarketPrice(value, data.instrument?.currency);
   const quote = liveQuoteQuery.data;
-  const annotations = data.chart_annotations ?? [];
   const marketSource = data.source_statuses?.find((source) => source.kind === "market");
   const isMarketDaily = data.timeframe === "1d" && data.theater !== "crypto";
 
@@ -176,8 +261,8 @@ export function ChartSurveillancePage() {
           currency={data.instrument?.currency}
           daily={data.timeframe === "1d"}
           desk1={d1}
-          desk2={d2}
-          annotations={annotations}
+          annotations={visibleAnnotations}
+          timelineEvents={timeline.events}
           liveQuote={quote}
           selectedEventKey={selectedEventKey}
           onSelectEvent={selectEvent}
@@ -215,88 +300,183 @@ export function ChartSurveillancePage() {
               </div>
             </div>
             <details className="chart-annotation-details">
-              <summary>차트 가격 기준선 {annotations.length}개 보기</summary>
+              <summary>AI · 분석 작도선 검토 {storedAnnotations.length}개</summary>
               <div className="chart-annotation-list">
-                {annotations.map((annotation) => (
-                  <div className="chart-annotation-row" key={annotation.id}>
-                    <span className="legend-swatch" style={{ background: annotation.color }} aria-hidden="true" />
-                    <div><strong>{annotation.label} · {price(annotation.price)}</strong><p>{annotation.detail}</p><small>{annotation.source}{annotation.origin === "ai" ? " · AI 설명" : " · 분석값"}</small></div>
-                  </div>
-                ))}
+                <p className="field-hint chart-annotation-storage-note">숨김·가격 수정·삭제는 이 브라우저에 저장돼요. AI를 다시 실행해도 가능한 한 유지합니다.</p>
+                {annotationUndo?.context === annotationContext && (
+                  <button type="button" className="btn btn-sm chart-annotation-undo" onClick={undoAnnotationEdit}>
+                    <RotateCcw size={14} aria-hidden="true" /> 마지막 변경 되돌리기
+                  </button>
+                )}
+                {storedAnnotations.length === 0 && <p className="field-hint">표시할 작도선이 없어요.</p>}
+                {storedAnnotations.map((annotation) => {
+                  const deleted = annotationEdits.deletedIds.includes(annotation.id);
+                  const hidden = annotationEdits.hiddenIds.includes(annotation.id);
+                  const editedPrice = annotationEdits.priceOverrides[annotation.id] ?? annotation.price;
+                  const draft = annotationPriceDrafts[annotation.id] ?? String(editedPrice);
+                  return (
+                    <div className={`chart-annotation-row${deleted ? " deleted" : hidden ? " hidden" : ""}`} key={annotation.id}>
+                      <span className="legend-swatch" style={{ background: annotation.color }} aria-hidden="true" />
+                      <div className="chart-annotation-copy">
+                        <strong>{annotation.label} · {price(editedPrice)}</strong>
+                        <p>{annotation.detail}</p>
+                        <small>{annotation.source}{annotation.origin === "ai" ? " · AI 제안" : " · 분석값"} · {data.timeframe_label}</small>
+                      </div>
+                      <div className="chart-annotation-actions">
+                        {!deleted && <label className="chart-annotation-price-field">
+                          <span>가격 수정</span>
+                          <input
+                            aria-label={`${annotation.label} 가격 수정`}
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={draft}
+                            onChange={(event) => setAnnotationPriceDrafts((current) => ({ ...current, [annotation.id]: event.target.value }))}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              const nextPrice = Number(draft);
+                              if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+                              commitAnnotationEdits({ ...annotationEdits, priceOverrides: { ...annotationEdits.priceOverrides, [annotation.id]: nextPrice } });
+                            }}
+                          >적용</button>
+                        </label>}
+                        <div className="chart-annotation-action-buttons">
+                          {!deleted && <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={hidden ? `${annotation.label} 차트에 다시 표시` : `${annotation.label} 숨기기`}
+                            title={hidden ? "차트에 다시 표시" : "차트에서 숨기기"}
+                            onClick={() => commitAnnotationEdits({
+                              ...annotationEdits,
+                              hiddenIds: hidden
+                                ? annotationEdits.hiddenIds.filter((id) => id !== annotation.id)
+                                : [...annotationEdits.hiddenIds, annotation.id],
+                            })}
+                          >{hidden ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}</button>}
+                          {deleted ? <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => commitAnnotationEdits({ ...annotationEdits, deletedIds: annotationEdits.deletedIds.filter((id) => id !== annotation.id) })}
+                          >복원</button> : <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            aria-label={`${annotation.label} 삭제`}
+                            onClick={() => commitAnnotationEdits({ ...annotationEdits, deletedIds: [...annotationEdits.deletedIds, annotation.id] })}
+                          ><Trash2 size={14} aria-hidden="true" /></button>}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </details>
           </section>
 
-          <section className="panel" aria-label="제2본부 이상 매매 감식 기록판" data-testid="anomaly-log-panel">
+          <section className="panel" aria-label="시장 이벤트 타임라인 및 이상 매매 기록" data-testid="anomaly-log-panel">
             <div className="panel-header">
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Radar size={16} style={{ color: "var(--brass)" }} aria-hidden="true" />
-                <h2 className="panel-title">제2본부 이상 매매 감식 기록판</h2>
+                <h2 className="panel-title">차트 이벤트 타임라인</h2>
               </div>
               <span className={alertSeverityPillClass(d2.alert_level)}>{d2.alert_level}</span>
             </div>
 
-            <p className="desk-prose" style={{ fontSize: "0.85rem" }}>
+            <p className="desk-prose timeline-summary">
               {d2.summary_line}
             </p>
-            <p className="field-hint">차트 표식이나 아래 기록을 누르면 같은 시점을 선택해요. 모든 시각은 한국 시간입니다.</p>
+            <p className="field-hint">표식은 사건 시각과 가격을 비교하는 용도이며 원인으로 확정하지 않아요. 봉에 연결되지 않는 사건은 목록에만 표시합니다.</p>
 
-            {d2.events.length === 0 ? (
-              <div
-                className="status-banner ok"
-                style={{ marginTop: 4 }}
-                data-testid="anomaly-calm-state"
-              >
+            {d2.events.length === 0 && (
+              <div className="status-banner ok timeline-calm-state" data-testid="anomaly-calm-state">
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <CheckCircle2 size={16} style={{ color: "var(--bull)" }} aria-hidden="true" />
-                  <span>
-                    특이 동향 없음 · 평온 — 비정상 대량 거래나 꼬리 쏠림 없이 정상 거래 범위에서 움직이고 있어요.
-                  </span>
+                  <span>이상 매매 특이 동향 없음 · 평온</span>
                 </div>
               </div>
-            ) : (
-              <div className="intel-layer-grid">
-                {[...d2.events].reverse().map((ev) => {
-                  const eventKey = `${ev.timestamp_ms}-${ev.kind}`;
-                  return (
-                  <button
-                    key={eventKey}
-                    id={`anomaly-${eventKey}`}
-                    type="button"
-                    className={`anomaly-event-button${selectedEventKey === eventKey ? " selected" : ""}`}
-                    aria-pressed={selectedEventKey === eventKey}
-                    onClick={() => selectEvent(ev)}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 6,
-                        marginBottom: 4,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, fontSize: "0.84rem" }}>{ev.kind_label}</span>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <span className={alertSeverityPillClass(ev.severity)}>{ev.severity}</span>
-                        <span className="num muted" style={{ fontSize: "0.75rem" }}>
-                          거래량 {ev.volume_multiple.toFixed(1)}배
-                        </span>
-                      </div>
-                    </div>
-                    {selectedEventKey === eventKey ? (
-                      <p className="intel-layer-text" style={{ fontSize: "0.84rem" }}>
-                        {ev.explanation}
-                      </p>
-                    ) : null}
-                    <div className="num muted" style={{ fontSize: "0.75rem", marginTop: 4 }}>
-                      포착 {kstTime(ev.timestamp_ms)} KST · 기준가 {price(ev.price)}
-                    </div>
-                  </button>
-                )})}
-              </div>
             )}
+
+            <div className="timeline-filter-row" role="group" aria-label="이벤트 종류 필터">
+              {timelineFilters.map((filter) => (
+                <button
+                  key={filter.value}
+                  type="button"
+                  className={`btn btn-sm${timelineFilter === filter.value ? " btn-primary" : ""}`}
+                  aria-pressed={timelineFilter === filter.value}
+                  onClick={() => { setTimelineFilter(filter.value); setShowAllTimelineEvents(false); }}
+                >{filter.label} <span className="timeline-filter-count">{filter.value === "all"
+                  ? allActualEvents.length + timeline.scheduled.length
+                  : filter.value === "speech-news"
+                    ? allActualEvents.filter((event) => event.kind === "speech" || event.kind === "news" || event.kind === "rumor").length
+                    : filter.value === "macro"
+                      ? allActualEvents.filter((event) => event.kind === "macro").length + timeline.scheduled.length
+                      : allActualEvents.filter((event) => event.kind === filter.value).length}</span></button>
+              ))}
+              {disclosureSymbol && <span className="pill pill-muted timeline-source-status">
+                {disclosuresQuery.isLoading ? "공시 확인 중" : disclosuresQuery.isError || disclosuresQuery.data?.status === "error" ? "DART 확인 실패" : `DART ${disclosuresQuery.data?.items.length ?? 0}건`}
+              </span>}
+            </div>
+
+            <div className="timeline-list" aria-label="종목 관련 사건">
+              {visibleTimelineEvents.length === 0 && <p className="field-hint timeline-empty">이 분류에는 표시할 사건이 없어요.</p>}
+              {shownTimelineEvents.map((event) => {
+                const rowId = event.kind === "anomaly" ? event.key : `timeline-${event.key}`;
+                const selected = selectedEventKey === event.key;
+                return (
+                  <div className={`timeline-event-wrap${selected ? " selected" : ""}${event.url ? " has-link" : ""}`} key={event.key}>
+                    <button
+                      id={rowId}
+                      type="button"
+                      className="timeline-event-button"
+                      aria-pressed={selected}
+                      onClick={() => selectEvent(event)}
+                    >
+                      <span className={`timeline-event-kind kind-${event.kind}`}>{event.kindLabel}</span>
+                      <span className="timeline-event-main">
+                        <strong>{event.title}</strong>
+                        {selected && event.summary && event.summary !== event.title && <span className="timeline-event-summary">{event.summary}</span>}
+                        <span className="timeline-event-meta">
+                          {formatSituationChartEventTime(event)} KST · {event.source}
+                          {event.receivedAt && ` · 수신 ${kstTime(event.receivedAt)}`}
+                          {event.chartTimeSec === null && " · 차트 시각 연결 안 됨"}
+                        </span>
+                      </span>
+                      <span className="timeline-event-side">
+                        {event.severity && <span className={alertSeverityPillClass(event.severity)}>{event.severity}</span>}
+                        {event.price !== null && <span className="num muted">{price(event.price)}</span>}
+                        {event.volumeMultiple !== null && <span className="num muted">거래량 {event.volumeMultiple.toFixed(1)}배</span>}
+                      </span>
+                    </button>
+                    {event.url && <a
+                      className="timeline-external-link"
+                      href={event.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`${event.title} 원문 열기`}
+                    ><ExternalLink size={14} aria-hidden="true" /></a>}
+                  </div>
+                );
+              })}
+            </div>
+            {!showAllTimelineEvents && visibleTimelineEvents.length > 12 && <button type="button" className="btn btn-sm timeline-show-more" onClick={() => setShowAllTimelineEvents(true)}>
+              나머지 사건 {visibleTimelineEvents.length - 12}건 보기
+            </button>}
+            {showAllTimelineEvents && visibleTimelineEvents.length > 12 && <button type="button" className="btn btn-sm timeline-show-more" onClick={() => setShowAllTimelineEvents(false)}>
+              최근 사건만 보기
+            </button>}
+
+            {visibleScheduledEvents.length > 0 && <div className="timeline-schedule">
+              <h3><CalendarClock size={15} aria-hidden="true" /> 예정된 거시 일정</h3>
+              <p className="field-hint">일정 시각은 사건 발생 또는 발표 확인을 뜻하지 않아 가격 차트에는 표식을 놓지 않습니다.</p>
+              {visibleScheduledEvents.slice(0, 12).map((event) => (
+                <article className="timeline-schedule-item" key={event.key}>
+                  <span className="timeline-event-kind kind-macro">일정</span>
+                  <div><strong>{event.title}</strong><p>{event.summary}</p><small>{formatSituationChartEventTime(event)} KST · {event.severity || "영향 미분류"}</small></div>
+                </article>
+              ))}
+            </div>}
           </section>
         </div>
       </div>

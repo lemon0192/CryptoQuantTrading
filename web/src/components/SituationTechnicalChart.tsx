@@ -1,23 +1,25 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ColorType,
   LineStyle,
   createChart,
   type IChartApi,
   type IPriceLine,
+  type LogicalRange,
+  type MouseEventParams,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
 import type {
   Desk1TechnicalPayload,
-  Desk2AnomalyPayload,
   SituationChartAnnotation,
   SituationLiveQuote,
   SituationCandleBar,
 } from "../api/types";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
 import { formatMarketPrice } from "../utils/situationFormat";
+import type { SituationChartEvent } from "../utils/situationChartTimeline";
 
 function readToken(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
@@ -32,11 +34,11 @@ interface Props {
   currency?: string;
   daily: boolean;
   desk1: Desk1TechnicalPayload;
-  desk2: Desk2AnomalyPayload;
   annotations?: SituationChartAnnotation[];
+  timelineEvents: SituationChartEvent[];
   liveQuote?: SituationLiveQuote;
   selectedEventKey?: string | null;
-  onSelectEvent?: (event: Desk2AnomalyPayload["events"][number]) => void;
+  onSelectEvent?: (event: SituationChartEvent) => void;
 }
 
 export function SituationTechnicalChart({
@@ -46,8 +48,8 @@ export function SituationTechnicalChart({
   currency,
   daily,
   desk1,
-  desk2,
   annotations = [],
+  timelineEvents,
   liveQuote,
   selectedEventKey,
   onSelectEvent,
@@ -56,9 +58,19 @@ export function SituationTechnicalChart({
   const volumeRef = useRef<HTMLDivElement | null>(null);
   const rsiRef = useRef<HTMLDivElement | null>(null);
   const candleSeriesRef = useRef<ReturnType<IChartApi["addCandlestickSeries"]> | null>(null);
+  const annotationLinesRef = useRef<IPriceLine[]>([]);
+  const priceChartRef = useRef<IChartApi | null>(null);
   const lastCandleRef = useRef<SituationCandleBar | null>(null);
   const liveQuoteLineRef = useRef<IPriceLine | null>(null);
+  const timelineEventsRef = useRef(timelineEvents);
+  const onSelectEventRef = useRef(onSelectEvent);
+  const selectedEventKeyRef = useRef(selectedEventKey);
+  const [chartInstance, setChartInstance] = useState(0);
   const theme = useWorkspaceStore((s) => s.settings.theme_variant);
+
+  useEffect(() => { timelineEventsRef.current = timelineEvents; }, [timelineEvents]);
+  useEffect(() => { onSelectEventRef.current = onSelectEvent; }, [onSelectEvent]);
+  useEffect(() => { selectedEventKeyRef.current = selectedEventKey; }, [selectedEventKey]);
 
   useEffect(() => {
     const priceEl = priceRef.current;
@@ -88,6 +100,8 @@ export function SituationTechnicalChart({
     let volChart: IChartApi | null = null;
     let rsiChart: IChartApi | null = null;
     let ro: ResizeObserver | null = null;
+    const rangeHandlers: Array<() => void> = [];
+    const crosshairHandlers: Array<() => void> = [];
 
     try {
       const commonLayout = {
@@ -110,6 +124,7 @@ export function SituationTechnicalChart({
         localization: { locale: "ko-KR", priceFormatter: (value: number) => formatMarketPrice(value, currency) },
         rightPriceScale: { borderColor: grid },
       });
+      priceChartRef.current = priceChart;
 
       const candleSeries = priceChart.addCandlestickSeries({
         upColor: bull,
@@ -122,6 +137,8 @@ export function SituationTechnicalChart({
 
       const sortedCandles = [...candles].sort((a, b) => a.timestamp_ms - b.timestamp_ms);
       lastCandleRef.current = sortedCandles.at(-1) ?? null;
+      const closeByTime = new Map<number, number>();
+      const volumeByTime = new Map<number, number>();
       candleSeries.setData(
         sortedCandles.map((c) => ({
           time: Math.floor(c.timestamp_ms / 1000) as UTCTimestamp,
@@ -131,6 +148,11 @@ export function SituationTechnicalChart({
           close: c.close,
         })),
       );
+      for (const candle of sortedCandles) {
+        const time = Math.floor(candle.timestamp_ms / 1000);
+        closeByTime.set(time, candle.close);
+        volumeByTime.set(time, candle.volume);
+      }
 
       if (desk1.sma_fast_points.length > 0) {
         const fastLine = priceChart.addLineSeries({
@@ -193,48 +215,6 @@ export function SituationTechnicalChart({
           })),
         );
       }
-
-      if (desk2.events.length > 0) {
-        const recentTop = [...desk2.events].slice(-12);
-        const selected = desk2.events.find((event) => `${event.timestamp_ms}-${event.kind}` === selectedEventKey);
-        if (selected && !recentTop.includes(selected)) recentTop.push(selected);
-        const byTime = new Map<number, SeriesMarker<Time>>();
-        for (const ev of recentTop) {
-          const sec = Math.floor(ev.timestamp_ms / 1000) as UTCTimestamp;
-          const isSelected = `${ev.timestamp_ms}-${ev.kind}` === selectedEventKey;
-          byTime.set(sec, {
-            time: sec,
-            position: ev.is_bullish_flow ? "belowBar" : "aboveBar",
-            color: isSelected ? accent : ev.severity === "경계" ? brass : ev.is_bullish_flow ? bull : bear,
-            shape: ev.is_bullish_flow ? "arrowUp" : "arrowDown",
-            text: isSelected ? "선택" : "",
-          });
-        }
-        const markers = Array.from(byTime.entries())
-          .sort((a, b) => a[0] - b[0])
-          .map((entry) => entry[1]);
-        candleSeries.setMarkers(markers);
-      }
-
-      for (const annotation of annotations) {
-        if (!Number.isFinite(annotation.price) || annotation.price <= 0) continue;
-        candleSeries.createPriceLine({
-          price: annotation.price,
-          color: annotation.color,
-          lineWidth: annotation.kind === "invalidation" ? 2 : 1,
-          lineStyle: annotation.kind === "invalidation" ? LineStyle.Dashed : LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: annotation.label,
-        });
-      }
-
-      priceChart.subscribeClick((param) => {
-        if (param.time === undefined || param.time === null || typeof param.time !== "number") return;
-        const selectedEvent = [...desk2.events].reverse().find(
-          (event) => Math.floor(event.timestamp_ms / 1000) === param.time,
-        );
-        if (selectedEvent) onSelectEvent?.(selectedEvent);
-      });
 
       // Volume chart
       volChart = createChart(volEl, {
@@ -302,9 +282,76 @@ export function SituationTechnicalChart({
         });
       }
 
+      const rsiByTime = new Map<number, number>(desk1.rsi_points.map((point) => [
+        Math.floor(point.timestamp_ms / 1000),
+        point.value,
+      ]));
+      const pricePane = priceChart!;
+      const volumePane = volChart!;
+      const rsiPane = rsiChart!;
+
       priceChart.timeScale().fitContent();
       volChart.timeScale().fitContent();
       rsiChart.timeScale().fitContent();
+
+      // Keep all three panes on the same visible candle range and crosshair.
+      let syncingRange = false;
+      const rangeCharts = [pricePane, volumePane, rsiPane] as const;
+      rangeCharts.forEach((source, sourceIndex) => {
+        const handler = (range: LogicalRange | null) => {
+          if (!range || syncingRange) return;
+          syncingRange = true;
+          try {
+            rangeCharts.forEach((target, targetIndex) => {
+              if (targetIndex !== sourceIndex) target.timeScale().setVisibleLogicalRange(range);
+            });
+          } finally {
+            syncingRange = false;
+          }
+        };
+        source.timeScale().subscribeVisibleLogicalRangeChange(handler);
+        rangeHandlers.push(() => source.timeScale().unsubscribeVisibleLogicalRangeChange(handler));
+      });
+
+      let syncingCrosshair = false;
+      const syncCrosshair = (time: Time | null, sourceIndex: number) => {
+        if (syncingCrosshair) return;
+        syncingCrosshair = true;
+        try {
+          const second = typeof time === "number" ? time : null;
+          if (sourceIndex !== 0) {
+            const value = second === null ? undefined : closeByTime.get(second);
+            if (value === undefined) pricePane.clearCrosshairPosition();
+            else pricePane.setCrosshairPosition(value, second as UTCTimestamp, candleSeries);
+          }
+          if (sourceIndex !== 1) {
+            const value = second === null ? undefined : volumeByTime.get(second);
+            if (value === undefined) volumePane.clearCrosshairPosition();
+            else volumePane.setCrosshairPosition(value, second as UTCTimestamp, volSeries);
+          }
+          if (sourceIndex !== 2) {
+            const value = second === null ? undefined : rsiByTime.get(second);
+            if (value === undefined) rsiPane.clearCrosshairPosition();
+            else rsiPane.setCrosshairPosition(value, second as UTCTimestamp, rsiSeries);
+          }
+        } finally {
+          syncingCrosshair = false;
+        }
+      };
+      rangeCharts.forEach((chart, sourceIndex) => {
+        const handler = (param: MouseEventParams<Time>) => syncCrosshair(param.time ?? null, sourceIndex);
+        chart.subscribeCrosshairMove(handler);
+        crosshairHandlers.push(() => chart.unsubscribeCrosshairMove(handler));
+      });
+
+      priceChart.subscribeClick((param) => {
+        if (typeof param.time !== "number") return;
+        const sameBar = timelineEventsRef.current.filter((item) => item.chartTimeSec === param.time);
+        if (!sameBar.length) return;
+        const currentIndex = sameBar.findIndex((item) => item.key === selectedEventKeyRef.current);
+        const next = sameBar[(currentIndex + 1) % sameBar.length];
+        onSelectEventRef.current?.(next);
+      });
 
       if (typeof ResizeObserver !== "undefined") {
         ro = new ResizeObserver(() => {
@@ -314,17 +361,21 @@ export function SituationTechnicalChart({
         });
         ro.observe(priceEl);
       }
+      setChartInstance((current) => current + 1);
     } catch {
       // Headless jsdom fallback without HTMLCanvasElement 2D context
     }
 
     return () => {
       ro?.disconnect();
+      rangeHandlers.forEach((unsubscribe) => unsubscribe());
+      crosshairHandlers.forEach((unsubscribe) => unsubscribe());
       if (liveQuoteLineRef.current) {
         try { candleSeriesRef.current?.removePriceLine(liveQuoteLineRef.current); } catch { /* chart is being removed */ }
         liveQuoteLineRef.current = null;
       }
       candleSeriesRef.current = null;
+      priceChartRef.current = null;
       lastCandleRef.current = null;
       try {
         priceChart?.remove();
@@ -334,7 +385,106 @@ export function SituationTechnicalChart({
         // ignore cleanup error
       }
     };
-  }, [annotations, candles, currency, daily, desk1, desk2, onSelectEvent, selectedEventKey, theme]);
+  }, [candles, currency, daily, desk1, theme]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    const lines: IPriceLine[] = [];
+    for (const annotation of annotations) {
+      if (!Number.isFinite(annotation.price) || annotation.price <= 0) continue;
+      lines.push(series.createPriceLine({
+        price: annotation.price,
+        color: annotation.color,
+        lineWidth: annotation.kind === "invalidation" ? 2 : 1,
+        lineStyle: annotation.kind === "invalidation" ? LineStyle.Dashed : LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: annotation.label,
+      }));
+    }
+    annotationLinesRef.current = lines;
+    return () => {
+      for (const line of lines) {
+        try { series.removePriceLine(line); } catch { /* chart was already removed */ }
+      }
+      if (annotationLinesRef.current === lines) annotationLinesRef.current = [];
+    };
+  }, [annotations, chartInstance]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    const byTime = new Map<number, SituationChartEvent[]>();
+    for (const event of timelineEvents) {
+      if (event.chartTimeSec === null) continue;
+      const rows = byTime.get(event.chartTimeSec) ?? [];
+      rows.push(event);
+      byTime.set(event.chartTimeSec, rows);
+    }
+    const accent = readToken("--accent", "#38bdf8");
+    const bear = readToken("--bear", "#f43f5e");
+    const bull = readToken("--bull", "#10b981");
+    const warn = readToken("--warn", "#f59e0b");
+    const brass = readToken("--brass", "#e2b857");
+    const muted = readToken("--text-muted", "#788ea8");
+    const markerCode: Record<SituationChartEvent["kind"], string> = {
+      anomaly: "이",
+      speech: "발",
+      news: "뉴",
+      rumor: "첩",
+      disclosure: "공",
+      macro: "거",
+    };
+    const markerColor: Record<SituationChartEvent["kind"], string> = {
+      anomaly: accent,
+      speech: accent,
+      news: warn,
+      rumor: muted,
+      disclosure: brass,
+      macro: accent,
+    };
+    const markers: SeriesMarker<Time>[] = [...byTime.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([second, rows]) => {
+        const primary = rows.find((item) => item.key === selectedEventKey) ?? rows[0];
+        const isSelected = rows.some((item) => item.key === selectedEventKey);
+        const color = isSelected
+          ? accent
+          : primary.kind === "anomaly"
+            ? primary.severity === "경계" ? brass : primary.isBullishFlow ? bull : bear
+            : markerColor[primary.kind];
+        const shape = primary.kind === "anomaly"
+          ? primary.isBullishFlow ? "arrowUp" : "arrowDown"
+          : primary.kind === "disclosure" || primary.kind === "rumor" ? "square" : "circle";
+        return {
+          time: second as UTCTimestamp,
+          position: primary.kind === "anomaly" && primary.isBullishFlow ? "belowBar" : "aboveBar",
+          color,
+          shape,
+          text: isSelected ? "선택" : `${markerCode[primary.kind]}${rows.length > 1 ? rows.length : ""}`,
+        };
+      });
+    series.setMarkers(markers);
+  }, [timelineEvents, selectedEventKey, theme]);
+
+  useEffect(() => {
+    if (!selectedEventKey) return;
+    const selected = timelineEvents.find((event) => event.key === selectedEventKey);
+    const chart = priceChartRef.current;
+    if (!selected || selected.chartTimeSec === null || !chart) return;
+    const times = [...candles]
+      .sort((a, b) => a.timestamp_ms - b.timestamp_ms)
+      .map((candle) => Math.floor(candle.timestamp_ms / 1000));
+    const index = times.indexOf(selected.chartTimeSec);
+    if (index < 0) return;
+    const scale = chart.timeScale();
+    const visible = scale.getVisibleLogicalRange();
+    if (visible && index >= visible.from && index <= visible.to) return;
+    const halfWindow = Math.min(18, Math.max(6, Math.floor(times.length / 3)));
+    const from = Math.max(0, index - halfWindow);
+    const to = Math.min(times.length - 1, index + halfWindow);
+    scale.setVisibleLogicalRange({ from, to });
+  }, [selectedEventKey, timelineEvents, candles]);
 
   useEffect(() => {
     const series = candleSeriesRef.current;
