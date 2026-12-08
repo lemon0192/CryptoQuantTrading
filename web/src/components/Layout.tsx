@@ -318,12 +318,12 @@ export function Layout() {
               className={`btn live-sync-toggle ${liveSyncEnabled ? "active" : ""}`}
               aria-pressed={liveSyncEnabled}
               data-testid="live-sync-toggle"
-              title={liveSyncEnabled ? "실시간 자동 반영을 일시정지합니다." : "실시간 자동 반영을 다시 켭니다."}
+              title={liveSyncEnabled ? "자동 갱신을 일시정지합니다." : "자동 갱신을 다시 켭니다."}
               onClick={() => setLiveSyncEnabled(!liveSyncEnabled)}
             >
               <span className={`live-sync-dot ${liveSyncEnabled ? "on" : "off"}`} aria-hidden="true" />
               {liveSyncEnabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-              <span>{liveSyncEnabled ? "실시간 켜짐" : "실시간 꺼짐"}</span>
+              <span>{liveSyncEnabled ? "자동 갱신 켜짐" : "자동 갱신 꺼짐"}</span>
             </button>
             <button type="button" className="btn btn-primary" disabled={contextMutation.isPending || refreshRunning || activeTask !== null} onClick={startRefresh}>
               <RefreshCw size={15} aria-hidden="true" />

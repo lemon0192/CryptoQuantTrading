@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronDown, ShieldCheck } from "lucide-react";
+import { Activity, AlertCircle, ArrowLeftRight, ChevronDown, ShieldCheck } from "lucide-react";
 import type { SituationLiveQuote, SituationRoomPayload } from "../api/types";
 import { formatMarketPrice, postureToneClass } from "../utils/situationFormat";
 
@@ -90,6 +90,11 @@ export function OperationsOverview({
   const tone = postureToneClass(data.brief.posture_level);
   const directive = posture ? data.brief.vip_summary.directive.trim() : "";
   const isDefensive = Boolean(posture) && data.brief.posture_level <= 2;
+  const actionInstruction = !hasPrice
+    ? "실제 시세를 받은 뒤 경계 태세와 대응 지침을 확인해 주세요."
+    : needsCheck
+      ? "새 자료를 받은 뒤 대응을 결정해 주세요."
+      : directive || "판단 근거를 확인해 주세요.";
 
   const liveChange = hasLivePrice && typeof liveQuote?.change_pct === "number" && Number.isFinite(liveQuote.change_pct)
     ? liveQuote.change_pct / 100
@@ -106,7 +111,7 @@ export function OperationsOverview({
 
   const intervalSec = typeof liveIntervalMs === "number" ? Math.round(liveIntervalMs / 1000) : null;
   const liveStatusText = !liveSyncEnabled
-    ? "실시간 일시정지"
+    ? "자동 갱신 일시정지"
     : hasLiveQuote
       ? `${data.theater === "us_equity" ? "지연 자동 갱신" : "실시간 연결"} · ${intervalSec ? `${intervalSec}초` : "자동"}${liveQuote?.received_at ? ` (${kstTimeOnly.format(new Date(liveQuote.received_at))})` : ""}`
       : liveFetching
@@ -165,22 +170,10 @@ export function OperationsOverview({
         </div>
 
         <dl className="ops-facts">
-          <div><dt>시간 단위</dt><dd>{data.timeframe_label}</dd></div>
-          {hasPrice && barDate && (
-            <>
-              <div>
-                <dt>{isMarketDaily ? "마지막 일간 시세" : "마지막 봉 시작"}</dt>
-                <dd><time dateTime={barDate.toISOString()}>{isMarketDaily ? dayLabel.format(barDate) : `${kst.format(barDate)} 한국 시간`}</time></dd>
-              </div>
-              <div>
-                <dt>마지막 시세 수신</dt>
-                <dd>{hasReceipt ? <time dateTime={receivedAt!.toISOString()}>{kst.format(receivedAt!)} 한국 시간</time> : "확인할 수 없어요."}</dd>
-              </div>
-            </>
-          )}
+          <div><dt>주기</dt><dd>{data.timeframe_label}</dd></div>
           {data.session_status ? (
             <div>
-              <dt>장 상태</dt>
+              <dt>장</dt>
               <dd className="ops-session-val">
                 <span className={`ops-session-dot ${data.session_status.is_trading_active ? "open" : "closed"}`} aria-hidden="true" />
                 {data.session_status.state_label}
@@ -210,21 +203,35 @@ export function OperationsOverview({
           </div>
 
           {hasPrice ? (
-            <p className="ops-reason-line">
-              <span>차트 <strong>{data.brief.desk1_technical.trend_label}</strong></span>
-              <span>수급 <strong>{data.brief.desk2_anomaly.flow_bias_label}</strong></span>
-              <span>교차검증 <strong>{data.brief.desk5_verification.alignment_status}</strong></span>
-            </p>
+            <ul className="ops-reason-line" aria-label="판단 근거">
+              <li className="ops-reason-chip"><Activity size={14} aria-hidden="true" /><span>차트</span><strong>{data.brief.desk1_technical.trend_label}</strong></li>
+              <li className="ops-reason-chip"><ArrowLeftRight size={14} aria-hidden="true" /><span>수급</span><strong>{data.brief.desk2_anomaly.flow_bias_label}</strong></li>
+              <li className="ops-reason-chip"><ShieldCheck size={14} aria-hidden="true" /><span>검증</span><strong>{data.brief.desk5_verification.alignment_status}</strong></li>
+            </ul>
           ) : null}
 
           <h3 className="ops-brief-label ops-response-label">내가 할 일</h3>
-          {posture && needsCheck && <p>이전 시세 기준이에요. 판단하기 전에 새 자료를 받아 주세요.</p>}
-          <p>{directive || (hasPrice ? "판단 근거를 확인해 주세요." : "실제 시세를 받은 뒤 경계 태세와 대응 지침을 확인해 주세요.")}</p>
+          <p>{actionInstruction}</p>
         </div>
 
         <details className="ops-source">
-          <summary>시세 상태 보기 <ChevronDown size={15} aria-hidden="true" /></summary>
+          <summary>기준 시각 · 출처 보기 <ChevronDown size={15} aria-hidden="true" /></summary>
           <div className="ops-source-content">
+            <dl className="ops-source-facts">
+              <div><dt>분석 단위</dt><dd>{data.timeframe_label}</dd></div>
+              {hasPrice && barDate ? (
+                <>
+                  <div>
+                    <dt>{isMarketDaily ? "마지막 일간 시세" : "마지막 봉 시작"}</dt>
+                    <dd><time dateTime={barDate.toISOString()}>{isMarketDaily ? dayLabel.format(barDate) : `${kst.format(barDate)} 한국 시간`}</time></dd>
+                  </div>
+                  <div>
+                    <dt>마지막 시세 수신</dt>
+                    <dd>{hasReceipt ? <time dateTime={receivedAt!.toISOString()}>{kst.format(receivedAt!)} 한국 시간</time> : "확인할 수 없어요."}</dd>
+                  </div>
+                </>
+              ) : null}
+            </dl>
             <p><strong>출처</strong> {hasLivePrice && liveQuote?.source ? liveQuote.source : (source?.name || data.data_origin_label || "확인하지 못했어요.")}</p>
             {source?.message ? <p>{source.message}</p> : null}
             {isDelayed && <p>{isMarketDaily ? "장중 움직임은 일간 시세에 바로 반영되지 않아요." : "가격이 거래 시각보다 늦게 반영될 수 있어요."}</p>}
