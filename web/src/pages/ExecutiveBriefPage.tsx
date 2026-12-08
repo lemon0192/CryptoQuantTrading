@@ -51,20 +51,26 @@ export function ExecutiveBriefPage() {
 
   return (
     <div className="operations-desk">
-      <OperationsOverview
-        data={data}
-        liveQuote={liveQuoteQuery.data}
-        liveSyncEnabled={liveQuoteQuery.liveSyncEnabled}
-        liveFetching={liveQuoteQuery.isFetching}
-        liveIntervalMs={liveQuoteQuery.intervalMs}
-      />
+      <div className={`ops-dashboard-grid${data.data_origin === "UNAVAILABLE" ? " ops-dashboard-no-chart" : ""}`}>
+        <div className="ops-dashboard-overview">
+          <OperationsOverview
+            data={data}
+            liveQuote={liveQuoteQuery.data}
+            liveSyncEnabled={liveQuoteQuery.liveSyncEnabled}
+            liveFetching={liveQuoteQuery.isFetching}
+            liveIntervalMs={liveQuoteQuery.intervalMs}
+          />
+        </div>
 
-      {data.data_origin !== "UNAVAILABLE" ? (
-        <BriefMarketMap
-          data={data}
-          liveQuote={liveQuoteQuery.liveSyncEnabled ? liveQuoteQuery.data : undefined}
-        />
-      ) : null}
+        {data.data_origin !== "UNAVAILABLE" ? (
+          <div className="ops-dashboard-chart">
+            <BriefMarketMap
+              data={data}
+              liveQuote={liveQuoteQuery.liveSyncEnabled ? liveQuoteQuery.data : undefined}
+            />
+          </div>
+        ) : null}
+      </div>
 
       <div className="ops-resources">
         {data.data_origin !== "UNAVAILABLE" && <details className="ops-resource" onToggle={(event) => {

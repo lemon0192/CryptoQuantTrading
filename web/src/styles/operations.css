@@ -4,11 +4,47 @@
   min-width: 0;
   gap: 0.95rem;
   margin-inline: auto;
+  container-name: ops-desk;
+  container-type: inline-size;
   --ops-panel: var(--bg-panel);
   --ops-action: var(--bg-surface);
   --ops-ink: var(--text-primary);
   --ops-muted: var(--text-secondary);
   --ops-caution: var(--warn);
+}
+
+.ops-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 1fr);
+  grid-template-areas: "chart overview";
+  align-items: start;
+  gap: 0.95rem;
+  min-width: 0;
+}
+.ops-dashboard-overview { grid-area: overview; min-width: 0; }
+.ops-dashboard-chart { grid-area: chart; min-width: 0; }
+.ops-dashboard-no-chart {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "overview";
+}
+
+@container ops-desk (max-width: 1000px) {
+  .ops-dashboard-overview .ops-hero-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+  }
+  .ops-dashboard-overview .ops-facts {
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+    padding: 0.65rem 0 0;
+  }
+}
+
+@container ops-desk (max-width: 760px) {
+  .ops-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "overview" "chart";
+  }
 }
 
 [data-theme="dark_slate"] .operations-desk {
