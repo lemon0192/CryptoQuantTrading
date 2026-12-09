@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { api } from "../api/client";
@@ -14,14 +15,64 @@ function isChartBar({ open, high, low, close, timestamp_ms }: SituationCandleBar
   return [open, high, low, close].every(Number.isFinite) && Number.isFinite(new Date(timestamp_ms).getTime());
 }
 
-export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload; liveQuote?: SituationLiveQuote }) {
-  const [selected, setSelected] = useState<FutureScenarioPayload["stance"]>("neutral");
+export type ScenarioStance = FutureScenarioPayload["stance"];
+
+const scenarioSummaries: Record<ScenarioStance, { label: string; summary: string }> = {
+  bullish: { label: "상승", summary: "저항선 위 돌파" },
+  neutral: { label: "횡보", summary: "지지선과 저항선 사이" },
+  bearish: { label: "하락", summary: "지지선 아래 이탈" },
+};
+
+function hasRealChart(data: SituationRoomPayload) {
+  const isExample = data.data_origin === "SEED" || data.brief.freshness?.level === "seed";
+  return !isExample && data.data_origin !== "UNAVAILABLE" && data.chart_series.candles.some(isChartBar);
+}
+
+/** Scenario probabilities; choosing one highlights its price zone on the chart. */
+export function ScenarioPicker({ data, selected, onSelect }: {
+  data: SituationRoomPayload;
+  selected: ScenarioStance;
+  onSelect: (stance: ScenarioStance) => void;
+}) {
+  if (!hasRealChart(data)) return null;
+  const { brief } = data;
+  const { support_price: support, resistance_price: resistance } = brief.desk1_technical;
+  const hasRange = Number.isFinite(support) && Number.isFinite(resistance) && support < resistance;
+  const rows = [
+    { stance: "bullish", probability: brief.up_prob_pct },
+    { stance: "neutral", probability: brief.flat_prob_pct },
+    { stance: "bearish", probability: brief.down_prob_pct },
+  ] as const;
+  return (
+    <section className="ops-scenarios" aria-labelledby="ops-scenarios-title">
+      <header>
+        <h2 id="ops-scenarios-title">시나리오 확률</h2>
+        <Link to="/scenarios">조건 자세히</Link>
+      </header>
+      <div className="ops-scenario-list" role="group" aria-label="시나리오 선택">
+        {rows.map(({ stance, probability }) => (
+          <button key={stance} type="button" className={`ops-scenario brief-map-${stance}`} aria-pressed={stance === selected} onClick={() => onSelect(stance)}>
+            <span className="ops-scenario-name">{scenarioSummaries[stance].label}</span>
+            <strong className="num">{probability}%</strong>
+            {hasRange && <small>{scenarioSummaries[stance].summary}</small>}
+            <i aria-hidden="true" style={{ width: `${Math.max(0, Math.min(100, probability))}%` }} />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function BriefMarketMap({ data, liveQuote, selected }: {
+  data: SituationRoomPayload;
+  liveQuote?: SituationLiveQuote;
+  selected: ScenarioStance;
+}) {
   const [period, setPeriod] = useState<CalendarPeriod | "report">("report");
-  const { brief, data_origin: origin } = data;
-  const isExample = origin === "SEED" || brief.freshness?.level === "seed";
+  const { brief } = data;
   const isDailyReport = data.timeframe === "1d";
   const activePeriod = isDailyReport && period === "report" ? "day" : period;
-  const hasReport = !isExample && origin !== "UNAVAILABLE" && data.chart_series.candles.some(isChartBar);
+  const hasReport = hasRealChart(data);
   const needsDaily = hasReport && !isDailyReport && activePeriod !== "report";
   const daily = useQuery({
     queryKey: ["situation-daily-chart", data.symbol],
@@ -55,12 +106,9 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
     threshold: hasThreshold ? threshold : undefined, selected,
     liveQuote: activePeriod === "report" || activePeriod === "day" ? liveQuote : undefined,
   });
-  const scenarios = [
-    { stance: "bullish", label: "상승", summary: "저항선 위 돌파", probability: brief.up_prob_pct },
-    { stance: "neutral", label: "횡보", summary: "지지선과 저항선 사이", probability: brief.flat_prob_pct },
-    { stance: "bearish", label: "하락", summary: "지지선 아래 이탈", probability: brief.down_prob_pct },
-  ] as const;
-  const active = scenarios.find(({ stance }) => stance === selected) ?? scenarios[1];
+  const active = scenarioSummaries[selected];
+  // One line never repeats a price: a threshold equal to a level is named on that level.
+  const thresholdOn = hasThreshold && hasRange ? (threshold === resistance ? "resistance" : threshold === support ? "support" : null) : null;
   const showReadout = Boolean(
     latest && (hasLivePrice || (needsDaily && daily.data?.origin === "SNAPSHOT") || hasRange || hasThreshold),
   );
@@ -69,18 +117,18 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
     <section className="brief-market-map" aria-labelledby="brief-market-map-title">
       <div className="brief-map-header">
         <div>
-          <h3 id="brief-market-map-title">가격 흐름과 대응 시나리오</h3>
+          <h2 id="brief-market-map-title">가격 흐름과 대응 시나리오</h2>
           {showReadout ? (
             <p className="brief-map-readout" aria-live="polite">
               {hasLivePrice ? <span className="brief-map-live-tag">마지막 캔들 실시간 반영</span> : null}
               {needsDaily && daily.data?.origin === "SNAPSHOT" ? <span>(저장 시세)</span> : null}
               {hasRange ? (
                 <span className="brief-map-levels">
-                  <span className="brief-map-bearish">지지 <strong className="num">{price(support)}</strong></span>
-                  <span className="brief-map-bullish">저항 <strong className="num">{price(resistance)}</strong></span>
+                  <span className="brief-map-bearish">{thresholdOn === "support" ? "지지·폐기선" : "지지"} <strong className="num">{price(support)}</strong></span>
+                  <span className="brief-map-bullish">{thresholdOn === "resistance" ? "저항·폐기선" : "저항"} <strong className="num">{price(resistance)}</strong></span>
                 </span>
               ) : null}
-              {hasThreshold ? (
+              {hasThreshold && !thresholdOn ? (
                 <span className="brief-map-threshold">폐기선 <strong className="num">{price(threshold)}</strong></span>
               ) : null}
             </p>
@@ -111,26 +159,12 @@ export function BriefMarketMap({ data, liveQuote }: { data: SituationRoomPayload
               </div>
               <figcaption className="brief-map-note brief-map-key">
                 {history.some(({ volume }) => volume > 0) ? "하단 막대는 거래량" : ""}
-                {hasThreshold && !(hasRange && (threshold === resistance || threshold === support)) ? " · 황색 점선은 판단 변경 기준선이에요." : ""}
+                {hasThreshold && !thresholdOn ? " · 황색 점선은 판단 변경 기준선이에요." : ""}
                 {(activePeriod === "week" || activePeriod === "month") ? " · 보유한 일봉으로 묶었어요." : ""}
               </figcaption>
             </figure>
           ) : <p className="brief-map-note" role="status">{daily.isFetching ? "일봉을 불러오고 있어요…" : "아직 확인할 일봉이 없어요."} {needsDaily && !daily.isFetching && <button className="brief-map-retry" type="button" onClick={() => void daily.refetch()}>다시 불러오기</button>}</p>}
 
-          <div className="brief-map-scenarios" role="group" aria-label="시나리오 선택">
-            {scenarios.map(({ stance, label, probability, summary }) => (
-              <button key={stance} type="button" className={`brief-map-${stance}`} aria-pressed={stance === selected} onClick={() => setSelected(stance)}>
-                <div className="brief-scenario-top">
-                  <span>{label}</span>
-                  <strong className="num">{probability}%</strong>
-                </div>
-                {hasRange && <small>{summary}</small>}
-              </button>
-            ))}
-          </div>
-          <p className={`brief-map-signal brief-map-${selected}`} role="status">
-            <strong>{active.label} 시나리오</strong> 상세 조건은 시나리오 탭에서 확인할 수 있어요.
-          </p>
           {(needsDaily || activePeriod === "week" || activePeriod === "month") && <p className="brief-map-note brief-map-key">기준선과 시나리오는 {data.timeframe_label} 보고서 기준이에요.</p>}
         </>
       )}
