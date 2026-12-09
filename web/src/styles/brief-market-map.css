@@ -117,7 +117,7 @@
 .brief-map-plot {
   width: 100%;
   /* Fill the viewport below the top bar so the chart is the largest thing on screen. */
-  height: clamp(320px, calc(100dvh - 270px), 760px);
+  height: clamp(320px, calc(100dvh - 270px), 1400px);
   background: var(--bg-panel);
   overflow: hidden;
 }
@@ -139,7 +139,7 @@
 .brief-map-neutral { color: var(--warn); }
 .brief-map-bearish { color: var(--bear); }
 /* ---- Live bars: the anomaly panel shares the column, so the plot gives up its height ---- */
-.brief-market-map.is-live .brief-map-plot { height: clamp(300px, calc(100dvh - 470px), 760px); }
+.brief-market-map.is-live .brief-map-plot { height: clamp(300px, calc(100dvh - 470px), 1400px); }
 
 .live-anomaly {
   margin-top: 0.75rem;

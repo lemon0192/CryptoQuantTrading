@@ -15,7 +15,7 @@
 /* The chart leads; the verdict sits in a fixed reading column beside it. */
 .ops-dashboard-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, clamp(340px, 20vw, 440px));
   grid-template-areas: "chart overview";
   align-items: stretch;
   gap: 0.95rem;

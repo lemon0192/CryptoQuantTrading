@@ -294,6 +294,9 @@ small {
   overscroll-behavior: contain;
 }
 
+/* The home screen is a chart, not prose: it uses the whole width instead of the reading-width cap. */
+.main-pane:has(.operations-desk) { max-width: none; }
+
 /* ---- Panels & Cards ---- */
 .panel {
   background: var(--bg-panel);
