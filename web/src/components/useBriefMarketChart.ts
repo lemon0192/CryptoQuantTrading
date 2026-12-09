@@ -67,7 +67,7 @@ interface ChartParts {
   candles: ISeriesApi<"Candlestick">;
   volume: ISeriesApi<"Histogram">;
   zones: ReturnType<typeof scenarioBand>;
-  colors: Record<Stance | "muted" | "accent", string>;
+  colors: Record<Stance | "muted" | "accent" | "panel", string>;
   scope: string;
   count: number;
   liveLine: IPriceLine | null;
@@ -101,7 +101,7 @@ export function useBriefMarketChart({ history, scope, intraday, seconds = false,
     if (!host || !hasData || typeof ResizeObserver === "undefined" || typeof window.matchMedia !== "function") return;
     const css = getComputedStyle(host);
     const token = (name: string) => css.getPropertyValue(`--${name}`).trim();
-    const colors = { bullish: token("bull"), bearish: token("bear"), neutral: token("warn"), muted: token("text-muted"), accent: token("accent") };
+    const colors = { bullish: token("bull"), bearish: token("bear"), neutral: token("warn"), muted: token("text-muted"), accent: token("accent"), panel: token("bg-panel") };
     const grid = token("border-subtle");
     const chart = createChart(host, {
       autoSize: true,
@@ -116,7 +116,7 @@ export function useBriefMarketChart({ history, scope, intraday, seconds = false,
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     const candles = chart.addCandlestickSeries({
       upColor: colors.bullish, wickUpColor: colors.bullish, downColor: colors.bearish, wickDownColor: colors.bearish,
-      borderVisible: false, priceLineStyle: LineStyle.Dotted,
+      borderUpColor: colors.bullish, borderDownColor: colors.bearish, priceLineStyle: LineStyle.Dotted,
     });
     const zones = scenarioBand(candles, colors);
     parts.current = { chart, candles, volume, zones, colors, scope: "", count: 0, liveLine: null, lastBar: null };
@@ -150,7 +150,11 @@ export function useBriefMarketChart({ history, scope, intraday, seconds = false,
     const before = scale.getVisibleLogicalRange();
     const added = history.length - current.count;
     const follow = current.scope === scope && added > 0 && before !== null && before.to >= current.count - 1.5;
-    candles.setData(history.map(({ timestamp_ms, open, high, low, close }) => ({ time: Math.floor(timestamp_ms / 1000) as UTCTimestamp, open, high, low, close })));
+    // Delayed fill-in bars are drawn hollow so they are not mistaken for bars built from live executions.
+    candles.setData(history.map(({ timestamp_ms, open, high, low, close, delayed }) => ({
+      time: Math.floor(timestamp_ms / 1000) as UTCTimestamp, open, high, low, close,
+      ...(delayed ? { color: colors.panel, borderColor: close >= open ? colors.bullish : colors.bearish } : {}),
+    })));
     current.lastBar = history.at(-1) ?? null;
     current.count = history.length;
     volume.setData(history.map(({ timestamp_ms, volume: value, is_volume_spike }) => ({

@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -289,34 +289,45 @@ class NhPlugReadOnlySource:
 class _SymbolTape:
     day: object
     first_ms: int = 0
+    last_tick_ms: int = 0
     last_cumulative: Decimal = Decimal(-1)
     last_poll: float = float("-inf")
     received_at: datetime = datetime.min.replace(tzinfo=UTC)
-    missed: bool = False
+    #: (last execution seen, first execution after it) for every span whose executions were never seen.
+    gaps: list[tuple[int, int]] = field(default_factory=list)
     seconds: dict[int, list[Decimal]] = field(default_factory=dict)
+    backfill: dict[int, LiveBar] = field(default_factory=dict)
+    backfill_at: float = float("-inf")
 
 
 class NhLiveBarService:
     """Builds second/minute bars from today's executions, accumulated while the app runs.
 
     The API returns only the latest 300 executions (well under a minute for a busy stock) and
-    has no intraday-bar endpoint, so bars exist only from the first poll onward.
+    has no intraday-bar endpoint, so live bars exist only from the first poll onward. Minutes the
+    tape did not fully see (before the first poll, or across a pause in polling) are filled from a
+    delayed minute source when one is given; second bars are never filled.
     """
 
     VENUE = "NH투자증권 체결 · 앱에서 본 뒤부터 누적"
+    MIXED_VENUE = "NH투자증권 체결 + Yahoo 지연 분봉"
 
     def __init__(
         self,
         source: NhPlugReadOnlySource,
         *,
+        backfill: Callable[[str], Sequence[LiveBar]] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         min_poll_seconds: float = 0.9,
+        backfill_ttl_seconds: float = 60.0,
     ) -> None:
         self._source = source
+        self._backfill = backfill
         self._monotonic = monotonic
         self._clock = clock
         self._min_poll = min_poll_seconds
+        self._backfill_ttl = backfill_ttl_seconds
         self._lock = threading.Lock()
         self._tapes: dict[str, _SymbolTape] = {}
 
@@ -332,9 +343,12 @@ class NhLiveBarService:
         ticks = self._source.fetch_executions(symbol)
         tape.received_at = now
         fresh = [tick for tick in ticks if tick.cumulative_volume > tape.last_cumulative]
-        if fresh and tape.last_cumulative >= 0 and len(fresh) == len(ticks):
-            # Every row is new, so executions between two polls were never seen.
-            tape.missed = fresh[0].cumulative_volume - fresh[0].volume > tape.last_cumulative
+        if (
+            fresh and tape.last_cumulative >= 0 and len(fresh) == len(ticks)
+            and fresh[0].cumulative_volume - fresh[0].volume > tape.last_cumulative
+        ):
+            # Every row is new and the oldest does not follow the last one seen: executions were missed.
+            tape.gaps.append((tape.last_tick_ms, int(fresh[0].at.timestamp()) * 1000))
         for tick in fresh:
             key = int(tick.at.timestamp()) * 1000
             if not tape.first_ms:
@@ -348,7 +362,37 @@ class NhLiveBarService:
                 bucket[3] = tick.price
                 bucket[4] += tick.volume
             tape.last_cumulative = tick.cumulative_volume
+            tape.last_tick_ms = key
         return tape
+
+    def _refresh_backfill(self, symbol: str, tape: _SymbolTape) -> None:
+        if self._backfill is None or self._monotonic() - tape.backfill_at < self._backfill_ttl:
+            return
+        tape.backfill_at = self._monotonic()
+        try:
+            bars = self._backfill(symbol)
+        except DataSourceError:
+            return  # Keep what was fetched before; the live bars do not depend on it.
+        tape.backfill = {
+            bar.open_time_ms: bar for bar in bars
+            if datetime.fromtimestamp(bar.open_time_ms / 1000, tz=_KST).date() == tape.day
+        }
+
+    @staticmethod
+    def _live_minutes(tape: _SymbolTape) -> dict[int, list[Decimal]]:
+        """Minute bars the tape saw from start to end: not begun before the first poll, not crossing a gap."""
+        minutes: dict[int, list[Decimal]] = {}
+        for key in sorted(tape.seconds):
+            start = key - key % 60_000
+            if start < tape.first_ms or any(seen < start + 60_000 and resumed >= start for seen, resumed in tape.gaps):
+                continue
+            o, h, low, c, v = tape.seconds[key]
+            bar = minutes.get(start)
+            if bar is None:
+                minutes[start] = [o, h, low, c, v]
+            else:
+                bar[1], bar[2], bar[3], bar[4] = max(bar[1], h), min(bar[2], low), c, bar[4] + v
+        return minutes
 
     def fetch(self, symbol: str, interval: str) -> LiveBars:
         seconds = LIVE_INTERVALS.get(interval)
@@ -357,24 +401,50 @@ class NhLiveBarService:
         clean = symbol.strip().upper()
         with self._lock:
             tape = self._poll(clean)
-            span = seconds * 1000
             now_ms = int(self._clock().timestamp() * 1000)
-            grouped: dict[int, list[Decimal]] = {}
-            for key in sorted(tape.seconds):
-                start = key - key % span
-                # A minute bar that began before the first poll would be missing its early trades.
-                if seconds >= 60 and start < tape.first_ms:
+            span = seconds * 1000
+            if seconds < 60:
+                grouped: dict[int, list[Decimal]] = {}
+                for key in sorted(tape.seconds):
+                    start = key - key % span
+                    o, h, low, c, v = tape.seconds[key]
+                    bar = grouped.get(start)
+                    if bar is None:
+                        grouped[start] = [o, h, low, c, v]
+                    else:
+                        bar[1], bar[2], bar[3], bar[4] = max(bar[1], h), min(bar[2], low), c, bar[4] + v
+                bars = tuple(
+                    LiveBar(start, o, h, low, c, v, closed=start + span <= now_ms)
+                    for start, (o, h, low, c, v) in list(grouped.items())[-3600:]
+                )
+                missed = bool(bars) and any(resumed >= bars[0].open_time_ms for _seen, resumed in tape.gaps)
+                return LiveBars(bars, self.VENUE + (" · 일부 체결 누락" if missed else ""), tape.received_at)
+
+            self._refresh_backfill(clean, tape)
+            minutes: dict[int, LiveBar] = {
+                start: LiveBar(start, o, h, low, c, v, closed=start + 60_000 <= now_ms)
+                for start, (o, h, low, c, v) in self._live_minutes(tape).items()
+            }
+            for start, bar in tape.backfill.items():
+                minutes.setdefault(start, bar)
+            buckets: dict[int, list[LiveBar]] = {}
+            for start in sorted(minutes):
+                buckets.setdefault(start - start % span, []).append(minutes[start])
+            per_bucket = seconds // 60
+            merged: list[LiveBar] = []
+            for start, members in buckets.items():
+                elapsed = min(per_bucket, (now_ms - start) // 60_000 + 1)
+                # A bar missing more than one of its minutes would understate volume against its neighbours.
+                if len(members) < max(1, elapsed - 1):
                     continue
-                o, h, low, c, v = tape.seconds[key]
-                bar = grouped.get(start)
-                if bar is None:
-                    grouped[start] = [o, h, low, c, v]
-                else:
-                    bar[1], bar[2], bar[3], bar[4] = max(bar[1], h), min(bar[2], low), c, bar[4] + v
-            keep = 3600 if seconds < 60 else 600
-            bars = tuple(
-                LiveBar(start, o, h, low, c, v, closed=start + span <= now_ms)
-                for start, (o, h, low, c, v) in list(grouped.items())[-keep:]
+                merged.append(LiveBar(
+                    start, members[0].open, max(m.high for m in members), min(m.low for m in members), members[-1].close,
+                    sum((m.volume for m in members), Decimal(0)),
+                    closed=start + span <= now_ms, delayed=any(m.delayed for m in members),
+                ))
+            bars = tuple(merged[-600:])
+            delayed = [bar.open_time_ms for bar in bars if bar.delayed]
+            return LiveBars(
+                bars, self.MIXED_VENUE if delayed else self.VENUE, tape.received_at,
+                delayed_until_ms=max(delayed) if delayed else None,
             )
-            venue = self.VENUE + (" · 일부 체결 누락" if tape.missed else "")
-            return LiveBars(bars=bars, venue=venue, received_at=tape.received_at)

@@ -39,6 +39,8 @@ class LiveBar:
     close: Decimal
     volume: Decimal
     closed: bool
+    #: True for a bar taken from a delayed source to fill a span the live source did not cover.
+    delayed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +48,8 @@ class LiveBars:
     bars: tuple[LiveBar, ...]
     venue: str
     received_at: datetime
+    #: Open time of the newest delayed bar, when delayed bars were mixed in.
+    delayed_until_ms: int | None = None
 
     @property
     def venue_label(self) -> str:
@@ -65,6 +69,46 @@ def _read_json(url: str, *, opener: Callable[..., object], timeout: float) -> ob
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DataSourceError("실시간 봉 응답 형식이 올바르지 않아요.") from exc
+
+
+_YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
+#: Domestic stocks whose delayed (about 20 minutes) minute bars can fill spans before live accumulation.
+KR_YAHOO_MINUTE_TICKERS = {"005930": "005930.KS", "000660": "000660.KS"}
+
+
+def fetch_yahoo_minute_bars(
+    symbol: str, *, opener: Callable[..., object] = urllib.request.urlopen, timeout: float = 4.0,
+) -> list[LiveBar]:
+    """Today's delayed 1-minute bars. Bars without a volume and the still-forming last bar are left out."""
+    ticker = KR_YAHOO_MINUTE_TICKERS.get(symbol.strip().upper())
+    if ticker is None:
+        raise DataSourceError("지연 분봉 조회 대상이 아니에요.")
+    request = urllib.request.Request(
+        f"{_YAHOO_CHART_URL}/{urllib.parse.quote(ticker, safe='')}?interval=1m&range=1d",
+        headers={"Accept": "application/json", "User-Agent": "CryptoQuantTrading-SituationRoom/1.6 (read-only)"},
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=timeout) as response:  # type: ignore[attr-defined]
+            body = json.loads(response.read(_MAX_BYTES).decode("utf-8"))
+        result = body["chart"]["result"][0]
+        stamps = result["timestamp"]
+        quote = result["indicators"]["quote"][0]
+        columns = [quote[name] for name in ("open", "high", "low", "close", "volume")]
+    except (TimeoutError, urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise DataSourceError("지연 분봉을 받지 못했어요.") from exc
+    bars: list[LiveBar] = []
+    for index, stamp in enumerate(stamps[:-1]):
+        try:
+            values = [Decimal(str(column[index])) for column in columns]
+            open_ms = int(stamp) * 1000
+        except (InvalidOperation, ValueError, TypeError, IndexError):
+            continue
+        o, h, low, c, v = values
+        if not all(value.is_finite() for value in values) or min(o, h, low, c) <= 0 or v <= 0 or open_ms % 60_000:
+            continue
+        bars.append(LiveBar(open_ms, o, h, low, c, v, closed=True, delayed=True))
+    return bars
 
 
 def _bar(row: object, *, seconds: int, now_ms: int) -> LiveBar | None:

@@ -17,6 +17,7 @@ from cryptoquanttrading.adapters.exchanges.live_klines import (
     LIVE_INTERVALS,
     LiveBar,
     LiveKlineService,
+    fetch_yahoo_minute_bars,
 )
 from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_public_spot_candles_with_status,
@@ -270,7 +271,7 @@ class SituationRoomViewModel:
         self._candle_fetcher = candle_fetcher
         self._allow_live_market = allow_live_market
         self._nh_plug = NhPlugReadOnlySource(token_dir=self._data_dir)
-        self._nh_live = NhLiveBarService(self._nh_plug)
+        self._nh_live = NhLiveBarService(self._nh_plug, backfill=fetch_yahoo_minute_bars if allow_live_market else None)
         self._quote_service = SituationQuoteService(allow_live_market=allow_live_market, nh_source=self._nh_plug)
         self._live_klines = LiveKlineService(allow_live_market=allow_live_market)
         self._chart_annotation_key: tuple[str, str] | None = None
@@ -368,6 +369,7 @@ class SituationRoomViewModel:
             "message": "",
             "source": live.venue_label,
             "received_at": live.received_at.astimezone(UTC).isoformat(),
+            "delayed_until_ms": live.delayed_until_ms,
             "candles": [
                 {
                     "timestamp_ms": bar.open_time_ms,
@@ -379,6 +381,7 @@ class SituationRoomViewModel:
                     "bullish": bar.close >= bar.open,
                     "is_volume_spike": bar.open_time_ms in flagged,
                     "closed": bar.closed,
+                    "delayed": bar.delayed,
                 }
                 for bar in live.bars
             ],

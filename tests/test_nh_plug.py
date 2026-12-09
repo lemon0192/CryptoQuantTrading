@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 
+from cryptoquanttrading.adapters.exchanges.live_klines import LiveBar, fetch_yahoo_minute_bars
 from cryptoquanttrading.adapters.nh_plug import NhLiveBarService, NhPlugReadOnlySource
 from cryptoquanttrading.errors import DataSourceError
 
@@ -122,6 +123,65 @@ def test_bars_accumulate_across_polls_without_counting_a_trade_twice(tmp_path):
     assert sum(b.volume for b in service.fetch("005930", "1s").bars) == 14
     assert "누락" not in service.fetch("005930", "1m").venue
 
+    # Executions between two polls were never seen: that minute is no longer a trustworthy bar.
     ticks[0] = 10.0
     server.rows = [_row("10:20:09", 106, 1, 400)]
-    assert "누락" in service.fetch("005930", "1m").venue
+    assert service.fetch("005930", "1m").bars == ()
+    assert "누락" in service.fetch("005930", "1s").venue
+
+
+def test_delayed_minutes_fill_only_what_the_tape_did_not_see(tmp_path):
+    def minute(clock: str, volume: int) -> LiveBar:
+        hour, mins = (int(part) for part in clock.split(":"))
+        at = datetime(2026, 12, 9, hour - 9, mins, tzinfo=UTC)
+        return LiveBar(int(at.timestamp() * 1000), Decimal(90), Decimal(95), Decimal(89), Decimal(92), Decimal(volume), True, True)
+
+    yahoo = [minute(f"10:{m:02d}", 1000 + m) for m in range(10, 21)]  # 10:10 .. 10:20
+    yahoo.append(LiveBar(int(datetime(2026, 12, 8, 1, 0, tzinfo=UTC).timestamp() * 1000), *[Decimal(1)] * 5, True, True))
+    server = _Server(rows=[_row("10:19:50", 100, 5, 105)])
+    now, ticks = [NOW + timedelta(seconds=25)], [0.0]
+    service = NhLiveBarService(
+        _source(server, tmp_path, lambda: now[0]), backfill=lambda _symbol: yahoo,
+        monotonic=lambda: ticks[0], clock=lambda: now[0],
+    )
+    service.fetch("005930", "1m")
+    ticks[0], now[0] = 5.0, NOW + timedelta(seconds=95)  # 10:21:05
+    server.rows = [_row("10:20:40", 104, 7, 119), _row("10:20:02", 105, 7, 112), *server.rows]
+    live = service.fetch("005930", "1m")
+    by_time = {datetime.fromtimestamp(b.open_time_ms / 1000, UTC).strftime("%M"): b for b in live.bars}
+    # 10:19 began before the first poll, so the delayed bar stands in; 10:20 was seen whole, so the live bar wins.
+    assert (by_time["19"].delayed, by_time["19"].volume) == (True, Decimal(1019))
+    assert (by_time["20"].delayed, by_time["20"].volume, by_time["20"].closed) == (False, Decimal(14), True)
+    assert len(live.bars) == 11 and "Yahoo" in live.venue
+    assert live.delayed_until_ms == by_time["19"].open_time_ms
+
+    five = service.fetch("005930", "5m").bars
+    assert [(b.volume, b.delayed, b.closed) for b in five] == [
+        (Decimal(1010 + 1011 + 1012 + 1013 + 1014), True, True),
+        (Decimal(1015 + 1016 + 1017 + 1018 + 1019), True, True),
+        (Decimal(14), False, False),
+    ]
+    # Second bars are never filled from the delayed source.
+    assert not any(bar.delayed for bar in service.fetch("005930", "1s").bars)
+
+
+def test_yahoo_minute_bars_skip_empty_volume_and_the_forming_bar():
+    payload = {"chart": {"result": [{
+        "timestamp": [1796778000, 1796778060, 1796778120, 1796778180],
+        "indicators": {"quote": [{
+            "open": [100, 101, None, 103], "high": [102, 102, None, 104], "low": [99, 100, None, 102],
+            "close": [101, 101, None, 103], "volume": [500, None, None, 900],
+        }]},
+    }]}}
+    seen: list[str] = []
+
+    def opener(request, timeout):
+        seen.append(request.full_url)
+        assert request.get_method() == "GET"
+        return _Response(json.dumps(payload).encode())
+
+    bars = fetch_yahoo_minute_bars("005930", opener=opener)
+    assert [(b.open_time_ms, b.volume, b.delayed, b.closed) for b in bars] == [(1796778000000, Decimal(500), True, True)]
+    assert "005930.KS" in seen[0] and "interval=1m" in seen[0]
+    with pytest.raises(DataSourceError):
+        fetch_yahoo_minute_bars("KOSPI", opener=opener)

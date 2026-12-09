@@ -572,6 +572,8 @@ export interface SituationCandleBar {
   volume: number;
   bullish: boolean;
   is_volume_spike: boolean;
+  /** A bar from a delayed source that fills a span the live source did not cover. */
+  delayed?: boolean;
 }
 
 export interface SituationChartAnnotation {
@@ -619,6 +621,8 @@ export interface SituationLiveChart {
   candles: Array<SituationCandleBar & { closed: boolean }>;
   source: string;
   received_at: string | null;
+  /** Open time of the newest delayed bar mixed into the live bars, if any. */
+  delayed_until_ms?: number | null;
   anomaly: SituationLiveAnomaly | null;
   message: string;
 }

@@ -215,6 +215,9 @@ export function BriefMarketMap({ data, liveQuote, selected }: {
                     <span className="brief-map-live-tag">{liveSyncEnabled ? `실시간 ${liveInterval.label}봉` : `${liveInterval.label}봉 · 자동 갱신 꺼짐`}</span>
                     <span>{liveOk.source}</span>
                     {liveReceived ? <span className="num">수신 {kstClockSeconds.format(liveReceived)}</span> : null}
+                    {typeof liveOk.delayed_until_ms === "number" ? (
+                      <span data-testid="live-delayed-note">빈 캔들은 약 20분 늦은 지연 분봉 · <span className="num">{kstClock.format(liveOk.delayed_until_ms)}</span>까지</span>
+                    ) : null}
                   </>
                 ) : <span>{live.isPending ? "실시간 봉을 불러오고 있어요…" : (live.data?.message || "실시간 봉을 받지 못했어요.")}</span>
               ) : (
