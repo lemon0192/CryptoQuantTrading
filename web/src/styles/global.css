@@ -299,9 +299,23 @@ small {
 .main-pane:has(.surveillance-desk) { max-width: none; }
 
 /* Chart surveillance: the price chart grows with the viewport; the side column keeps a readable width. */
-.surveillance-price-plot { height: clamp(330px, calc(100dvh - 800px), 820px); }
-@media (min-width: 1700px) {
+.surveillance-price-plot { height: clamp(330px, calc(100dvh - 570px), 820px); }
+/* A compact head: title, notes and status pills share one band so the chart starts higher. */
+.surveillance-desk .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.surveillance-desk .page-head > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+.surveillance-desk .page-desc { margin: 0; color: var(--text-secondary); font-size: var(--font-size-support); }
+.surveillance-strip { display: grid; gap: 10px; min-width: 0; }
+.surveillance-strip .kpi-card { padding: 8px 12px; gap: 2px; }
+.surveillance-strip .live-quote-banner { padding: 8px 12px; }
+@media (min-width: 1200px) {
   .surveillance-desk .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1500px) {
+  /* Live quote and the four figures sit in one row. */
+  .surveillance-strip:has(.live-quote-banner) { grid-template-columns: minmax(250px, 0.9fr) minmax(0, 4fr); }
+  .surveillance-strip .live-quote-banner { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+}
+@media (min-width: 1700px) {
   .surveillance-desk .grid-2-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, clamp(480px, 28vw, 640px)); }
 }
 
