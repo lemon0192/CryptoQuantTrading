@@ -13,6 +13,11 @@ from decimal import Decimal
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
+from cryptoquanttrading.adapters.exchanges.live_klines import (
+    LIVE_INTERVALS,
+    LiveBar,
+    LiveKlineService,
+)
 from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_public_spot_candles_with_status,
     fetch_spot_maturity_candles,
@@ -49,6 +54,7 @@ from cryptoquanttrading.core.research.situation_room import (
     PresidentDailyBrief,
     SituationIntelItem,
     TrustTier,
+    analyze_desk2_anomalies,
     build_timeframe_consensus,
     compile_president_daily_brief,
     compute_brief_delta,
@@ -263,6 +269,7 @@ class SituationRoomViewModel:
         self._candle_fetcher = candle_fetcher
         self._allow_live_market = allow_live_market
         self._quote_service = SituationQuoteService(allow_live_market=allow_live_market)
+        self._live_klines = LiveKlineService(allow_live_market=allow_live_market)
         self._chart_annotation_key: tuple[str, str] | None = None
         self._chart_annotation_text: dict[str, tuple[str, str]] = {}
 
@@ -313,6 +320,98 @@ class SituationRoomViewModel:
         """Fetch an ephemeral, read-only quote without changing the analytical candle set."""
         clean = symbol.strip().upper()
         return self._quote_service.fetch(clean)
+
+    def live_chart_payload(self, symbol: str, interval: str) -> dict[str, object]:
+        """Live second/minute bars plus anomaly detection on closed minute bars.
+
+        Ephemeral and read-only: it never changes the report's candles, brief, or ledgers.
+        Seconds are too noisy to judge a single bar, so anomalies always use minute bars.
+        """
+        clean = symbol.strip().upper()
+        base: dict[str, object] = {
+            "symbol": clean, "interval": interval, "candles": [], "source": "", "received_at": None, "anomaly": None,
+        }
+        if interval not in LIVE_INTERVALS:
+            return {**base, "status": "unsupported", "message": "지원하지 않는 봉 단위예요."}
+        try:
+            theater = get_instrument_spec(clean).theater
+        except (KeyError, ValueError):
+            return {**base, "status": "unsupported", "message": "지원하지 않는 종목이에요."}
+        if theater is not MarketTheater.CRYPTO:
+            return {**base, "status": "unsupported", "message": "실시간 분봉·초봉은 코인만 제공해요. 이 종목은 일간 시세만 받아요."}
+        if not self._live_klines.enabled:
+            return {**base, "status": "unavailable", "message": "이 실행 환경에서는 외부 시세 조회가 꺼져 있어요."}
+        try:
+            live = self._live_klines.fetch(clean, interval)
+        except DataSourceError:
+            return {**base, "status": "error", "message": "공개 거래소에서 실시간 봉을 받지 못했어요."}
+
+        basis_interval = interval if LIVE_INTERVALS[interval] >= 60 else "1m"
+        basis_bars: Sequence[LiveBar] = live.bars
+        if basis_interval != interval:
+            try:
+                basis_bars = self._live_klines.fetch(clean, basis_interval).bars
+            except DataSourceError:
+                basis_bars = ()
+        anomaly = self._live_anomaly(clean, basis_interval, basis_bars)
+        flagged = {int(e["timestamp_ms"]) for e in anomaly["events"]} if anomaly and basis_interval == interval else set()
+        return {
+            **base,
+            "status": "ok",
+            "message": "",
+            "source": live.venue_label,
+            "received_at": live.received_at.astimezone(UTC).isoformat(),
+            "candles": [
+                {
+                    "timestamp_ms": bar.open_time_ms,
+                    "open": float(bar.open),
+                    "high": float(bar.high),
+                    "low": float(bar.low),
+                    "close": float(bar.close),
+                    "volume": float(bar.volume),
+                    "bullish": bar.close >= bar.open,
+                    "is_volume_spike": bar.open_time_ms in flagged,
+                    "closed": bar.closed,
+                }
+                for bar in live.bars
+            ],
+            "anomaly": anomaly,
+        }
+
+    @staticmethod
+    def _live_anomaly(symbol: str, interval: str, bars: Sequence[LiveBar]) -> dict[str, object] | None:
+        """Run Desk 2 on closed bars only; the forming bar's volume is not comparable yet."""
+        market = Market(Exchange.BYBIT, MarketKind.SPOT, symbol)
+        timeframe = Timeframe(interval)
+        candles: list[Candle] = []
+        for bar in bars:
+            if not bar.closed:
+                continue
+            try:
+                candles.append(Candle(
+                    market, timeframe, datetime.fromtimestamp(bar.open_time_ms / 1000, tz=UTC),
+                    bar.open, bar.high, bar.low, bar.close, bar.volume,
+                ))
+            except ValidationError:
+                continue
+        if len(candles) < 21:
+            return None
+        report = analyze_desk2_anomalies(candles, theater=MarketTheater.CRYPTO)
+        recent_from = int(candles[-min(len(candles), 60)].open_time.timestamp() * 1000)
+        events = sorted(
+            (e.as_dict() for e in report.events if e.timestamp_ms >= recent_from),
+            key=lambda e: int(e["timestamp_ms"]), reverse=True,
+        )
+        return {
+            "basis_interval": interval,
+            "basis_bars": len(candles),
+            "last_closed_ms": int(candles[-1].open_time.timestamp() * 1000),
+            "alert_level": report.alert_level,
+            "flow_bias_label": report.flow_bias_label,
+            "latest_volume_multiple": float(round(report.latest_volume_multiple, 2)),
+            "summary_line": report.summary_line,
+            "events": events[:12],
+        }
 
     def generate_chart_annotations(self) -> dict[str, object]:
         """Ask the configured model to explain only verified numeric chart anchors."""

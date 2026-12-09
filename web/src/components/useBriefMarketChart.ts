@@ -11,7 +11,7 @@ import { formatMarketPrice } from "../utils/situationFormat";
 type Stance = FutureScenarioPayload["stance"];
 type PriceBand = { support: number; resistance: number };
 const defaultBars = 24;
-const zoomSteps = [2, 4, 8, 12, 24, 48, 96];
+const zoomSteps = [2, 4, 8, 12, 24, 48, 96, 180];
 const sessionDate = new Intl.DateTimeFormat("ko-KR", { timeZone: "UTC", dateStyle: "medium" });
 const intradayDate = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
 const intradayTicks = {
@@ -19,7 +19,10 @@ const intradayTicks = {
   [TickMarkType.Month]: new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "short" }),
   [TickMarkType.DayOfMonth]: new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric" }),
   [TickMarkType.Time]: new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+  [TickMarkType.TimeWithSeconds]: new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
 };
+const secondsDate = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
+export interface ChartMarker { timestamp_ms: number; bullish: boolean }
 
 function scenarioBand(series: ISeriesApi<"Candlestick">, colors: Record<Stance, string>) {
   let band: PriceBand | null = null;
@@ -66,14 +69,19 @@ interface ChartParts {
   zones: ReturnType<typeof scenarioBand>;
   colors: Record<Stance | "muted" | "accent", string>;
   scope: string;
+  count: number;
   liveLine: IPriceLine | null;
   lastBar: SituationCandleBar | null;
 }
 
-export function useBriefMarketChart({ history, scope, intraday, currency, support, resistance, threshold, selected, liveQuote }: {
+export function useBriefMarketChart({ history, scope, intraday, seconds = false, defaultVisible = defaultBars, markers, currency, support, resistance, threshold, selected, liveQuote }: {
   history: SituationCandleBar[];
   scope: string;
   intraday: boolean;
+  /** Second bars: show seconds on the time axis and in the crosshair label. */
+  seconds?: boolean;
+  defaultVisible?: number;
+  markers?: ChartMarker[];
   currency?: string;
   support?: number;
   resistance?: number;
@@ -111,7 +119,7 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
       borderVisible: false, priceLineStyle: LineStyle.Dotted,
     });
     const zones = scenarioBand(candles, colors);
-    parts.current = { chart, candles, volume, zones, colors, scope: "", liveLine: null, lastBar: null };
+    parts.current = { chart, candles, volume, zones, colors, scope: "", count: 0, liveLine: null, lastBar: null };
     const scale = chart.timeScale();
     scale.subscribeVisibleLogicalRangeChange(updateCount);
     return () => {
@@ -129,16 +137,22 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
     if (!current) return;
     const { chart, candles, volume, colors } = current;
     chart.applyOptions({
-      timeScale: { timeVisible: intraday, tickMarkFormatter: (time: Time, kind: TickMarkType) => (
-        intraday && typeof time === "number" && kind !== TickMarkType.TimeWithSeconds ? intradayTicks[kind].format(time * 1000) : null
+      timeScale: { timeVisible: intraday, secondsVisible: seconds, tickMarkFormatter: (time: Time, kind: TickMarkType) => (
+        intraday && typeof time === "number" ? intradayTicks[kind].format(time * 1000) : null
       ) },
       localization: {
         priceFormatter: (price: number) => formatMarketPrice(price, currency),
-        timeFormatter: (time: Time) => typeof time === "number" ? (intraday ? intradayDate : sessionDate).format(time * 1000) : "",
+        timeFormatter: (time: Time) => typeof time === "number" ? (seconds ? secondsDate : intraday ? intradayDate : sessionDate).format(time * 1000) : "",
       },
     });
+    // A live chart re-sends its bars every poll: keep following the newest bar only if the reader was already there.
+    const scale = chart.timeScale();
+    const before = scale.getVisibleLogicalRange();
+    const added = history.length - current.count;
+    const follow = current.scope === scope && added > 0 && before !== null && before.to >= current.count - 1.5;
     candles.setData(history.map(({ timestamp_ms, open, high, low, close }) => ({ time: Math.floor(timestamp_ms / 1000) as UTCTimestamp, open, high, low, close })));
     current.lastBar = history.at(-1) ?? null;
+    current.count = history.length;
     volume.setData(history.map(({ timestamp_ms, volume: value, is_volume_spike }) => ({
       time: Math.floor(timestamp_ms / 1000) as UTCTimestamp,
       value: Number.isFinite(value) ? Math.max(0, value) : 0,
@@ -146,9 +160,26 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
     })));
     if (current.scope !== scope) {
       current.scope = scope;
-      resetRange(chart, history.length);
+      resetRange(chart, history.length, defaultVisible);
+    } else if (follow && before) {
+      scale.setVisibleLogicalRange({ from: before.from + added, to: before.to + added });
     }
-  }, [history, scope, intraday, currency, theme]);
+  }, [history, scope, intraday, seconds, defaultVisible, currency, theme]);
+
+  useEffect(() => {
+    const current = parts.current;
+    if (!current) return;
+    const { candles, colors } = current;
+    const known = new Set(history.map(({ timestamp_ms }) => Math.floor(timestamp_ms / 1000)));
+    candles.setMarkers((markers ?? [])
+      .map(({ timestamp_ms, bullish }) => ({ time: Math.floor(timestamp_ms / 1000), bullish }))
+      .filter(({ time }) => known.has(time))
+      .sort((a, b) => a.time - b.time)
+      .map(({ time, bullish }) => ({
+        time: time as UTCTimestamp, position: bullish ? "belowBar" as const : "aboveBar" as const,
+        shape: "circle" as const, color: bullish ? colors.bullish : colors.bearish, size: 1,
+      })));
+  }, [markers, history, hasData, theme]);
 
   useEffect(() => {
     const current = parts.current;
@@ -216,7 +247,7 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
 
   useEffect(() => { parts.current?.zones.select(selected); }, [selected, hasData, theme]);
 
-  const visibleBars = visibleCount ?? Math.min(defaultBars, count);
+  const visibleBars = visibleCount ?? Math.min(defaultVisible, count);
   const zoomIn = zoomSteps.filter((step) => step < visibleBars - 0.75).at(-1);
   const zoomOut = [...zoomSteps.filter((step) => step < count), count].find((step) => step > visibleBars + 0.75);
 
@@ -232,12 +263,12 @@ export function useBriefMarketChart({ history, scope, intraday, currency, suppor
   return {
     container, canZoomIn: count > 2 && zoomIn !== undefined, canZoomOut: count > 1 && zoomOut !== undefined,
     zoomIn: () => zoom(zoomIn), zoomOut: () => zoom(zoomOut),
-    reset: () => { if (parts.current) resetRange(parts.current.chart, count); },
+    reset: () => { if (parts.current) resetRange(parts.current.chart, count, defaultVisible); },
   };
 }
 
-function resetRange(chart: IChartApi, count: number) {
+function resetRange(chart: IChartApi, count: number, visible: number) {
   const scale = chart.timeScale();
-  if (count <= defaultBars) scale.fitContent();
-  else scale.setVisibleLogicalRange({ from: count - defaultBars, to: count - 1 });
+  if (count <= visible) scale.fitContent();
+  else scale.setVisibleLogicalRange({ from: count - visible, to: count - 1 });
 }

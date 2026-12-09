@@ -138,10 +138,53 @@
 .brief-map-bullish { color: var(--bull); }
 .brief-map-neutral { color: var(--warn); }
 .brief-map-bearish { color: var(--bear); }
+/* ---- Live bars: the anomaly panel shares the column, so the plot gives up its height ---- */
+.brief-market-map.is-live .brief-map-plot { height: clamp(300px, calc(100dvh - 470px), 760px); }
+
+.live-anomaly {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.live-anomaly header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  margin-bottom: 0.4rem;
+}
+.live-anomaly h3 { margin: 0; font-size: 1rem; font-weight: 700; }
+.live-anomaly-basis { color: var(--text-muted); font-size: var(--font-size-support); }
+.live-anomaly-summary { margin: 0 0 0.45rem; color: var(--text-secondary); line-height: 1.6; }
+.live-anomaly-summary strong { color: var(--text-primary); }
+.live-anomaly-events {
+  display: grid;
+  gap: 0.15rem;
+  max-height: 7.6rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.live-anomaly-events li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.live-anomaly-events time { color: var(--text-secondary); font-size: var(--font-size-support); }
+.live-anomaly-events strong { overflow: hidden; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+.live-anomaly-figures { color: var(--text-secondary); font-size: var(--font-size-support); white-space: nowrap; }
+
 @media (max-width: 900px) {
+  .brief-market-map.is-live .brief-map-plot,
   .brief-map-plot { height: clamp(280px, 70vw, 420px); }
 }
 
 @media (max-width: 650px) {
   .brief-map-header { align-items: stretch; }
+  .live-anomaly-events li { grid-template-columns: auto auto minmax(0, 1fr); }
+  .live-anomaly-figures { grid-column: 1 / -1; }
 }

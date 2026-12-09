@@ -33,6 +33,11 @@ def get_live_quote(symbol: str, session: SessionDep) -> dict[str, object]:
     return session.situation_vm.live_quote(symbol)
 
 
+@router.get("/chart/live")
+def get_live_chart(symbol: str, interval: str, session: SessionDep) -> dict[str, object]:
+    return session.situation_vm.live_chart_payload(symbol, interval)
+
+
 @router.post("/chart/annotations")
 def generate_chart_annotations(session: SessionDep) -> dict[str, object]:
     with session.lock:
