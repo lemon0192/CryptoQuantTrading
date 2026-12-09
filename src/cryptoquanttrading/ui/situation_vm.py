@@ -13,12 +13,19 @@ from decimal import Decimal
 from pathlib import Path
 
 from cryptoquanttrading.adapters.ai.situation_ai import SituationGatewayAI
+from cryptoquanttrading.adapters.exchanges.live_klines import (
+    LIVE_INTERVALS,
+    LiveBar,
+    LiveKlineService,
+    fetch_yahoo_minute_bars,
+)
 from cryptoquanttrading.adapters.exchanges.public_klines import (
     fetch_public_spot_candles_with_status,
     fetch_spot_maturity_candles,
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.adapters.market_quotes import SituationQuoteService
+from cryptoquanttrading.adapters.nh_plug import NhLiveBarService, NhPlugReadOnlySource
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
 from cryptoquanttrading.adapters.us_macro_sources import (
     YAHOO_DAILY_EQUITY_SYMBOLS,
@@ -49,6 +56,7 @@ from cryptoquanttrading.core.research.situation_room import (
     PresidentDailyBrief,
     SituationIntelItem,
     TrustTier,
+    analyze_desk2_anomalies,
     build_timeframe_consensus,
     compile_president_daily_brief,
     compute_brief_delta,
@@ -262,7 +270,10 @@ class SituationRoomViewModel:
         self._collector = MacroFeedCollector(http_get=http_get, timeout_seconds=5.0)
         self._candle_fetcher = candle_fetcher
         self._allow_live_market = allow_live_market
-        self._quote_service = SituationQuoteService(allow_live_market=allow_live_market)
+        self._nh_plug = NhPlugReadOnlySource(token_dir=self._data_dir)
+        self._nh_live = NhLiveBarService(self._nh_plug, backfill=fetch_yahoo_minute_bars if allow_live_market else None)
+        self._quote_service = SituationQuoteService(allow_live_market=allow_live_market, nh_source=self._nh_plug)
+        self._live_klines = LiveKlineService(allow_live_market=allow_live_market)
         self._chart_annotation_key: tuple[str, str] | None = None
         self._chart_annotation_text: dict[str, tuple[str, str]] = {}
 
@@ -313,6 +324,106 @@ class SituationRoomViewModel:
         """Fetch an ephemeral, read-only quote without changing the analytical candle set."""
         clean = symbol.strip().upper()
         return self._quote_service.fetch(clean)
+
+    def live_chart_payload(self, symbol: str, interval: str) -> dict[str, object]:
+        """Live second/minute bars plus anomaly detection on closed minute bars.
+
+        Ephemeral and read-only: it never changes the report's candles, brief, or ledgers.
+        Seconds are too noisy to judge a single bar, so anomalies always use minute bars.
+        """
+        clean = symbol.strip().upper()
+        base: dict[str, object] = {
+            "symbol": clean, "interval": interval, "candles": [], "source": "", "received_at": None, "anomaly": None,
+        }
+        if interval not in LIVE_INTERVALS:
+            return {**base, "status": "unsupported", "message": "지원하지 않는 봉 단위예요."}
+        try:
+            theater = get_instrument_spec(clean).theater
+        except (KeyError, ValueError):
+            return {**base, "status": "unsupported", "message": "지원하지 않는 종목이에요."}
+        nh_stock = theater is MarketTheater.KR_EQUITY and self._nh_plug.supports(clean)
+        if theater is not MarketTheater.CRYPTO and not nh_stock:
+            return {**base, "status": "unsupported", "message": "실시간 분봉·초봉은 코인과 국내 개별 주식만 제공해요. 이 종목은 일간 시세만 받아요."}
+        if not self._live_klines.enabled:
+            return {**base, "status": "unavailable", "message": "이 실행 환경에서는 외부 시세 조회가 꺼져 있어요."}
+        if nh_stock and not self._nh_plug.is_configured():
+            return {**base, "status": "unsupported", "message": "NHPLUG_APP_KEY와 NHPLUG_APP_SECRET을 설정하면 국내 주식 실시간 봉을 볼 수 있어요."}
+        fetch_bars = self._nh_live.fetch if nh_stock else self._live_klines.fetch
+        try:
+            live = fetch_bars(clean, interval)
+        except DataSourceError:
+            return {**base, "status": "error", "message": "NH투자증권에서 체결 자료를 받지 못했어요." if nh_stock else "공개 거래소에서 실시간 봉을 받지 못했어요."}
+
+        basis_interval = interval if LIVE_INTERVALS[interval] >= 60 else "1m"
+        basis_bars: Sequence[LiveBar] = live.bars
+        if basis_interval != interval:
+            try:
+                basis_bars = fetch_bars(clean, basis_interval).bars
+            except DataSourceError:
+                basis_bars = ()
+        anomaly = self._live_anomaly(clean, basis_interval, basis_bars, theater)
+        flagged = {int(e["timestamp_ms"]) for e in anomaly["events"]} if anomaly and basis_interval == interval else set()
+        return {
+            **base,
+            "status": "ok",
+            "message": "",
+            "source": live.venue_label,
+            "received_at": live.received_at.astimezone(UTC).isoformat(),
+            "delayed_until_ms": live.delayed_until_ms,
+            "candles": [
+                {
+                    "timestamp_ms": bar.open_time_ms,
+                    "open": float(bar.open),
+                    "high": float(bar.high),
+                    "low": float(bar.low),
+                    "close": float(bar.close),
+                    "volume": float(bar.volume),
+                    "bullish": bar.close >= bar.open,
+                    "is_volume_spike": bar.open_time_ms in flagged,
+                    "closed": bar.closed,
+                    "delayed": bar.delayed,
+                }
+                for bar in live.bars
+            ],
+            "anomaly": anomaly,
+        }
+
+    @staticmethod
+    def _live_anomaly(
+        symbol: str, interval: str, bars: Sequence[LiveBar], theater: MarketTheater = MarketTheater.CRYPTO,
+    ) -> dict[str, object] | None:
+        """Run Desk 2 on closed bars only; the forming bar's volume is not comparable yet."""
+        market = Market(Exchange.BYBIT, MarketKind.SPOT, symbol)
+        timeframe = Timeframe(interval)
+        candles: list[Candle] = []
+        for bar in bars:
+            if not bar.closed:
+                continue
+            try:
+                candles.append(Candle(
+                    market, timeframe, datetime.fromtimestamp(bar.open_time_ms / 1000, tz=UTC),
+                    bar.open, bar.high, bar.low, bar.close, bar.volume,
+                ))
+            except ValidationError:
+                continue
+        if len(candles) < 21:
+            return None
+        report = analyze_desk2_anomalies(candles, theater=theater)
+        recent_from = int(candles[-min(len(candles), 60)].open_time.timestamp() * 1000)
+        events = sorted(
+            (e.as_dict() for e in report.events if e.timestamp_ms >= recent_from),
+            key=lambda e: int(e["timestamp_ms"]), reverse=True,
+        )
+        return {
+            "basis_interval": interval,
+            "basis_bars": len(candles),
+            "last_closed_ms": int(candles[-1].open_time.timestamp() * 1000),
+            "alert_level": report.alert_level,
+            "flow_bias_label": report.flow_bias_label,
+            "latest_volume_multiple": float(round(report.latest_volume_multiple, 2)),
+            "summary_line": report.summary_line,
+            "events": events[:12],
+        }
 
     def generate_chart_annotations(self) -> dict[str, object]:
         """Ask the configured model to explain only verified numeric chart anchors."""

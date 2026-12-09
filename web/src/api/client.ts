@@ -15,6 +15,7 @@ import type {
   KoreaOpeningPayload,
   SelectionPayload,
   SituationCandleBar,
+  SituationLiveChart,
   SituationLiveQuote,
   SituationRoomPayload,
   SnapshotChoice,
@@ -391,6 +392,10 @@ export const api = {
   getSituationDailyChart: (symbol: string, signal: AbortSignal) =>
     requestJson<{ candles: SituationCandleBar[]; origin: string }>(
       `/api/situation/chart/daily?symbol=${encodeURIComponent(symbol)}`, { signal },
+    ),
+  getSituationLiveChart: (symbol: string, interval: string, signal: AbortSignal) =>
+    requestJson<SituationLiveChart>(
+      `/api/situation/chart/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`, { signal },
     ),
   setSituationContext: (symbol: string, timeframe: string) =>
     requestJson<SituationRoomPayload & { market_update_needed: boolean }>("/api/situation/context", {

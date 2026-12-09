@@ -17,7 +17,7 @@ import {
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { SituationRoomPayload } from "../api/types";
-import { BriefMarketMap } from "../components/BriefMarketMap";
+import { BriefMarketMap, ScenarioPicker, type ScenarioStance } from "../components/BriefMarketMap";
 import { KoreaOpeningDesk } from "../components/KoreaOpeningDesk";
 import { HoldingsDesk } from "../components/HoldingsDesk";
 import { ScheduledReportsDesk } from "../components/ScheduledReportsDesk";
@@ -35,6 +35,7 @@ import {
 
 export function ExecutiveBriefPage() {
   const [hasOpenedAnalysis, setHasOpenedAnalysis] = useState(false);
+  const [scenario, setScenario] = useState<ScenarioStance>("neutral");
   const { data, isPending, isFetching, isError, refetch } = useQuery({
     queryKey: ["situation"],
     queryFn: api.getSituation,
@@ -52,7 +53,7 @@ export function ExecutiveBriefPage() {
   return (
     <div className="operations-desk">
       <div className={`ops-dashboard-grid${data.data_origin === "UNAVAILABLE" ? " ops-dashboard-no-chart" : ""}`}>
-        <div className="ops-dashboard-overview">
+        <aside className="ops-dashboard-overview" aria-label="판단 요약">
           <OperationsOverview
             data={data}
             liveQuote={liveQuoteQuery.data}
@@ -60,13 +61,15 @@ export function ExecutiveBriefPage() {
             liveFetching={liveQuoteQuery.isFetching}
             liveIntervalMs={liveQuoteQuery.intervalMs}
           />
-        </div>
+          <ScenarioPicker data={data} selected={scenario} onSelect={setScenario} />
+        </aside>
 
         {data.data_origin !== "UNAVAILABLE" ? (
           <div className="ops-dashboard-chart">
             <BriefMarketMap
               data={data}
               liveQuote={liveQuoteQuery.liveSyncEnabled ? liveQuoteQuery.data : undefined}
+              selected={scenario}
             />
           </div>
         ) : null}

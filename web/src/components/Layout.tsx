@@ -16,12 +16,14 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { SituationRoomPayload } from "../api/types";
 import { useTaskRunner } from "../api/ws";
-import { usePageVisible } from "../hooks/useSituationRealtime";
+import { usePageVisible, useSituationLiveQuote } from "../hooks/useSituationRealtime";
 import { useWorkspaceStore } from "../store/useWorkspaceStore";
+import { resolveDisplayQuote, signedPercent } from "../utils/displayQuote";
+import { formatMarketPrice } from "../utils/situationFormat";
 import { MarketPicker } from "./MarketPicker";
 import { REFRESH_PANEL_ID, RefreshStatusPanel, type RefreshRequest } from "./RefreshStatusPanel";
 import { SettingsModal } from "./SettingsModal";
@@ -83,8 +85,32 @@ export const SITUATION_ROOMS = [
   },
 ] as const;
 
+// Pages that already show the selected instrument's price in their own body.
+const PAGES_WITH_OWN_QUOTE = new Set(["/", "/surveillance"]);
+
+function TopbarQuote({ data }: { data: SituationRoomPayload }) {
+  const live = useSituationLiveQuote(data);
+  const quote = resolveDisplayQuote(data, live.data, live.liveSyncEnabled);
+  if (!quote.hasPrice || quote.price === null) return null;
+  const { change } = quote;
+  const tone = change === null || change === 0 ? "" : change > 0 ? "up" : "down";
+  const level = data.brief.freshness?.level;
+  const caution = level === "stale" || level === "aging" ? "오래된 시세" : data.data_origin === "SNAPSHOT" ? "저장본" : null;
+  return (
+    <div className="topbar-quote" role="group" aria-label="선택 종목 시세" data-testid="topbar-quote">
+      <span className="topbar-quote-price num">{formatMarketPrice(quote.price, quote.currency)}</span>
+      {quote.isDelayed ? <span className="topbar-quote-note">(지연)</span> : null}
+      {change !== null && Number.isFinite(change) ? (
+        <span className={`topbar-quote-change num ${tone}`}>{signedPercent.format(change)}</span>
+      ) : null}
+      {caution ? <span className="topbar-quote-note warn">{caution}</span> : null}
+    </div>
+  );
+}
+
 export function Layout() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const queryClient = useQueryClient();
   const { runTask, cancelActive } = useTaskRunner();
 
@@ -312,6 +338,8 @@ export function Layout() {
             </select>
           </div>
 
+          {sit && !PAGES_WITH_OWN_QUOTE.has(pathname) ? <TopbarQuote data={sit} /> : null}
+
           <div className="refresh-controls">
             <button
               type="button"
@@ -342,7 +370,7 @@ export function Layout() {
             onClick={() => setSettingsOpen(true)}
           >
             <Settings size={15} aria-hidden="true" />
-            <span>화면 설정</span>
+            <span className="topbar-optional-label">화면 설정</span>
           </button>
         </div>
       </header>
@@ -352,23 +380,6 @@ export function Layout() {
           className={`sidebar ${settings.sidebar_collapsed ? "collapsed" : ""}`}
           aria-label="상황실 관제 메뉴"
         >
-          <button
-            type="button"
-            className="btn btn-sm sidebar-collapse-btn"
-            style={{ justifyContent: "space-between", marginBottom: 4 }}
-            onClick={() => void toggleSidebar()}
-            aria-label={settings.sidebar_collapsed ? "사이드바 펼치기" : "사이드바 접기"}
-          >
-            {!settings.sidebar_collapsed ? <span>상황실 메뉴 접기</span> : null}
-            {settings.sidebar_collapsed ? (
-              <PanelLeftOpen size={15} aria-hidden="true" />
-            ) : (
-              <PanelLeftClose size={15} aria-hidden="true" />
-            )}
-          </button>
-
-          <div className="sidebar-section-label">6대 참모 본부 통합 관제</div>
-
           {SITUATION_ROOMS.map((room, idx) => {
             const Icon = room.Icon;
             const badge = badgeForRoom(idx);
@@ -376,30 +387,31 @@ export function Layout() {
               <NavLink
                 key={room.path}
                 to={room.path}
-                 end={room.end}
-                 className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-                 aria-label={`${room.title} — ${room.desc} (${room.shortcut})`}
+                end={room.end}
+                className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+                aria-label={`${room.title} — ${room.desc} (${room.shortcut})`}
                 title={`${room.title} — ${room.desc} (${room.shortcut})`}
               >
-                <Icon
-                  size={16}
-                  style={{ color: idx === 0 ? "var(--brass)" : "var(--accent)", flexShrink: 0 }}
-                  aria-hidden="true"
-                />
-                {!settings.sidebar_collapsed ? (
-                  <span className="nav-meta">
-                    <span className="nav-title-row">
-                      <span>{room.shortTitle}</span>
-                      {badge ? <span className="nav-count">{badge}</span> : null}
-                    </span>
-                    <span className="nav-shortcut">
-                      {room.shortcut}
-                    </span>
-                  </span>
-                ) : null}
+                <Icon size={18} aria-hidden="true" />
+                <span className="nav-label">{room.shortTitle}</span>
+                {badge ? <span className="nav-count">{badge}</span> : null}
               </NavLink>
             );
           })}
+
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={() => void toggleSidebar()}
+            aria-label={settings.sidebar_collapsed ? "메뉴 이름 보이기" : "메뉴 이름 숨기기"}
+            title={settings.sidebar_collapsed ? "메뉴 이름 보이기" : "메뉴 이름 숨기기"}
+          >
+            {settings.sidebar_collapsed ? (
+              <PanelLeftOpen size={16} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={16} aria-hidden="true" />
+            )}
+          </button>
         </nav>
 
         <main className="main-pane" id="main-content" tabIndex={-1}>
@@ -416,7 +428,7 @@ export function Layout() {
                     style={{
                       marginLeft: 10,
                       color: "var(--text-secondary)",
-                      fontSize: "0.86rem",
+                      fontSize: "var(--font-size-support)",
                     }}
                   >
                     {activeTask ? activeTask.message : banner.detail}
@@ -433,7 +445,7 @@ export function Layout() {
                         style={{ width: `${activeTask.percent}%` }}
                       />
                     </div>
-                    <span className="num" style={{ fontSize: "0.82rem" }}>
+                    <span className="num" style={{ fontSize: "var(--font-size-support)" }}>
                       {activeTask.percent}%
                     </span>
                     <button

@@ -20,7 +20,7 @@
 .market-dialog::backdrop { background: rgb(7 19 34 / 0.50); }
 .market-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.65rem; padding: 1rem 1rem 0.75rem; }
 .market-dialog-head h2 { margin: 0; font-size: 1.25rem; }
-.market-dialog-head p { margin: 0.25rem 0 0; color: var(--text-secondary); line-height: 1.7; font-size: 0.88rem; }
+.market-dialog-head p { margin: 0.25rem 0 0; color: var(--text-secondary); line-height: 1.7; font-size: var(--font-size-support); }
 .market-dialog .btn, .market-option { min-height: 44px; touch-action: manipulation; }
 .market-dialog-close { min-width: 44px; justify-content: center; }
 .market-switches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.3rem; padding: 0 1rem 0.8rem; border-bottom: 1px solid var(--border-strong); }

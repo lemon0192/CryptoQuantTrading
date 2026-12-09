@@ -572,6 +572,8 @@ export interface SituationCandleBar {
   volume: number;
   bullish: boolean;
   is_volume_spike: boolean;
+  /** A bar from a delayed source that fills a span the live source did not cover. */
+  delayed?: boolean;
 }
 
 export interface SituationChartAnnotation {
@@ -595,6 +597,33 @@ export interface SituationLiveQuote {
   observed_at: string | null;
   received_at: string | null;
   time_label: string;
+  message: string;
+}
+
+export type LiveChartInterval = "1s" | "10s" | "1m" | "5m" | "15m";
+
+export interface SituationLiveAnomaly {
+  /** Anomalies are judged on closed minute bars, even under a second chart. */
+  basis_interval: string;
+  basis_bars: number;
+  last_closed_ms: number;
+  alert_level: string;
+  flow_bias_label: string;
+  latest_volume_multiple: number;
+  summary_line: string;
+  events: SituationAnomalyEvent[];
+}
+
+export interface SituationLiveChart {
+  status: "ok" | "error" | "unsupported" | "unavailable" | string;
+  symbol: string;
+  interval: string;
+  candles: Array<SituationCandleBar & { closed: boolean }>;
+  source: string;
+  received_at: string | null;
+  /** Open time of the newest delayed bar mixed into the live bars, if any. */
+  delayed_until_ms?: number | null;
+  anomaly: SituationLiveAnomaly | null;
   message: string;
 }
 

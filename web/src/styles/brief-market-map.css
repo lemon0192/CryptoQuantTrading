@@ -2,7 +2,8 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
-  padding: clamp(0.85rem, 2.2vw, 1.25rem) clamp(0.95rem, 2.8vw, 1.65rem);
+  height: 100%;
+  padding: 0.9rem 1.1rem;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
@@ -18,9 +19,9 @@
   margin-bottom: 0.85rem;
 }
 
-.brief-market-map h3 {
+.brief-market-map h2 {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: var(--font-size-body-sm);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -34,7 +35,7 @@
   color: var(--text-secondary);
   font-size: var(--font-size-support);
 }
-.brief-map-readout strong { color: var(--text-primary); font-size: 0.92rem; }
+.brief-map-readout strong { color: var(--text-primary); }
 .brief-map-live-tag {
   color: var(--bull);
   font-size: var(--font-size-support);
@@ -115,7 +116,8 @@
 }
 .brief-map-plot {
   width: 100%;
-  height: clamp(300px, 36vw, 410px);
+  /* Fill the viewport below the top bar so the chart is the largest thing on screen. */
+  height: clamp(320px, calc(100dvh - 270px), 1400px);
   background: var(--bg-panel);
   overflow: hidden;
 }
@@ -133,71 +135,56 @@
   color: var(--text-muted);
 }
 
-.brief-map-scenarios {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4rem;
-  margin-top: 0.9rem;
-}
-.brief-map-scenarios button {
-  display: grid;
-  gap: 0.18rem;
-  min-height: 54px;
-  padding: 0.6rem 0.85rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.brief-map-scenarios button[aria-pressed="true"] {
-  border-color: currentColor;
-  background: var(--bg-panel);
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-.brief-map-scenarios button:hover { background: var(--bg-hover); }
-.brief-map-scenarios button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.brief-scenario-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-weight: 700;
-  font-size: 0.9rem;
-}
-.brief-map-scenarios small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-support);
-  font-weight: 500;
-}
-
-.brief-map-signal {
-  margin: 0.6rem 0 0;
-  padding: 0.6rem 0.85rem;
-  border-left: 2px solid var(--signal-color, var(--border-strong));
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-size: 0.86rem;
-  line-height: 1.65;
-}
-.brief-map-signal strong {
-  color: var(--signal-color);
-  margin-inline-end: 0.4rem;
-}
 .brief-map-bullish { color: var(--bull); }
 .brief-map-neutral { color: var(--warn); }
 .brief-map-bearish { color: var(--bear); }
-.brief-map-signal.brief-map-bullish { --signal-color: var(--bull); color: var(--text-primary); }
-.brief-map-signal.brief-map-neutral { --signal-color: var(--warn); color: var(--text-primary); }
-.brief-map-signal.brief-map-bearish { --signal-color: var(--bear); color: var(--text-primary); }
+/* ---- Live bars: the anomaly panel shares the column, so the plot gives up its height ---- */
+.brief-market-map.is-live .brief-map-plot { height: clamp(300px, calc(100dvh - 470px), 1400px); }
+
+.live-anomaly {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.live-anomaly header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  margin-bottom: 0.4rem;
+}
+.live-anomaly h3 { margin: 0; font-size: 1rem; font-weight: 700; }
+.live-anomaly-basis { color: var(--text-muted); font-size: var(--font-size-support); }
+.live-anomaly-summary { margin: 0 0 0.45rem; color: var(--text-secondary); line-height: 1.6; }
+.live-anomaly-summary strong { color: var(--text-primary); }
+.live-anomaly-events {
+  display: grid;
+  gap: 0.15rem;
+  max-height: 7.6rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.live-anomaly-events li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.live-anomaly-events time { color: var(--text-secondary); font-size: var(--font-size-support); }
+.live-anomaly-events strong { overflow: hidden; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+.live-anomaly-figures { color: var(--text-secondary); font-size: var(--font-size-support); white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .brief-market-map.is-live .brief-map-plot,
+  .brief-map-plot { height: clamp(280px, 70vw, 420px); }
+}
 
 @media (max-width: 650px) {
   .brief-map-header { align-items: stretch; }
-  .brief-map-scenarios { grid-template-columns: minmax(0, 1fr); }
-  .brief-map-scenarios button {
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .brief-map-scenarios button:last-child { border-bottom: none; }
+  .live-anomaly-events li { grid-template-columns: auto auto minmax(0, 1fr); }
+  .live-anomaly-figures { grid-column: 1 / -1; }
 }

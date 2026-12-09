@@ -156,12 +156,12 @@ export function ChartSurveillancePage() {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="surveillance-desk" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="page-head">
         <div>
           <h1 className="page-title">제1·2본부 · 차트 보조지표 및 이상 매매 감시실</h1>
           <p className="page-desc">
-            {isMarketDaily ? "차트와 판단은 지연 일간 자료를 씁니다. KIS 현재가는 따로 표시하고 판단에는 섞지 않아요." : "확정된 봉으로 분석하고, 수 초 단위 현재가는 별도 가격선으로 보여 줘요. 현재가를 분석·감찰 원장에는 반영하지 않아요."}
+            {isMarketDaily ? "차트와 판단은 지연 일간 자료를 씁니다. 장중 현재가는 따로 표시하고 판단에는 섞지 않아요." : "확정된 봉으로 분석하고, 수 초 단위 현재가는 별도 가격선으로 보여 줘요. 현재가를 분석·감찰 원장에는 반영하지 않아요."}
           </p>
           {(isMarketDaily || data.data_origin === "SEED") && (
             <p className="page-desc"><strong>출처</strong> {marketSource?.name || data.data_origin_label}
@@ -190,6 +190,7 @@ export function ChartSurveillancePage() {
       </div>
       {annotationMutation.isError && <div className="status-banner error" role="alert">차트 해설을 갱신하지 못했어요. 기존 검증 기준선은 그대로 표시합니다.</div>}
 
+      <div className="surveillance-strip">
       {(data.theater === "crypto" || data.theater === "kr_equity") && (
         <div className={`live-quote-banner${quote?.status === "ok" ? " ok" : ""}`} role="status" aria-live="polite">
           <div>
@@ -250,6 +251,8 @@ export function ChartSurveillancePage() {
           <span className="kpi-value">{d2.latest_volume_multiple.toFixed(2)}배</span>
           <span className="kpi-hint">{d2.flow_bias_label}</span>
         </div>
+      </div>
+
       </div>
 
       <div className="grid-2-wide">

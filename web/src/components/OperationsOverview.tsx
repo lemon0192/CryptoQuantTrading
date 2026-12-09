@@ -1,5 +1,6 @@
 import { Activity, AlertCircle, ArrowLeftRight, ChevronDown, ShieldCheck } from "lucide-react";
 import type { SituationLiveQuote, SituationRoomPayload } from "../api/types";
+import { resolveDisplayQuote, signedPercent } from "../utils/displayQuote";
 import { formatMarketPrice, postureToneClass } from "../utils/situationFormat";
 
 const kst = new Intl.DateTimeFormat("ko-KR", {
@@ -18,10 +19,6 @@ const kstTimeOnly = new Intl.DateTimeFormat("ko-KR", {
   hourCycle: "h23",
 });
 const dayLabel = new Intl.DateTimeFormat("ko-KR", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
-const signedPercent = new Intl.NumberFormat("ko-KR", {
-  style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero",
-});
-
 function getQuoteNotice(data: SituationRoomPayload, refreshFailed: boolean): string | null {
   const level = data.brief.freshness?.level;
   if (refreshFailed) return "새 시세를 받지 못했어요. 이전 시세를 표시해요.";
@@ -55,27 +52,20 @@ export function OperationsOverview({
   liveIntervalMs = false,
 }: OperationsOverviewProps) {
   const latestBar = data.chart_series.candles.at(-1);
-  const previousBar = data.chart_series.candles.at(-2);
   const source = data.source_statuses?.find(({ kind }) => kind === "market");
-  const isExample = data.data_origin === "SEED" || data.brief.freshness?.level === "seed";
-  const barDate = latestBar ? new Date(latestBar.timestamp_ms) : null;
-  const hasBarPrice = latestBar !== undefined && barDate !== null && Number.isFinite(barDate.getTime()) &&
-    Number.isFinite(latestBar.close) && !isExample && data.data_origin !== "UNAVAILABLE";
-  const hasLiveQuote = liveSyncEnabled && liveQuote?.status === "ok" && typeof liveQuote.price === "number" &&
-    Number.isFinite(liveQuote.price) && liveQuote.price > 0 && data.data_origin !== "UNAVAILABLE";
-
+  const quote = resolveDisplayQuote(data, liveQuote, liveSyncEnabled);
   // Never present an example candle (or unrefreshed seed brief) as the analyzed market price.
-  const hasPrice = hasBarPrice;
-  const hasLivePrice = hasBarPrice && hasLiveQuote;
-  const displayPrice = hasLivePrice ? liveQuote!.price! : (hasBarPrice ? latestBar!.close : null);
-  const displayCurrency = (hasLivePrice && liveQuote?.currency) || data.instrument?.currency;
+  const { hasPrice, hasLiveQuote, hasLivePrice, isExample, isDelayed, change } = quote;
+  const hasBarPrice = hasPrice;
+  const barDate = latestBar ? new Date(latestBar.timestamp_ms) : null;
+  const displayPrice = quote.price;
+  const displayCurrency = quote.currency;
 
   const receivedAtRaw = hasLivePrice && liveQuote?.received_at ? liveQuote.received_at : source?.received_at_utc;
   const receivedAt = receivedAtRaw ? new Date(receivedAtRaw) : null;
   const hasReceipt = receivedAt !== null && Number.isFinite(receivedAt.getTime());
 
   const isMarketDaily = data.timeframe === "1d" && data.theater !== "crypto";
-  const isDelayed = data.is_delayed || data.data_origin === "DELAYED" || (hasLivePrice && data.theater === "us_equity");
   const refreshFailed = source?.status === "refresh_failed";
   const marketName = data.instrument?.display_name_ko || data.symbol_label.split(" · ").at(-1) || data.symbol;
   const liveNotice = hasBarPrice && liveSyncEnabled && liveQuote?.status === "error"
@@ -94,15 +84,8 @@ export function OperationsOverview({
       ? "새 자료를 받은 뒤 대응을 결정해 주세요."
       : directive || "판단 근거를 확인해 주세요.";
 
-  const liveChange = hasLivePrice && typeof liveQuote?.change_pct === "number" && Number.isFinite(liveQuote.change_pct)
-    ? liveQuote.change_pct / 100
-    : null;
-  const barChange = hasPrice && displayPrice !== null && previousBar && Number.isFinite(previousBar.close) && previousBar.close !== 0
-    ? (displayPrice - previousBar.close) / Math.abs(previousBar.close)
-    : null;
-  const change = liveChange ?? barChange;
   const trendTone = change === null || change === 0 ? "neutral" : change > 0 ? "up" : "down";
-  const comparisonLabel = hasLivePrice && liveChange !== null
+  const comparisonLabel = hasLivePrice && quote.changeIsLive
     ? (data.theater === "crypto" ? "24시간 대비" : "전 거래일 대비")
     : (data.theater === "kr_equity" || data.theater === "us_equity" ? "전 거래일 대비" :
       isMarketDaily ? "직전 일간 값 대비" : "직전 봉 대비");
@@ -130,7 +113,7 @@ export function OperationsOverview({
             data-testid="ops-live-status"
           >
             <i aria-hidden="true" />
-            <span className="num">{liveStatusText}</span>
+            <span>{liveStatusText}</span>
           </span>
         </div>
         <TradingBoundary />
@@ -148,8 +131,8 @@ export function OperationsOverview({
                 <span className="ops-price num" data-testid="ops-live-price">{formatMarketPrice(displayPrice, displayCurrency)}</span>
                 {isDelayed ? <span className="ops-delay">(지연)</span> : null}
                 {change !== null && Number.isFinite(change) ? (
-                  <span className={`ops-change num ${trendTone}`}>
-                    {comparisonLabel} <strong>{signedPercent.format(change)}</strong>
+                  <span className={`ops-change ${trendTone}`}>
+                    {comparisonLabel} <strong className="num">{signedPercent.format(change)}</strong>
                   </span>
                 ) : null}
               </div>
@@ -192,10 +175,10 @@ export function OperationsOverview({
               <div className="ops-posture-meter-wrap" aria-label={`시장 경계 태세 ${data.brief.posture_level}단계, 5단계 중`}>
                 <div className={`ops-posture-meter ${tone}`} role="img" aria-label={`경계 태세 ${data.brief.posture_level}단계`}>
                   {[1, 2, 3, 4, 5].map((level) => (
-                    <i key={level} className={level <= data.brief.posture_level ? "active" : ""} />
+                    <i key={level} className={level === data.brief.posture_level ? "active" : ""} />
                   ))}
                 </div>
-                <span className="ops-posture-count num">{data.brief.posture_level} / 5</span>
+                <span className="ops-posture-scale" aria-hidden="true"><span>방어</span><span>순항</span></span>
               </div>
             ) : null}
           </div>

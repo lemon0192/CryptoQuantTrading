@@ -117,7 +117,7 @@ export function SituationTechnicalChart({
 
       priceChart = createChart(priceEl, {
         width: priceEl.clientWidth || 680,
-        height: 330,
+        height: priceEl.clientHeight || 330,
         layout: commonLayout,
         grid: commonGrid,
         timeScale,
@@ -355,7 +355,7 @@ export function SituationTechnicalChart({
 
       if (typeof ResizeObserver !== "undefined") {
         ro = new ResizeObserver(() => {
-          if (priceChart && priceEl) priceChart.applyOptions({ width: priceEl.clientWidth || 680 });
+          if (priceChart && priceEl) priceChart.applyOptions({ width: priceEl.clientWidth || 680, height: priceEl.clientHeight || 330 });
           if (volChart && volEl) volChart.applyOptions({ width: volEl.clientWidth || 680 });
           if (rsiChart && rsiEl) rsiChart.applyOptions({ width: rsiEl.clientWidth || 680 });
         });
@@ -558,9 +558,9 @@ export function SituationTechnicalChart({
         </div>
         <div
           ref={priceRef}
+          className="surveillance-price-plot"
           style={{
             width: "100%",
-            minHeight: 330,
             borderRadius: "var(--radius-sm)",
             overflow: "hidden",
             border: "1px solid var(--border-subtle)",
