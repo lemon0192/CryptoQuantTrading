@@ -74,6 +74,8 @@ const liveIntervals: ReadonlyArray<{ value: LiveChartInterval; label: string; se
   { value: "5m", label: "5분", seconds: 300 },
   { value: "15m", label: "15분", seconds: 900 },
 ];
+// Domestic stocks whose executions the NH read-only quote API serves.
+const nhLiveStocks = new Set(["005930", "000660"]);
 const intervalLabel = (value: string) => liveIntervals.find((item) => item.value === value)?.label ?? value;
 const kstClock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const kstClockSeconds = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -132,9 +134,9 @@ export function BriefMarketMap({ data, liveQuote, selected }: {
   const { brief } = data;
   const isDailyReport = data.timeframe === "1d";
   const hasReport = hasRealChart(data);
-  const canGoLive = data.theater === "crypto";
+  const canGoLive = data.theater === "crypto" || nhLiveStocks.has(data.symbol);
   const chosenLive = liveIntervals.find(({ value }) => value === chosen);
-  // Live bars exist only for crypto; another instrument falls back to the report bars.
+  // Live bars exist for crypto and two domestic stocks; another instrument falls back to the report bars.
   const liveInterval = canGoLive && hasReport ? chosenLive : undefined;
   const period: CalendarPeriod | "report" = chosenLive ? "report" : (chosen as CalendarPeriod | "report");
   const activePeriod = isDailyReport && period === "report" ? "day" : period;

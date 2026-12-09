@@ -24,6 +24,7 @@ from cryptoquanttrading.adapters.exchanges.public_klines import (
 )
 from cryptoquanttrading.adapters.macro.feeds import HttpTextGetter, MacroFeedCollector
 from cryptoquanttrading.adapters.market_quotes import SituationQuoteService
+from cryptoquanttrading.adapters.nh_plug import NhLiveBarService, NhPlugReadOnlySource
 from cryptoquanttrading.adapters.sources import PublicKlinesUnifiedSource
 from cryptoquanttrading.adapters.us_macro_sources import (
     YAHOO_DAILY_EQUITY_SYMBOLS,
@@ -268,7 +269,9 @@ class SituationRoomViewModel:
         self._collector = MacroFeedCollector(http_get=http_get, timeout_seconds=5.0)
         self._candle_fetcher = candle_fetcher
         self._allow_live_market = allow_live_market
-        self._quote_service = SituationQuoteService(allow_live_market=allow_live_market)
+        self._nh_plug = NhPlugReadOnlySource(token_dir=self._data_dir)
+        self._nh_live = NhLiveBarService(self._nh_plug)
+        self._quote_service = SituationQuoteService(allow_live_market=allow_live_market, nh_source=self._nh_plug)
         self._live_klines = LiveKlineService(allow_live_market=allow_live_market)
         self._chart_annotation_key: tuple[str, str] | None = None
         self._chart_annotation_text: dict[str, tuple[str, str]] = {}
@@ -337,23 +340,27 @@ class SituationRoomViewModel:
             theater = get_instrument_spec(clean).theater
         except (KeyError, ValueError):
             return {**base, "status": "unsupported", "message": "지원하지 않는 종목이에요."}
-        if theater is not MarketTheater.CRYPTO:
-            return {**base, "status": "unsupported", "message": "실시간 분봉·초봉은 코인만 제공해요. 이 종목은 일간 시세만 받아요."}
+        nh_stock = theater is MarketTheater.KR_EQUITY and self._nh_plug.supports(clean)
+        if theater is not MarketTheater.CRYPTO and not nh_stock:
+            return {**base, "status": "unsupported", "message": "실시간 분봉·초봉은 코인과 국내 개별 주식만 제공해요. 이 종목은 일간 시세만 받아요."}
         if not self._live_klines.enabled:
             return {**base, "status": "unavailable", "message": "이 실행 환경에서는 외부 시세 조회가 꺼져 있어요."}
+        if nh_stock and not self._nh_plug.is_configured():
+            return {**base, "status": "unsupported", "message": "NHPLUG_APP_KEY와 NHPLUG_APP_SECRET을 설정하면 국내 주식 실시간 봉을 볼 수 있어요."}
+        fetch_bars = self._nh_live.fetch if nh_stock else self._live_klines.fetch
         try:
-            live = self._live_klines.fetch(clean, interval)
+            live = fetch_bars(clean, interval)
         except DataSourceError:
-            return {**base, "status": "error", "message": "공개 거래소에서 실시간 봉을 받지 못했어요."}
+            return {**base, "status": "error", "message": "NH투자증권에서 체결 자료를 받지 못했어요." if nh_stock else "공개 거래소에서 실시간 봉을 받지 못했어요."}
 
         basis_interval = interval if LIVE_INTERVALS[interval] >= 60 else "1m"
         basis_bars: Sequence[LiveBar] = live.bars
         if basis_interval != interval:
             try:
-                basis_bars = self._live_klines.fetch(clean, basis_interval).bars
+                basis_bars = fetch_bars(clean, basis_interval).bars
             except DataSourceError:
                 basis_bars = ()
-        anomaly = self._live_anomaly(clean, basis_interval, basis_bars)
+        anomaly = self._live_anomaly(clean, basis_interval, basis_bars, theater)
         flagged = {int(e["timestamp_ms"]) for e in anomaly["events"]} if anomaly and basis_interval == interval else set()
         return {
             **base,
@@ -379,7 +386,9 @@ class SituationRoomViewModel:
         }
 
     @staticmethod
-    def _live_anomaly(symbol: str, interval: str, bars: Sequence[LiveBar]) -> dict[str, object] | None:
+    def _live_anomaly(
+        symbol: str, interval: str, bars: Sequence[LiveBar], theater: MarketTheater = MarketTheater.CRYPTO,
+    ) -> dict[str, object] | None:
         """Run Desk 2 on closed bars only; the forming bar's volume is not comparable yet."""
         market = Market(Exchange.BYBIT, MarketKind.SPOT, symbol)
         timeframe = Timeframe(interval)
@@ -396,7 +405,7 @@ class SituationRoomViewModel:
                 continue
         if len(candles) < 21:
             return None
-        report = analyze_desk2_anomalies(candles, theater=MarketTheater.CRYPTO)
+        report = analyze_desk2_anomalies(candles, theater=theater)
         recent_from = int(candles[-min(len(candles), 60)].open_time.timestamp() * 1000)
         events = sorted(
             (e.as_dict() for e in report.events if e.timestamp_ms >= recent_from),

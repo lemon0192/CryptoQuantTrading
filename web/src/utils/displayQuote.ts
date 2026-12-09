@@ -48,7 +48,8 @@ export function resolveDisplayQuote(
     currency: (hasLivePrice && liveQuote?.currency) || data.instrument?.currency,
     change: liveChange ?? barChange,
     changeIsLive: liveChange !== null,
-    isDelayed: data.is_delayed || data.data_origin === "DELAYED" || (hasLivePrice && data.theater === "us_equity"),
+    // A live broker or exchange price replaces the delayed daily bar; only the US live source is itself delayed.
+    isDelayed: hasLivePrice ? data.theater === "us_equity" : data.is_delayed || data.data_origin === "DELAYED",
     isExample,
   };
 }

@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Protocol
 
 from cryptoquanttrading.domain.instruments import MarketTheater, get_instrument_spec
 from cryptoquanttrading.errors import DataSourceError
@@ -333,6 +334,14 @@ class KisReadOnlyQuoteSource:
         )
 
 
+class KrQuoteSource(Protocol):
+    """A second read-only domestic quote source (NH namuh PLUG), tried before KIS."""
+
+    def is_configured(self) -> bool: ...
+    def supports(self, symbol: str) -> bool: ...
+    def fetch(self, symbol: str) -> LiveMarketQuote: ...
+
+
 class SituationQuoteService:
     """Select a read-only quote source for a supported instrument."""
 
@@ -342,8 +351,10 @@ class SituationQuoteService:
         allow_live_market: bool,
         opener: Callable[..., object] = urllib.request.urlopen,
         kis_source: KisReadOnlyQuoteSource | None = None,
+        nh_source: KrQuoteSource | None = None,
     ) -> None:
         self._allow_live_market = allow_live_market
+        self._nh = nh_source
         self._opener = opener
         self._kis = kis_source or KisReadOnlyQuoteSource(opener=opener)
 
@@ -365,6 +376,12 @@ class SituationQuoteService:
                     errors.append(exc)
             return QuoteUnavailable("error", clean, "공개 거래소에서 현재 시세를 받지 못했어요. 차트 봉과 판단은 유지합니다.").as_dict()
         if theater is MarketTheater.KR_EQUITY:
+            if self._nh is not None and self._nh.is_configured() and self._nh.supports(clean):
+                try:
+                    return self._nh.fetch(clean).as_dict()
+                except (DataSourceError, ValueError, TypeError):
+                    if not KisReadOnlyQuoteSource.is_configured():
+                        return QuoteUnavailable("error", clean, "NH투자증권 현재가 조회에 실패했어요. 기존 일간 자료는 유지합니다.").as_dict()
             if not KisReadOnlyQuoteSource.is_configured():
                 return QuoteUnavailable("unconfigured", clean, "KIS_APP_KEY와 KIS_APP_SECRET을 설정하면 한국 장중 시세를 조회할 수 있어요.").as_dict()
             try:

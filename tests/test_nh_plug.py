@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from cryptoquanttrading.adapters.nh_plug import NhLiveBarService, NhPlugReadOnlySource
+from cryptoquanttrading.errors import DataSourceError
+
+NOW = datetime(2026, 12, 9, 1, 19, 30, tzinfo=UTC)  # 10:19:30 KST
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class _Server:
+    def __init__(self, rows=None, reject_first_quote=False):
+        self.calls: list[tuple[str, str]] = []
+        self.rows = rows or []
+        self.reject = reject_first_quote
+        self.tokens = 0
+
+    def __call__(self, request, timeout):
+        url = request.full_url
+        path = url.split(":8443", 1)[1].split("?", 1)[0]
+        self.calls.append((request.get_method(), path))
+        if path == "/oauth2/token":
+            self.tokens += 1
+            return _Response(json.dumps({"access_token": f"tok{self.tokens}", "expires_in": 86400}).encode())
+        if self.reject:
+            self.reject = False
+            raise urllib.error.HTTPError(url, 401, "no", None, None)
+        assert request.get_header("Authorization") == f"Bearer tok{self.tokens}"
+        if path.endswith("currentPrice"):
+            body = {"Output_0": {"stck_prpr": 182200, "prdy_ctrt": 2.57, "prdy_vrss_sign": "", "stck_prdy_clpr": 187000}, "rsp_cd": "00000"}
+        else:
+            body = {"Output_0": self.rows, "rsp_cd": "00000"}
+        return _Response(json.dumps(body).encode())
+
+
+@pytest.fixture(autouse=True)
+def _keys(monkeypatch):
+    monkeypatch.setenv("NHPLUG_APP_KEY", "test-key")
+    monkeypatch.setenv("NHPLUG_APP_SECRET", "test-secret")
+
+
+def _source(server, tmp_path, clock=lambda: NOW):
+    return NhPlugReadOnlySource(token_dir=tmp_path, opener=server, clock=clock)
+
+
+def test_quote_signs_a_fall_and_reuses_the_token_across_processes(tmp_path):
+    server = _Server()
+    quote = _source(server, tmp_path).fetch("005930")
+    assert (quote.price, quote.change_pct, quote.currency) == (Decimal("182200"), Decimal("-2.57"), "KRW")
+    # A new process must read the saved token instead of issuing another one.
+    _source(server, tmp_path).fetch("000660")
+    assert server.tokens == 1
+    saved = (tmp_path / ".nhplug_token.dpapi").read_text(encoding="utf-8")
+    assert "tok1" not in saved or not saved.startswith("dpapi:")
+
+
+def test_only_token_and_quote_paths_are_ever_requested(tmp_path):
+    server = _Server()
+    source = _source(server, tmp_path)
+    source.fetch("005930")
+    source.fetch_executions("005930")
+    assert {path for _method, path in server.calls} == {
+        "/oauth2/token", "/krstock/quote/v1/currentPrice", "/krstock/quote/v1/currentExecution",
+    }
+    with pytest.raises(DataSourceError):
+        source._quote("/krstock/order/v1/cashBuy", {})
+    with pytest.raises(DataSourceError):
+        source.fetch("KOSPI")
+    assert len(server.calls) == 3
+
+
+def test_a_rejected_token_is_reissued_once(tmp_path):
+    server = _Server(reject_first_quote=True)
+    assert _source(server, tmp_path).fetch("005930").price == Decimal("182200")
+    assert server.tokens == 2
+
+
+def test_missing_keys_and_error_text_never_leak_credentials(tmp_path, monkeypatch):
+    def failing(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "boom", None, None)
+
+    with pytest.raises(DataSourceError) as caught:
+        _source(failing, tmp_path).fetch("005930")
+    assert "test-secret" not in str(caught.value) and caught.value.__cause__ is None
+    monkeypatch.delenv("NHPLUG_APP_SECRET")
+    assert not NhPlugReadOnlySource.is_configured()
+
+
+def _row(clock: str, price: int, volume: int, cumulative: int) -> dict[str, object]:
+    return {"bsop_hour": clock, "stck_prpr": price, "cntg_vol": volume, "acml_vol": cumulative}
+
+
+def test_bars_accumulate_across_polls_without_counting_a_trade_twice(tmp_path):
+    server = _Server(rows=[_row("10:19:11", 101, 3, 110), _row("10:19:11", 103, 2, 107), _row("10:19:05", 100, 5, 105)])
+    now = [NOW]
+    ticks = [0.0]
+    service = NhLiveBarService(_source(server, tmp_path, lambda: now[0]), monotonic=lambda: ticks[0], clock=lambda: now[0])
+    seconds = service.fetch("005930", "1s").bars
+    assert [(b.open, b.high, b.close, b.volume) for b in seconds] == [(100, 100, 100, 5), (103, 103, 101, 5)]
+    assert all(bar.closed for bar in seconds)
+    # The minute that was already running at the first poll is incomplete, so it is not drawn.
+    assert service.fetch("005930", "1m").bars == ()
+
+    ticks[0], now[0] = 5.0, NOW + timedelta(seconds=40)
+    server.rows = [_row("10:20:02", 105, 4, 114), *server.rows]
+    minute = service.fetch("005930", "1m").bars
+    assert [(b.open, b.volume, b.closed) for b in minute] == [(105, 4, False)]
+    assert sum(b.volume for b in service.fetch("005930", "1s").bars) == 14
+    assert "누락" not in service.fetch("005930", "1m").venue
+
+    ticks[0] = 10.0
+    server.rows = [_row("10:20:09", 106, 1, 400)]
+    assert "누락" in service.fetch("005930", "1m").venue
