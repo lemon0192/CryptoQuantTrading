@@ -295,7 +295,15 @@ small {
 }
 
 /* The home screen is a chart, not prose: it uses the whole width instead of the reading-width cap. */
-.main-pane:has(.operations-desk) { max-width: none; }
+.main-pane:has(.operations-desk),
+.main-pane:has(.surveillance-desk) { max-width: none; }
+
+/* Chart surveillance: the price chart grows with the viewport; the side column keeps a readable width. */
+.surveillance-price-plot { height: clamp(330px, calc(100dvh - 800px), 820px); }
+@media (min-width: 1700px) {
+  .surveillance-desk .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .surveillance-desk .grid-2-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, clamp(480px, 28vw, 640px)); }
+}
 
 /* ---- Panels & Cards ---- */
 .panel {

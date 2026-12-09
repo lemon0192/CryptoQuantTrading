@@ -156,7 +156,7 @@ export function ChartSurveillancePage() {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="surveillance-desk" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="page-head">
         <div>
           <h1 className="page-title">제1·2본부 · 차트 보조지표 및 이상 매매 감시실</h1>
